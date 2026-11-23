@@ -1,0 +1,8 @@
+# dsh-qq-bridge 的 loader 补丁。
+#
+# entry id 必须与插件里 Config 的命名空间一致（settings 页按 entry id 定位）。
+# name 是包名，两者职责不同。
+- insert:
+    - id: qq-bridge
+      name: '@local/dsh-qq-bridge'
+      config: {}

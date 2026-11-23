@@ -187,13 +187,27 @@ bge-m3（可选）──► 表情向量化 / 话题召回
 ## 状态
 
 ```
-✅ Spec 001  dsh-qq-bridge 架构（399 行）
+✅ Spec 001  dsh-qq-bridge 架构（400 行）
 ✅ Spec 002  会话级配置视图（400 行）
-✅ 探针 ×3   SQLite / 向量 / Session 注入 全部实测
-⬜ P0       最小闭环（单账号单群文字）
-⬜ P1       表情 + 上下文压缩
-⬜ P2       多账号 + 每账号工具集
-⬜ P3       配置页 + 重启按钮 + 富交互
+✅ Spec 003  MCP 技能提示 + 工具开关（346 行）
+✅ Spec 004  Memory recall 主动注入（234 行）
+✅ Spec 005  表情初始化（298 行）
+✅ Spec 006  连接层保险（234 行）
+✅ Spec 007  配置体验（262 行）
+✅ Spec 008  故障降级（238 行）
+✅ 探针 ×6   SQLite / 向量 / Session 注入 / tools.execute / restrict / skill
+
+🚧 P0  最小闭环（进行中）
+   ✅ 插件骨架（package.json + cordis.patch.yml + Config + apply）
+   ✅ 薄 Transport（SnowLuma WS + HTTP，含 token 自动发现）
+   ✅ 唤醒判定（@ / 关键词 / 概率 / 冷却 / 白名单）+ 17 个单测
+   ✅ 零工具（agent/created 时 restrict allow:[]）
+   ✅ followup → whenIdle → 读回复 → 发送
+   ⬜ 端到端验证（需重启 DSH 激活 apply）
+   ⬜ 双层隐藏消息（append 空 + replace）
+⬜ P1  表情 + 上下文压缩
+⬜ P2  多账号 + 每账号工具集
+⬜ P3  配置页 + 向导 + 富交互
 ```
 
 ## 文档

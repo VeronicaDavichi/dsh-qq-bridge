@@ -148,6 +148,49 @@ tags:
 
 > 旧版的教训：`loadConfig()` 里一个字段非法就让整个桥接起不来，而且日志只在文件里。
 
+### ⚠️ 实现坑：volatile 字段是引用对象
+
+这是 P0 实测踩到的最隐蔽的坑，必须写下来。
+
+带 `.extra('volatile', true)` 的字段（设置页可热改），DSH 传进 `apply()` 时**不是原始值**：
+
+```js
+const S = z.object({ enabled: z.boolean().default(false).extra('volatile', true) });
+S({ enabled: true })
+// → { enabled: { get: [Function], [Symbol(cosmokit.volatile.write)]: [Function] } }
+```
+
+**后果**：
+
+| 写法 | 结果 |
+|---|---|
+| `if (!config.enabled)` | **永远为真**（对象是 truthy）→ 插件以为自己没启用 |
+| `config.wake.probability` | `undefined`（外层是引用对象，没有属性） |
+
+**解法**：`apply()` 开头递归解包一次。
+
+```js
+function unwrap(v) {
+  if (v == null) return v;
+  if (typeof v.get === 'function') return unwrap(v.get());
+  if (Array.isArray(v)) return v.map(unwrap);
+  if (typeof v === 'object') {
+    const plain = {};
+    for (const [k, x] of Object.entries(v)) plain[k] = unwrap(x);
+    return plain;
+  }
+  return v;
+}
+```
+
+**另一个约束**：volatile 字段**不能嵌套**在另一个 volatile 字段内，否则 schemastery 抛：
+
+```
+volatile fields require a fixed object path without an enclosing volatile field
+```
+
+所以要么外层 volatile（内层字段普通），要么内层 volatile（外层普通），不能两层都标。
+
 ### 与 DSH 机制的对接
 
 | 需求 | 机制 |
