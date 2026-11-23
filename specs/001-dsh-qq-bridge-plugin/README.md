@@ -48,9 +48,8 @@ tags:
 
 ### 不做什么（第一版明确不做）
 
-- ❌ 黑话学习 / 联网搜索注入 / 语音发送
-- ❌ 迁移旧 `state/*.json`、修改 DSH 核心
-- ❌ 保留 131 个 HTTP 控制台端点（改为 DSH 配置页 + Remote action）
+- ❌ 黑话学习 / 联网搜索注入 / 语音发送；迁移旧 `state/*.json`
+- ❌ 修改 DSH 核心；保留 131 个 HTTP 控制台端点（改为 DSH 配置页 + Remote action）
 
 ## Design
 
@@ -260,6 +259,9 @@ Session 创建时用 `agentPresets.select(agent, presetId)` 绑定。
 （schema 展示 / `get()` 查找 / `executable()` 执行）保证了真正的隔离。
 会话级只能在账号已加载的集合里选，超出范围时提示而不是自动拉起。
 
+**⚠️ 零工具必须靠 `restrict` 而非 preset** —— `assemble()` 会把全局与 scoped 工具**合并**，
+preset 挡不住（实测全局 212 个、旧版 QQ 会话可见 **205 个**）。写法见 003。
+
 > 会话级的字段与 UI 见 [002-session-config-view](../002-session-config-view/README.md)。
 
 ### 机制 7：两级配置页与重启
@@ -376,7 +378,7 @@ llm:        { provider, model, reasoningEffort, maxTokens }
 | **`ctx.tools.execute()` 跑 MCP** | ✅ 可执行且**不写 Session 事件**（004 的地基）；错误在结果里不抛异常 |
 | `turn`/`step` 递增校验 | ❌ 无校验，任意值可 append |
 | `agentPresets.register()` / `select` | ✅ 运行时注册；`select` 仅「首次 turn 之前」可换 → 拆加载/可见两级 |
-| `tools.restrict({allow,deny})` | ✅ 按 agent scope，立即生效，三层对齐 |
+| `tools.restrict({allow,deny})` | ✅ **必须 agent.ctx**；`allow:[]` 合法（压到 0 工具），插件 ctx 会抛错 |
 | `conversation.view` / `settings.section` / 标题 API | ✅ 前者 `scope:session`（chat 0 / trajectory 10）；标题均可自定义 |
 
 ### 关键风险与开放问题
@@ -388,7 +390,6 @@ llm:        { provider, model, reasoningEffort, maxTokens }
 | 动态 preset 触发热重载抖动 / WS 泄漏 | 连接闪断 / 重复收消息 | 账号变更整批重建；`ctx.effect` 严格清理 |
 | `ctx.credentials` 与升级契约漂移 | 凭证卡住 / 注入失效 | P2 前验证 `resolve/set`；启动自检并显式失败 |
 | assistant 回复不可删除会累积 | 数百轮后膨胀 | 零工具单步使其很小；`/reset` 或 `fork` 重建兜底 |
-| 多账号的 SnowLuma 发现方式 | 自动扫 vs 显式配 | P2 定 |
 
 ### 备选方案（已否决）
 
@@ -397,4 +398,3 @@ llm:        { provider, model, reasoningEffort, maxTokens }
 | 继续外部进程 + HTTP | 认证/端口/令牌开销无法消除 |
 | 用 assistant 承载上下文 + replace 裁剪 | 平台硬约束：assistant 不能 replace（见机制 1） |
 | 用 developer role 承载上下文 | 语义偏系统指令，模型会当成约束而非记忆 |
-| 每次唤醒新建 Session | 丢 preset、丢缓存、成本更高 |

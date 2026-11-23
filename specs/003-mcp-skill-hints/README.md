@@ -193,9 +193,48 @@ function sanitizeSkill(text) {
 }
 ```
 
-**实现方式**：QQ agent 用**隔离 preset**（`agentPresets.serviceFor` 的 "isolated preset group"），
-默认 preset 的 plugins 里不挂工具行 ⇒ agent 看不到任何工具。
-开启时往该 preset 的 plugins 里加回对应行，**不影响全局**。
+**实现方式（实测修正：不是隔离 preset）**：
+
+`systemPrompt.assemble()` 会把**全局** toolProviders 和 scoped **合并**：
+
+```js
+const providers = [
+  ...this.layers.global.toolProviders.values(),        // ← 全局的
+  ...scopeLayers.flatMap(layer => [...layer.toolProviders.values()]),
+];
+```
+
+所以 preset 隔离的是**服务**，不是**工具**。实测（2026-11-23）：
+
+| 项 | 实测值 |
+|---|---|
+| 全局工具总数 | **212**（mcp=168 / native=44） |
+| 全局 MCP server | **15 个** |
+| 活跃 agent 数 | 36 |
+| **QQ 会话（`qqb-*`）可见工具** | **205 个** ← 旧版一直在继承全局 |
+| skill 是否工具 | ❌ 否（11 个全局 skill 不占工具位） |
+
+**旧版 64% 的 token 浪费就来自这 205 个工具。**
+
+**正确做法**：在 `agent.ctx` 上 restrict。
+
+```js
+ctx.on('agent/created', (agent) => {
+  if (!isQQSession(agent.id)) return;
+  // 必须在 agent.ctx 调用；插件 ctx 会抛 "requires a scoped context"
+  return agent.ctx.tools.restrict({ allow: config.tools.allow });
+});
+```
+
+`restrict({ allow: [] })` **合法**：源码只在 `allow` 与 `deny` **都是 undefined** 时才拒绝
+（"empty filter is almost always a materialized-empty-config bug"），空数组是 defined，
+且没有名字所以不会触发 unknown 检查 ⇒ **工具数压到 0**。
+
+| 目标 | 写法 |
+|---|---|
+| 零工具（默认） | `restrict({ allow: [] })` |
+| 只留一个 | `restrict({ allow: ['memory_recall'] })` |
+| 黑名单 | `restrict({ deny: ['bash', 'write'] })`（名字必须在全局集合里，否则抛错） |
 
 | 状态 | 工具数 | 轮数 | 延迟 | 适用 |
 |---|---|---|---|---|
@@ -243,8 +282,9 @@ function sanitizeSkill(text) {
 ### P3 — 可选工具开关（扩展位）
 
 - [ ] 隔离 preset：默认不含工具行 ⇒ 0 工具
+- [ ] 监听 `agent/created`，在 `agent.ctx.tools.restrict()` 上做零工具（**不是**靠 preset）
 - [ ] `tools.enabled` / `allow` / `maxPerTurn` / `maxSteps` 配置项
-- [ ] 开启时往 preset 的 plugins 加回对应行（不改全局）
+- [ ] 明确记录：全局 212 个工具会合并进来，preset 挡不住
 - [ ] 配置页明确标注代价（token ↑ / 延迟 ↑ / 必说确定性 ↓）
 
 ## Test

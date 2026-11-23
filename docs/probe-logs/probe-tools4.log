@@ -1,0 +1,20 @@
+
+=================== PROBE-TOOLS4 START 2026-11-23T10:33:23.386Z ===================
+[1] 全局工具总数: 212
+[1] mcp=168  native=44
+[1] MCP server(15): amarantine, amarantine-g995137175, apifox, chrome-devtools, dingtalk, filesystem, github, leanspec, memory, memory-g995137175, mysql, playwright, snowluma, snowluma-host, web-search-safe
+[1] native 样本: load_workspace_dependencies, memory_append, memory_read, memory_search, memory_rewrite, memory_digest, soul_read, soul_update, mcp_manager_list, mcp_manager_set_enabled, mcp_manager_restart, mcp_manager_add, word_create, word_read, word_update, excel_create, excel_read, excel_update, ppt_create, ppt_read
+[2] restrict({allow:[]}) 抛错 ✅: tools.restrict() requires a scoped context (agent.ctx): a context-global restriction would mask every agent — deny the tool for the intended agent instead
+[3] restrict({deny:全部}) 抛错: tools.restrict() requires a scoped context (agent.ctx): a context-global restriction would mask every agent — deny the tool for the intended agent instead
+[4] restrict(allow 单) 抛错: tools.restrict() requires a scoped context (agent.ctx): a context-global restriction would mask every agent — deny the tool for the intended agent instead
+[5] restrict({deny:[未知名]}) 抛错 ✅: tools.restrict() requires a scoped context (agent.ctx): a context-global restriction would mask every agent — deny the tool for the intended agent instead
+[6] 活跃 agent: 36
+[6] session-0a35ec8b-c71c-478e-981… => 247 个工具
+[6] session-ccd47e43-37f1-4d26-914… => 205 个工具
+[6] session-fd2dd92f-c814-4ee4-bec… => 247 个工具
+[6] session-6f578e44-be02-4d23-8db… => 214 个工具
+[6] qqb-p-505456846-994af57fa0e79e… => 205 个工具
+[6] qqb-g-675456565-536d52bccfbcb0… => 205 个工具
+[6] 会话总数: 36
+[7] 名字含 skill 的工具: （无）
+=================== PROBE-TOOLS4 END ===================

@@ -1,0 +1,7 @@
+
+=================== PROBE-TOOLS3 START 2026-11-23T10:32:42.900Z ===================
+FATAL Error: cannot get property "tools" without inject
+    at run (file:///E:/NodeProjects/dsh-qq-bridge/probe-tools3/index.js:36:21)
+    at Timeout._onTimeout (file:///E:/NodeProjects/dsh-qq-bridge/probe-tools3/index.js:18:5)
+    at listOnTimeout (node:internal/timers:685:17)
+    at process.processTimers (node:internal/timers:618:7)
