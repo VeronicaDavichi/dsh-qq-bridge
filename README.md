@@ -202,6 +202,7 @@ bge-m3（可选）──► 表情向量化 / 话题召回
 |---|---|
 | [specs/001-dsh-qq-bridge-plugin](specs/001-dsh-qq-bridge-plugin/) | 主架构：双层消息、零工具、表情检索、多账号 |
 | [specs/002-session-config-view](specs/002-session-config-view/) | 会话配置页：Slot 契约、三层继承、MCP 两级控制 |
+| [specs/003-mcp-skill-hints](specs/003-mcp-skill-hints/) | MCP 会话级技能提示：叠加层、安全约束、篇幅控制 |
 | [docs/probe-2026-11-23.md](docs/probe-2026-11-23.md) | 三份探针的完整结果与错误原文 |
 | [docs/probe-logs/](docs/probe-logs/) | 原始日志 |
 

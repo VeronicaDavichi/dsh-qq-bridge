@@ -267,8 +267,9 @@ Session 创建时用 `agentPresets.select(agent, presetId)` 绑定。
   + 重载表情库（重启的是**桥接连接**，不是 DSH 进程）
 - **凭证**：SnowLuma 的 HTTP/WS token 走 `ctx.credentials`，不落明文进配置
 
-> 会话配置页的详细设计（Slot 契约、字段、三层覆盖、MCP 可见性）
-> 见 [002-session-config-view](../002-session-config-view/README.md)。
+> 会话配置页见 [002-session-config-view](../002-session-config-view/README.md)；
+> 每个 MCP 的会话级**技能提示**（让模型知道何时拉起它）见
+> [003-mcp-skill-hints](../003-mcp-skill-hints/README.md)。
 
 ### 配置契约（草案，字段以 schemastery 为准）
 
