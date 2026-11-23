@@ -242,6 +242,7 @@ bge-m3（可选）──► 表情向量化 / 话题召回
 | [specs/006-transport-adapter](specs/006-transport-adapter/) | 连接层保险：薄抽象留着，SnowLuma 是主线，官方只作后路 |
 | [specs/007-config-ux](specs/007-config-ux/) | 配置体验：从 JSON 到人话（向导 + 自然语言控件） |
 | [specs/008-fault-degradation](specs/008-fault-degradation/) | 故障降级与紧急联络（不当众出丑） |
+| [specs/009-fault-visibility](specs/009-fault-visibility/) | 故障可见性：会话名 ⚠️ 前缀 + 配置页置顶 |
 | [docs/cache-analysis.md](docs/cache-analysis.md) | 缓存命中率与 token 成本账（新旧对比） |
 | [docs/latency-analysis.md](docs/latency-analysis.md) | 响应延迟推算：新版 3~5.6s，旧版 14s |
 | [docs/probe-2026-11-23.md](docs/probe-2026-11-23.md) | 三份探针的完整结果与错误原文 |
