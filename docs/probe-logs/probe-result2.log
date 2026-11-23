@@ -1,0 +1,27 @@
+
+=================== PROBE2 START 2026-11-23T08:36:13.800Z ===================
+[0] create OK seq=0
+[1] append #1 OK seq=0
+[1] append #2 OK seq=1
+[1] append #3 OK seq=2
+初始: deriveMessages=3
+    初始[0] assistant: "历史块 1"
+    初始[1] assistant: "历史块 2"
+    初始[2] assistant: "历史块 3"
+[2] surface.nodes=[0,1,2]
+[A] single-replace + sourceEventSeqs FAIL: assistant/message embeds its source stream and cannot carry sourceEventSeqs
+A后: deriveMessages=3
+    A后[0] assistant: "历史块 1"
+    A后[1] assistant: "历史块 2"
+    A后[2] assistant: "历史块 3"
+[A] nodes=[0,1,2]
+[B] multi-replace FAIL: assistant/message embeds its source stream and cannot carry sourceEventSeqs
+B后: deriveMessages=3
+    B后[0] assistant: "历史块 1"
+    B后[1] assistant: "历史块 2"
+    B后[2] assistant: "历史块 3"
+[B] nodes=[0,1,2] replaceGen=0
+[C] deriveMessages=3（如果压缩成功，应少于之前）
+[D] append 无 stream 字段 OK（stream 可省）
+[E] append 空 content OK
+=================== PROBE2 END ===================

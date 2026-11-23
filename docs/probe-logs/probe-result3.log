@@ -1,0 +1,49 @@
+
+=================== PROBE3 START 2026-11-23T08:36:54.173Z ===================
+[user] append x3 OK, deriveMessages=3, nodes=[0,1,2]
+[user] single-replace OK  newSeq=3
+[user] replace 后 deriveMessages=3, nodes=[3,1,2]
+[user]   [0] user: "user 压缩后的第1条"
+[user]   [1] user: "user 历史 2"
+[user]   [2] user: "user 历史 3"
+[user] range-replace OK  newSeq=4
+[user] 最终 deriveMessages=2, nodes=[4,2], replaceGen=2
+[user]   FINAL[0] user: "user 压掉前两个"
+[user]   FINAL[1] user: "user 历史 3"
+
+[developer] append x3 OK, deriveMessages=3, nodes=[0,1,2]
+[developer] single-replace OK  newSeq=3
+[developer] replace 后 deriveMessages=3, nodes=[3,1,2]
+[developer]   [0] developer: "developer 压缩后的第1条"
+[developer]   [1] developer: "developer 历史 2"
+[developer]   [2] developer: "developer 历史 3"
+[developer] range-replace OK  newSeq=4
+[developer] 最终 deriveMessages=2, nodes=[4,2], replaceGen=2
+[developer]   FINAL[0] developer: "developer 压掉前两个"
+[developer]   FINAL[1] developer: "developer 历史 3"
+
+[system] append x3 OK, deriveMessages=3, nodes=[0,1,2]
+[system] single-replace OK  newSeq=3
+[system] replace 后 deriveMessages=3, nodes=[3,1,2]
+[system]   [0] system: "system 压缩后的第1条"
+[system]   [1] system: "system 历史 2"
+[system]   [2] system: "system 历史 3"
+[system] range-replace FAIL: surface replace: node 0 holds the system prompt and may be rewritten only by a system/message over exactly that node
+[system] 最终 deriveMessages=3, nodes=[3,1,2], replaceGen=1
+[system]   FINAL[0] system: "system 压缩后的第1条"
+[system]   FINAL[1] system: "system 历史 2"
+[system]   FINAL[2] system: "system 历史 3"
+
+[assistant] append x3 OK, deriveMessages=3, nodes=[0,1,2]
+[assistant] single-replace FAIL: assistant/message embeds its source stream and cannot carry sourceEventSeqs
+[assistant] replace 后 deriveMessages=3, nodes=[0,1,2]
+[assistant]   [0] assistant: "assistant 历史 1"
+[assistant]   [1] assistant: "assistant 历史 2"
+[assistant]   [2] assistant: "assistant 历史 3"
+[assistant] range-replace FAIL: assistant/message embeds its source stream and cannot carry sourceEventSeqs
+[assistant] 最终 deriveMessages=3, nodes=[0,1,2], replaceGen=0
+[assistant]   FINAL[0] assistant: "assistant 历史 1"
+[assistant]   FINAL[1] assistant: "assistant 历史 2"
+[assistant]   FINAL[2] assistant: "assistant 历史 3"
+
+=================== PROBE3 END ===================
