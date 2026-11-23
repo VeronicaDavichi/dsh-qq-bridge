@@ -205,7 +205,7 @@ bge-m3（可选）──► 表情向量化 / 话题召回
 | [specs/003-mcp-skill-hints](specs/003-mcp-skill-hints/) | MCP 会话级技能提示：叠加层、安全约束、篇幅控制 |
 | [specs/004-memory-recall-injection](specs/004-memory-recall-injection/) | Memory recall 主动注入：实体驱动查询、四道成本闸 |
 | [specs/005-sticker-init-classify](specs/005-sticker-init-classify/) | 表情初始化：文本分类 + 子代理视觉兜底 |
-| [specs/006-transport-adapter](specs/006-transport-adapter/) | 连接层抽象：SnowLuma → QQ Bot API 迁移路径与能力降级 |
+| [specs/006-transport-adapter](specs/006-transport-adapter/) | 连接层保险：薄抽象留着，SnowLuma 是主线，官方只作后路 |
 | [docs/cache-analysis.md](docs/cache-analysis.md) | 缓存命中率与 token 成本账（新旧对比） |
 | [docs/latency-analysis.md](docs/latency-analysis.md) | 响应延迟推算：新版 3~5.6s，旧版 14s |
 | [docs/probe-2026-11-23.md](docs/probe-2026-11-23.md) | 三份探针的完整结果与错误原文 |

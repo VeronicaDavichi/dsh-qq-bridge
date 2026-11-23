@@ -9,32 +9,47 @@ tags:
 - migration
 ---
 
-# 006 连接层抽象与迁移（SnowLuma → QQ Bot API）
+# 006 连接层抽象（保险，不是迁移计划）
 
-> **Status**: planned · **Priority**: high · **Created**: 2026-11-23
+> **Status**: planned · **Priority**: low（保险） · **Created**: 2026-11-23
 > **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
 
 ## Overview
 
 ### 背景
 
-当前连接方式是 **SnowLuma**（个人号协议，OneBot v11）。但：
+当前连接方式是 **SnowLuma**（个人号协议，OneBot v11）。但 **SnowLuma 已删库**。
 
-- **SnowLuma 已删库**，不再维护
-- 社区已有官方替代：`@tencent-connect/dsh-qqbot@0.5.5`（DSH 官方 bundle，QQ Bot API v2）
+社区有官方替代：`@tencent-connect/dsh-qqbot@0.5.5`（DSH 官方 bundle，QQ Bot API v2）。
+
+### 决策：SnowLuma 是主线（2026-11-23，主人拍板）
+
+> 「倾向于 A，到实在不行了再走官方的小垃圾。」
+
+| 方案 | 取舍 |
+|---|---|
+| **A. SnowLuma 用到不能再用**（已选） | 保留表情包/拍一拍；承认随时可能失效 |
+| B. 现在做双 adapter | 两条路都通，但工作量翻倍 |
+| C. 尽快迁官方 | 官方维护更稳，但**丢失表情包和拍一拍** |
+
+**理由**：官方 Bot API 没有 sticker / poke 能力，迁过去是**产品能力降级**，不是技术优化。
+SnowLuma 现在还能跑，那就先把它用尽。
+
+**所以本 spec 不是迁移计划，是保险**：
+- 现在只做**薄抽象**（让业务代码别直接依赖 SnowLuma）
+- qqbot adapter **不做**，等真的需要那天
 
 ### 目标
 
-1. **抽象连接层**：上层逻辑不绑死 SnowLuma
-2. **声明能力**：每个 adapter 说明自己支持什么
-3. **能力降级**：不支持的功能自动跳过，而不是崩溃
-4. **不强制迁移**：现在是设计，P2 才考虑切
+1. 业务层通过一个**薄接口**访问连接层，不直接 import SnowLuma
+2. 接口带**能力声明**，为将来降级预留位置
+3. **不实现** qqbot adapter（除非 SnowLuma 真的失效）
 
 ### 不做什么
 
 - ❌ 现在不迁移（SnowLuma 还能跑）
-- ❌ 不 fork `dsh-qqbot`（它是完整方案，只需要它的连接层思路）
-- ❌ 不为 QQ Bot API 重写表情系统（做不到就是做不到）
+- ❌ 不实现 qqbot adapter（留着接口即可）
+- ❌ 不为 QQ Bot API 重写表情系统
 
 ## Design
 
@@ -136,24 +151,28 @@ P2：   qqbot adapter
 
 ## Plan
 
-### P0 — 接口与现有实现
+### P0 — 薄接口（现在做，防止耦合）
 
-- [ ] 定义 `QQAdapter` / `AdapterCapabilities` / 事件类型
-- [ ] SnowLuma adapter 包装现有连接逻辑（行为不变）
-- [ ] 业务层改为只调 Adapter，不直接碰 SnowLuma
+- [ ] 定义极简 `Transport` 接口：`connect` / `disconnect` / `onEvent` / `sendText` / `sendImage`
+- [ ] SnowLuma 实现该接口（行为完全不变，只是换个门面）
+- [ ] **业务代码禁止直接 import `snowluma-*`**，只能经由 `Transport`
+- [ ] 可选方法（sticker / poke）先全部按「SnowLuma 支持」写死，不搞 capability 分支
 
-### P1 — 能力门控
+> **P0 只要一件事：让将来能换。不需要现在就支持两套。**
 
-- [ ] 启动时读 caps，禁用不支持的功能
-- [ ] 降级日志（一次性，不刷屏）
-- [ ] 002 配置页按 caps 置灰不可用项
+### P2 — 能力声明（SnowLuma 出现失效迹象时再做）
 
-### P2 — qqbot adapter
+- [ ] `AdapterCapabilities` + 启动时读
+- [ ] 不支持的能力自动跳过 + 一次性日志
+- [ ] 002 配置页按 capabilities 置灰
+
+### P3 — qqbot adapter（只在 SnowLuma 真的不能用时）
 
 - [ ] 接 `@tencent-connect/qqbot-nodejs`
-- [ ] 扫码绑定流程（参考官方的 `setup/`）
+- [ ] 扫码绑定（参考官方 `setup/`）
 - [ ] 被动回复配额管理
 - [ ] 主动消息权限检测
+- [ ] 届时要接受：表情/拍一拍失效
 
 ## Test
 
