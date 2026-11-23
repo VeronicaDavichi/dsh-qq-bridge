@@ -77,7 +77,7 @@ export function apply(ctx, rawConfig) {
   // 注意：restrict 只能在 agent.ctx 上调用，插件 ctx 会抛 "requires a scoped context"。
   ctx.on('agent/created', async ({ agent }) => {
     const id = String(agent.id ?? '');
-    if (!id.startsWith('qqb-')) return; // 只看 QQ 会话
+    if (!id.startsWith('qqb-') && !id.startsWith('qqtest-')) return; // 只看 QQ 会话
     try {
       const allow = config.tools?.enabled ? config.tools.allow ?? [] : [];
       const dispose = agent.ctx.tools.restrict({ allow });
@@ -85,6 +85,17 @@ export function apply(ctx, rawConfig) {
       log(`[agent] ${id} 工具已收紧：${allow.length ? allow.join(',') : '零工具'}`);
     } catch (e) {
       log(`[agent] ${id} restrict 失败：${e?.message ?? e}`);
+    }
+
+    // turn 内部的错误会被 agent loop 吞掉（kick() 里 catch 后继续），
+    // 所以必须自己监听，否则「没有回复」永远查不出原因。
+    try {
+      agent.ctx.on('agent/error', (payload) => {
+        const err = payload?.error;
+        log(`[agent/error] ${id} turn=${payload?.turn} step=${payload?.step}：${err?.message ?? err}`);
+      });
+    } catch (e) {
+      log(`[agent] ${id} 注册 agent/error 失败：${e?.message ?? e}`);
     }
   });
 
@@ -128,14 +139,32 @@ export function apply(ctx, rawConfig) {
       };
 
       log(`[${key}] 唤醒（${reason}）→ followup`);
-      agent.followup(message);
-      await agent.whenIdle();
+      const before = session.seq;
+      const t0 = Date.now();
 
-      const reply = readLastAssistant(ctx, agent);
+      // 不能只靠 whenIdle：实测它会秒回（1ms），turn 根本没跑完。
+      // 改成等 session/event 的 turn/end —— 这是可靠的「本轮结束」信号。
+      const endReason = await runTurn(ctx, agent, session, message, log);
+      const elapsed = Date.now() - t0;
+      const after = session.seq;
+      log(`[${key}] turn 结束：${endReason?.kind ?? '?'}，耗时 ${elapsed}ms，session.seq ${before} → ${after}`);
+      if (endReason?.kind === 'error') {
+        log(`[${key}] turn 出错：${endReason.error?.message ?? JSON.stringify(endReason.error)}`);
+      }
+
+      const reply = readLastAssistant(ctx, agent, log);
       if (!reply) {
         log(`[${key}] 没有产出回复`);
         return;
       }
+
+      // 演练模式：走完整个流程但不动真格 —— 用于和旧桥接并存时验证
+      if (config.runtime?.dryRun) {
+        log(`[${key}] [dryRun] 本应发送：${reply.slice(0, 60)}${reply.length > 60 ? '…' : ''}`);
+        st.lastSpokeAt = Date.now();
+        return;
+      }
+
       await transport.sendText(msg.scope, msg.targetId, reply);
       st.lastSpokeAt = Date.now();
       log(`[${key}] 已回复 ${reply.length} 字`);
@@ -148,20 +177,33 @@ export function apply(ctx, rawConfig) {
   }
 
   async function getOrCreateAgent(key) {
-    const sessionId = encodeSessionId(key);
+    const sessionId = encodeSessionId(key, config.runtime?.sessionPrefix);
     const live = ctx.agents.get(sessionId);
     if (live) return live;
 
-    const handle = await ctx.agents.create({
-      sessionId,
-      agentOptions: {
-        provider: config.llm?.provider || undefined,
-        model: config.llm?.model || undefined,
-        reasoningEffort: config.llm?.reasoningEffort || undefined,
-      },
-    });
-    ctx.effect(() => handle.dispose());
-    log(`[${key}] 新建 agent ${sessionId}`);
+    const agentOptions = {
+      provider: config.llm?.provider || undefined,
+      model: config.llm?.model || undefined,
+      reasoningEffort: config.llm?.reasoningEffort || undefined,
+    };
+
+    // 先尝试 create；如果 session 已存在（上一次运行留下 / 别的实例建过），
+    // 改用 resume 接管，而不是直接失败。
+    let handle;
+    try {
+      handle = await ctx.agents.create({ sessionId, agentOptions });
+      log(`[${key}] 新建 agent ${sessionId}`);
+    } catch (e) {
+      const msg = String(e?.message ?? e);
+      if (!msg.includes('already exists')) throw e;
+      handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions });
+      log(`[${key}] 接管已有 agent ${sessionId}`);
+    }
+
+    // ⚠️ ctx.effect(callback) 会**执行** callback，callback 的返回值才是清理函数。
+    // 写成 `ctx.effect(() => handle.dispose())` 会在创建后立刻 dispose ——
+    // 表现为 followup 的消息进 inbox 后马上 outcome:"canceled"，turn 永远不启动。
+    ctx.effect(() => () => handle.dispose());
     return handle.agent;
   }
 
@@ -177,9 +219,9 @@ export function apply(ctx, rawConfig) {
 }
 
 /** group:123 → qqb-g-123（001 的会话 id 契约，MCP 工具靠它绑定） */
-function encodeSessionId(key) {
+function encodeSessionId(key, prefix = 'qqb-') {
   const [scope, id] = key.split(':');
-  return `qqb-${scope === 'group' ? 'g' : 'p'}-${id}`;
+  return `${prefix}${scope === 'group' ? 'g' : 'p'}-${id}`;
 }
 
 /**
@@ -195,12 +237,72 @@ function encodeSessionId(key) {
  *
  * 注意：会话跑久了隐藏层会累积 —— 压缩是 P1（机制 4），P0 先不管。
  */
+/**
+ * 推一轮并等它真正结束。
+ *
+ * 踩过两个坑：
+ *   ① `agent.whenIdle()` 实测 1ms 就返回，turn 根本没跑完
+ *   ② 在插件 ctx 上监听 `session/event` 也收不到（scope 过滤）
+ *
+ * 所以用最笨但最可靠的办法：轮询 session —— 等 assistant 消息出现，
+ * 并且 seq 连续两次不变（说明不再有新事件写入）。
+ *
+ * 单步零工具场景下，assistant 出现即代表这轮说完了。
+ */
+async function runTurn(ctx, agent, session, message, log) {
+  const deadline = Date.now() + 90000;
+  const startSeq = Number(session.seq);
+
+  agent.followup(message);
+
+  let lastSeq = startSeq;
+  let stable = 0;
+  while (Date.now() < deadline) {
+    await sleep(150);
+    const seq = Number(session.seq);
+    const msgs = safeMessages(session);
+
+    const hasAssistant = msgs.some((m) => m?.role === 'assistant');
+    if (hasAssistant && seq === lastSeq) {
+      stable += 1;
+      if (stable >= 2) {
+        log?.(`[turn] 收敛：seq=${seq} 消息=${msgs.length}`);
+        return { kind: 'completed' };
+      }
+    } else {
+      stable = 0;
+    }
+    lastSeq = seq;
+  }
+  throw new Error('turn 超时（90s 内没等到 assistant 消息）');
+}
+
+function safeMessages(session) {
+  try {
+    return session.deriveMessages();
+  } catch {
+    return [];
+  }
+}
+
+function sleep(ms) {
+  return new Promise((r) => {
+    const t = setTimeout(r, ms);
+    t.unref?.();
+  });
+}
+
 /** 从 session 里取最后一条 assistant 文本 */
-function readLastAssistant(ctx, agent) {
+function readLastAssistant(ctx, agent, log) {
   try {
     const session = ctx.sessions.get(agent.id);
-    if (!session) return '';
+    if (!session) {
+      log?.('[read] 拿不到 session');
+      return '';
+    }
     const msgs = session.deriveMessages();
+    const roles = msgs.map((m) => m?.role).join(',');
+    log?.(`[read] deriveMessages=${msgs.length} roles=[${roles}]`);
     for (let i = msgs.length - 1; i >= 0; i--) {
       const m = msgs[i];
       if (m?.role !== 'assistant') continue;
@@ -211,8 +313,8 @@ function readLastAssistant(ctx, agent) {
         .trim();
       if (text) return text;
     }
-  } catch {
-    /* 读不到就当没回复 */
+  } catch (e) {
+    log?.(`[read] 读取失败：${e?.message ?? e}`);
   }
   return '';
 }

@@ -108,6 +108,46 @@ session.append('developer/message', { message: { content: '错误：LLM 超时' 
 通知：✅ 发紧急联络人（首次发生时）
 ```
 
+### ⚠️ 实战案例：一次「完全静默」的失败
+
+P0 首次联调时，群里 @ 它 5 次，**一次都没回，也没有任何错误日志**。
+
+**真相**（解压 session 文件才看到）：
+
+```
+seq=5  agent/inbox/spliced  inserted:[{id:qq-...}]     ← followup 进队列
+seq=8  agent/inbox/spliced  removedCount:1
+       outcome: "canceled"                             ← 被取消了
+```
+
+没有 `turn/start`、没有 `assistant/message` —— **turn 从来没启动过**。
+
+**根因**：`ctx.effect` 的返回值语义用错。
+
+```js
+ctx.effect(() => handle.dispose());        // ❌ callback 被立即执行 ⇒ agent 创建即销毁
+ctx.effect(() => () => handle.dispose());  // ✅ 返回清理函数
+```
+
+**为什么难查**：
+
+1. 创建 agent 不报错（`create` 正常返回）
+2. `followup` 不报错（入队成功）
+3. `whenIdle()` 正常 resolve（agent 已 idle）
+4. **没有任何 error 事件**
+5. 只有 session 日志里那句 `outcome:"canceled"`
+
+**诊断工具**：Node 24 自带 zstd，直接解压 session 看事件：
+
+```js
+const zlib = require('node:zlib');
+const text = zlib.zstdDecompressSync(fs.readFileSync(path)).toString('utf8');
+// 每行一个事件，看 type 和 data
+```
+
+**教训**：查「没有回复」时，**先看 session 里有什么**，别猜时序。
+鱼鱼当时先怀疑 `whenIdle` 秒回、再怀疑 `session/event` scope 过滤，都是治标。
+
 ### 紧急联络人
 
 ```jsonc

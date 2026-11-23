@@ -197,18 +197,35 @@ bge-m3（可选）──► 表情向量化 / 话题召回
 ✅ Spec 008  故障降级（238 行）
 ✅ 探针 ×6   SQLite / 向量 / Session 注入 / tools.execute / restrict / skill
 
-🚧 P0  最小闭环（进行中）
+🚧 P0  最小闭环
    ✅ 插件骨架（package.json + cordis.patch.yml + Config + apply）
    ✅ 薄 Transport（SnowLuma WS + HTTP，含 token 自动发现）
    ✅ 唤醒判定（@ / 关键词 / 概率 / 冷却 / 白名单）+ 17 个单测
    ✅ 零工具（agent/created 时 restrict allow:[]）
-   ✅ followup → whenIdle → 读回复 → 发送
-   ⬜ 端到端验证（需重启 DSH 激活 apply）
-   ⬜ 双层隐藏消息（append 空 + replace）
+   ✅ 双层隐藏消息（append 空 + replace）+ 10 个单测
+   ✅ 端到端跑通：群里 @ 它 → **1252ms 回了一句话**
+   ⬜ 上下文压缩（机制 4）
 ⬜ P1  表情 + 上下文压缩
 ⬜ P2  多账号 + 每账号工具集
 ⬜ P3  配置页 + 向导 + 富交互
 ```
+
+## 实测结果（2026-11-23，独立 profile `qqtest`）
+
+```
+[agent] qqtest-g-914841492 工具已收紧：零工具
+[group:914841492] 唤醒（atMention）→ followup
+[turn] 收敛：seq=47 消息=11
+[group:914841492] turn 结束：completed，耗时 1252ms
+[group:914841492] 已回复 13 字
+```
+
+| 设计目标 | 实测 |
+|---|---|
+| 单轮 1 步零工具 | ✅ |
+| 响应 2~3s | ✅ **1252ms** |
+| 唤醒必说 | ✅ |
+| 双层隐藏消息 | ✅ |
 
 ## 文档
 

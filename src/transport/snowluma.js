@@ -47,7 +47,13 @@ export class SnowLumaTransport {
 
   /**
    * 从 SnowLuma 的 homeDir/config/onebot_<qq>.json 里读 WS token。
+   *
    * 这是旧版的教训：`homeDir` 填错目录 ⇒ 扫不到 config ⇒ token 永远拿不到。
+   *
+   * ⚠️ 结构有两种，都要兼容（2026-11-23 实测）：
+   *   新版：{ networks: { wsServers: [{ accessToken }] } }
+   *   旧版：{ wsServers: [{ accessToken }] }
+   * 只读旧结构会拿不到 token ⇒ WS 握手 1006。
    */
   static discoverWsToken(homeDir, log) {
     if (!homeDir) return null;
@@ -61,15 +67,20 @@ export class SnowLumaTransport {
         if (!name.startsWith('onebot_') || !name.endsWith('.json')) continue;
         try {
           const cfg = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
-          const token = cfg?.wsServers?.[0]?.accessToken;
+          const token =
+            cfg?.networks?.wsServers?.[0]?.accessToken ??
+            cfg?.wsServers?.[0]?.accessToken;
           if (token) {
-            log?.(`[transport] 从 ${name} 发现 WS token`);
-            return { token, qq: cfg?.account ?? '', nickname: cfg?.nickname ?? '' };
+            // 账号优先从文件名解析（onebot_<qq>.json），比配置字段可靠
+            const qq = name.replace(/^onebot_/, '').replace(/\.json$/, '');
+            log?.(`[transport] 从 ${name} 发现 WS token（账号 ${qq}）`);
+            return { token, qq, nickname: cfg?.nickname ?? '' };
           }
         } catch {
           /* 单个文件坏了不影响其它 */
         }
       }
+      log?.('[transport] config 目录里没找到可用的 WS token');
     } catch (e) {
       log?.(`[transport] 读 homeDir 失败：${e?.message ?? e}`);
     }

@@ -121,6 +121,12 @@ export const Config = z.object({
     ownerQQ: z.string()
       .default('')
       .description('主人 QQ 号。只用于日志标记，不影响权限。'),
+    dryRun: z.boolean()
+      .default(false)
+      .description('演练模式：走完整流程但**不真的发消息**，只写日志。用于和旧桥接并存时验证。'),
+    sessionPrefix: z.string()
+      .default('qqb-')
+      .description('DSH 会话 id 前缀。默认 qqb-；隔离测试时改成别的（如 qqtest-），避免和旧桥接共用会话。'),
   }).description('运行范围').extra('volatile', true),
 });
 
