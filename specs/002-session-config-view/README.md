@@ -39,8 +39,7 @@ tags:
 
 ### 不做什么
 
-- ❌ 不做全局配置页（那是 001 的 `settings.section`）
-- ❌ 不允许会话级改连接参数（wsUrl / token / 账号）或 LLM 模型
+- ❌ 不做全局配置页（那是 001 的 `settings.section`）；不允许会话级改连接参数或 LLM 模型
 
 ## Design
 
@@ -213,6 +212,7 @@ CREATE TABLE session_config (
 | | `fallbackReplies[]` | string[] / `["嗯","在","咋了","？"]` |
 | 工具 | `mcpAllow[]` | string[] / []（空=不限制；非空=只留这些） |
 | | `mcpDeny[]` | string[] / []（屏蔽这些 MCP server） |
+| | `llmTools[]` | string[] / []（**可选**：给 LLM 主动调的工具，默认空=零工具，见 003） |
 | 上下文 | `contextMaxBlocks` | 2~100 / 12 |
 | | `contextMaxChars` | 1000~50000 / 8000 |
 

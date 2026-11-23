@@ -180,6 +180,36 @@ function sanitizeSkill(text) {
 
 默认值可在全局配置里覆盖或清空。
 
+### 扩展位：可选开启少量工具（默认关闭）
+
+「零工具」是默认体验，但不锁死。姐姐要的是**留给别人扩展**的开关。
+
+```jsonc
+"tools": {
+  "enabled": false,          // 默认关，关着就是 0 工具 1 轮
+  "allow": [],               // 开启后放行哪些工具（如 memory_recall / send_sticker）
+  "maxPerTurn": 3,           // 单轮最多调几个
+  "maxSteps": 2              // 最多几轮，防止回到 9.6 步的老路
+}
+```
+
+**实现方式**：QQ agent 用**隔离 preset**（`agentPresets.serviceFor` 的 "isolated preset group"），
+默认 preset 的 plugins 里不挂工具行 ⇒ agent 看不到任何工具。
+开启时往该 preset 的 plugins 里加回对应行，**不影响全局**。
+
+| 状态 | 工具数 | 轮数 | 延迟 | 适用 |
+|---|---|---|---|---|
+| **关闭（默认）** | 0 | 1 | 2~3s | 绝大多数群 |
+| 开启（少量） | 1~5 | 1~2 | 3~6s | 想让模型主动查记忆/挑表情的场景 |
+
+**开启的代价**（必须写进配置页提示）：
+
+1. 工具 schema 进 token（每个约 200~800 字符）
+2. LLM 可能多轮调用 ⇒ 延迟上升（旧版 9.6 步就是这么来的）
+3. 「唤醒必说」的确定性下降（模型可能先调工具再回）
+
+> **默认值必须是关闭**。这是扩展位，不是推荐用法。
+
 ### 与「极简提示词」的取舍（这是有意的例外）
 
 | 层 | 内容 | 频率 | 成本 |
@@ -210,6 +240,13 @@ function sanitizeSkill(text) {
 - [ ] 每条 MCP 一行：`勾选 + 输入框（占位=默认值）`
 - [ ] 实时预览最终注入文本
 
+### P3 — 可选工具开关（扩展位）
+
+- [ ] 隔离 preset：默认不含工具行 ⇒ 0 工具
+- [ ] `tools.enabled` / `allow` / `maxPerTurn` / `maxSteps` 配置项
+- [ ] 开启时往 preset 的 plugins 加回对应行（不改全局）
+- [ ] 配置页明确标注代价（token ↑ / 延迟 ↑ / 必说确定性 ↓）
+
 ## Test
 
 - [ ] 配了 skill 的会话，提示词里出现【工具使用指引】
@@ -220,6 +257,9 @@ function sanitizeSkill(text) {
 - [ ] 会话 A 改 skill 不影响会话 B
 - [ ] agent 销毁后 section 被清理（不泄漏）
 - [ ] 连续多轮内容稳定 ⇒ cache hit 不下降
+- [ ] **默认 `tools.enabled=false`** ⇒ agent 可见工具数 = 0，单轮 1 步
+- [ ] 开启 `allow=['memory_recall']` ⇒ 只看到那一个工具，且不影响其它账号
+- [ ] 开启后 `maxSteps` 生效，不会无限循环
 
 ## Notes
 
