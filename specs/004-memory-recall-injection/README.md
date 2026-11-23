@@ -1,0 +1,233 @@
+---
+status: planned
+created: 2026-11-23
+priority: high
+parent: '001'
+tags:
+- plugin
+- memory
+- mcp
+- prompt
+---
+
+# 004 Memory recall 主动注入
+
+> **Status**: planned · **Priority**: high · **Created**: 2026-11-23
+> **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
+> **相关**：[003 MCP 技能提示](../003-mcp-skill-hints/README.md)
+
+## Overview
+
+### 问题
+
+零工具 LLM 不会自己调 `recall`。003 的 skill 提示只能告诉它「你有记忆能力」，
+但模型在「只看到几条聊天记录 + 一句触发」的极简提示下，**大概率想不起来去查**。
+
+### 目标
+
+**代码替它 recall，把结果直接递到它手上。**
+
+```
+唤醒（必须回答）
+  → 构造查询词（实体驱动）
+  → 调 memory MCP 的 recall
+  → 结果拼成【相关记忆】
+  → 塞进隐藏层 user（屏幕看不到，模型看得到）
+  → LLM 直接看到，不用自己查
+```
+
+这与「零工具」同一哲学：**能用代码做的，别让模型做。**
+
+### 不做什么
+
+- ❌ 不在「可以不回答」的轮次 recall（用户明确：装死的时候不需要）
+- ❌ 不让 LLM 自己决定查不查
+- ❌ 不把 memory 的全量数据塞进去（只取 top-K）
+
+## Design
+
+### 时机：只在「被要求必须回答」时
+
+| 唤醒原因 | 是否 recall | 理由 |
+|---|---|---|
+| `atMention` / 被引用 | ✅ **要** | 必须回，最依赖记忆 |
+| `mustReply`（补发） | ✅ **要** | 同上 |
+| 关键词 / 概率 / 拍一拍 | ❌ 不 | 可以装死，不值得花一次 RTT |
+| `proactiveCheck`（主动开话题） | ❌ 不 | 这是"我找话说"，不是"回答别人" |
+| `private`（私聊） | ✅ **要** | 一对一，基本都需要 |
+
+> 依据用户原话：「被要求必须回答时，不回答装死的时候不需要。」
+
+### 查询词：实体驱动（分层扩充）
+
+姐姐在 amarantine 里写过检索分词，规则是 **bigram 滑窗**（`tokenize.py`，零依赖、不用 jieba）。
+这里复用同一套分词思路，构造查询词：
+
+```
+取触发句
+  └─ bigram 分词 → 过滤停用词 → 有实义实体吗？
+       ├─ 有 → 用「该句」做 query ✅
+       └─ 没有 → 补上文 3 句，再拆
+                  ├─ 有 → 用「这 4 句」做 query ✅
+                  └─ 没有 → 继续补，最多到 8 句
+                             ├─ 有 → recall ✅
+                             └─ 8 句仍没有 → **放弃本次 recall**
+```
+
+**为什么不是无脑拼全部**：查询越长，向量越"平均"，反而召不回具体的事。
+4~8 句是"够具体又不发散"的区间。
+
+### 实体判定（这是唯一需要新造的东西）
+
+amarantine 有 bigram 分词和 `match_entities(a, b)`（两个实体互比），
+但**没有**「从一段文本里抽出已知实体」的接口。
+
+所以插件侧实现一个轻量判定：
+
+```js
+function hasEntity(text, knownEntities) {
+  const tokens = bigramTokens(text)          // 与 amarantine 同规则
+    .filter(t => !STOPWORDS.has(t));         // 去掉「的了是吗啊」等
+  if (knownEntities.size > 0) {
+    return tokens.some(t => knownEntities.has(t));
+  }
+  // 已知实体集为空时退化为启发式：存在 ≥2 字的实义词
+  return tokens.some(t => t.length >= 2 && !STOPWORDS.has(t));
+}
+```
+
+| 依据 | 说明 |
+|---|---|
+| **bigram 分词** | 复用 amarantine `tokenize.py` 的规则（CJK 相邻 2 字滑窗） |
+| **停用词表** | 内置 ~50 个（的/了/吗/呢/啊/我/你/他…） |
+| **已知实体集合** | 可选。从历次 recall 结果里累积维护；为空时用启发式 |
+
+> ⚠️ 这是本 spec 最"软"的一块。真实效果必须用群里的语料验证，
+> 可能需要调整停用词和长度阈值。
+
+### 多 memory 并存：全 recall + 合并
+
+一个群可能同时挂 `amarantine`（主人记忆）和 `memory`（群知识图谱）。
+按 `mcpAllow` 顺序依次 recall，结果：
+
+1. **分段标注来源**（让模型知道哪条来自哪个库）
+2. **去重**（完全相同或编辑距离极近的条目只留一条）
+3. **按相关度排序**，超长截断
+
+### 技术路径：`ctx.tools.execute()`
+
+桥接作为 Host 插件，可以直接执行 MCP 工具：
+
+```js
+const result = await ctx.tools.execute({
+  calls: [{
+    type: 'tool-call',
+    id: 'recall-1',
+    name: 'mcp__amarantine__memory_recall',
+    arguments: JSON.stringify({ query, token_budget: 800 }),
+  }],
+  signal,                    // 带超时
+  agent,                     // 带上 agent，走它的 guard
+  // 不传 log ⇒ 期望不写 turn/step 事件
+});
+```
+
+### ⚠️ 最大风险：会不会污染 surface？
+
+如果直接执行工具会往 Session 里追加 `tool/result` 事件，那每次 recall 都多一条上下文 —— 就白干了。
+
+`ToolBatchInput.log` 是**可选**的：
+
+```ts
+readonly log?: { readonly turn: number; readonly step: number };
+```
+
+**P0 必须先验证**：不传 `log` 是否真的不产生事件。
+
+**若验证失败**，退路：
+1. 改用 MCP 的「资源读取」而不是工具调用
+2. 或接受一条 `tool/result`（它语义上也算"我查了记忆"，不算太脏）
+
+### 注入形态
+
+塞进**隐藏层 user**（与群聊记录同一条，屏幕看不到）：
+
+```
+【群聊记录】
+  张三：上次那个报告交了吗
+【相关记忆】
+  · [amarantine] 主人周五要交 Q4 报告，目前进度 60%
+  · [memory] 主人讨厌柿子
+【现在】张三 @ 了你
+```
+
+### 四道成本闸
+
+| 闸 | 值 | 作用 |
+|---|---|---|
+| **时机闸** | 只在 `mustReply` / `private` | 绝大多数轮不触发 |
+| **超时闸** | 300ms | 超时直接跳过，不阻塞回合 |
+| **长度闸** | 总 ≤400 字符 | 防止记忆膨胀 |
+| **节流闸** | 同会话 60s 内最多一次 | 连发消息不重复查 |
+
+### 对缓存的影响
+
+recall 结果会被**塞进隐藏层 user 的新节点**（末尾追加），不影响前缀缓存。
+但如果它被塞进"已有节点"（替换），就会破坏缓存 —— **所以必须是 append，不能 replace**。
+
+## Plan
+
+### P0 — 验证与骨架
+
+- [ ] **验证 `ctx.tools.execute()` 不传 `log` 是否产生事件**（阻塞项）
+- [ ] 单 memory 的 recall 调用打通
+- [ ] 超时与异常不阻塞回合（fail-open）
+
+### P1 — 查询词与实体判定
+
+- [ ] `bigramTokens()` 与 amarantine 同规则
+- [ ] 停用词表（~50 个）
+- [ ] `hasEntity()` 启发式 + 已知实体集合
+- [ ] 分层扩充：1 句 → 4 句 → 8 句 → 放弃
+
+### P2 — 多 memory 与注入
+
+- [ ] 多 memory 全 recall + 分段 + 去重
+- [ ] 拼进隐藏层 user（append，不 replace）
+- [ ] 四道成本闸
+
+## Test
+
+- [ ] 被 @ 时触发了 recall；概率唤醒时不触发
+- [ ] 单句含实体 → 只用该句；不含 → 补到 4 句；8 句仍无 → 不 recall
+- [ ] 两个 memory 的结果都出现且按来源分段
+- [ ] recall 超时 300ms 后回合正常继续（fail-open）
+- [ ] 连续两条消息 60s 内只 recall 一次
+- [ ] recall 结果**不产生** `tool/result` 事件（或产生但已确认可接受）
+- [ ] 注入后前缀缓存命中率不下降（append 不 replace）
+- [ ] memory 不可用时不影响正常回复
+
+## Notes
+
+### 已确认
+
+| 项 | 结果 |
+|---|---|
+| amarantine 分词规则 | bigram 滑窗，CJK 相邻 2 字，零依赖（`tokenize.py`） |
+| amarantine 有 `match_entities(a,b)` | 但**没有**「从文本抽已知实体」的接口 |
+| `ctx.tools.execute()` 可执行 MCP 工具 | 签名确认，需带 `agent` 走 guard |
+
+### 待验证
+
+1. **`log` 不传是否真的不写事件**（阻塞项，P0 第一件事）
+2. **实体判定准确率**：需要真实群聊语料，停用词/长度阈值可能要调
+3. **recall 的实际延迟**：amarantine 走 WSL + Python，可能不止 300ms
+
+### 备选方案（已否决）
+
+| 方案 | 否决原因 |
+|---|---|
+| 让 LLM 自己调 recall | 正是要消除的行为 |
+| 每轮都 recall | 用户明确：装死时不需要 |
+| 用全部历史消息做 query | 向量平均化，召不回具体事件 |
+| 把 memory 全量数据常驻注入 | token 爆炸，且与缓存冲突 |

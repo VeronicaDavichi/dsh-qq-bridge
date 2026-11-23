@@ -13,6 +13,8 @@ tags:
 
 > **Status**: planned · **Priority**: high · **Created**: 2026-11-23
 > **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
+> **相关**：[004 Memory recall 主动注入](../004-memory-recall-injection/README.md) ——
+> 本篇教模型「何时用」，004 直接替它把结果查好递过去。
 
 ## Overview
 
