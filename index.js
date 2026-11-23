@@ -11,6 +11,7 @@ import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake, isAllowed, sessionKey } from './src/wake.js';
 import { injectHiddenContext, buildHiddenContext, buildTrigger } from './src/hidden.js';
 import { FaultReporter } from './src/faults.js';
+import { TitleManager, groupTitle } from './src/title.js';
 
 export const name = 'dsh-qq-bridge';
 export const inject = ['agents', 'sessions'];
@@ -80,6 +81,22 @@ export function apply(ctx, rawConfig) {
     else faults.report('snowluma', 'WS 未连接，重连中');
   });
 
+  // 会话标题管理（001 机制 6 + 009）：基础名「群名（群号）」+ 故障时 ⚠️ 前缀
+  // ⚠️ 不能在 apply 时取服务：那时 sessionTitle 还没就绪（实测拿到 undefined）。
+  // 延迟到第一次真的要用时再取。
+  let titles;
+  const getTitles = () => {
+    if (titles !== undefined) return titles || null;
+    const svc = ctx.get('sessionTitle');
+    if (!svc) return null; // 还没就绪，下次再试
+    titles = new TitleManager({ sessionTitle: svc, log });
+    log('[title] 标题管理已就绪');
+    return titles;
+  };
+
+  /** 群名缓存：避免每次都调 get_group_info */
+  const groupNames = new Map();
+
   /** 每个会话的运行态（内存，丢了就丢了 —— 不落盘是刻意的，重启即失忆） */
   const state = new Map();
   const stateOf = (key) => {
@@ -141,6 +158,18 @@ export function apply(ctx, rawConfig) {
       const session = ctx.sessions.get(agent.id);
       if (!session) throw new Error('拿不到 session');
 
+      // 首次见到这个群 → 取群名 → 会话标题「群名（群号）」
+      const tm = getTitles();
+      if (tm && msg.scope === 'group' && !tm.base.has(String(session.id))) {
+        let name = groupNames.get(msg.targetId);
+        if (!name) {
+          const info = await transport.getGroupInfo(msg.targetId);
+          name = info?.name || '';
+          if (name) groupNames.set(msg.targetId, name);
+        }
+        tm.setBase(session, groupTitle(name, msg.targetId));
+      }
+
       // ① 先造隐藏层：append 空 → replace 成真实记录
       //    UI 看到的是那条「空」的，模型看到 replace 后的完整记录（001 机制 1）
       injectHiddenContext(session, buildHiddenContext(msg));
@@ -182,6 +211,7 @@ export function apply(ctx, rawConfig) {
       await transport.sendText(msg.scope, msg.targetId, reply);
       st.lastSpokeAt = Date.now();
       faults.recover('llm'); // 能发出回复 ⇒ LLM 通路正常
+      getTitles()?.setWarn(session, false);
       log(`[${key}] 已回复 ${reply.length} 字`);
     } catch (e) {
       // 不当众出丑（008）：错误只进日志，不发到 QQ
@@ -191,6 +221,8 @@ export function apply(ctx, rawConfig) {
       // 只在「疑似 LLM 通路故障」时上报 —— 单条消息发送失败不算系统故障
       if (/turn 超时|llm|model|模型|provider/i.test(detail)) {
         faults.report('llm', `${key}: ${detail}`);
+        // 009：会话名加 ⚠️ 前缀（主人扫一眼就能发现这个群出问题）
+        if (session) getTitles()?.setWarn(session, true);
       }
     } finally {
       st.busy = false;

@@ -1,0 +1,152 @@
+// 会话标题管理（001 机制 6 + 009）的单测。
+// 跑法：node test/title.test.mjs
+import assert from 'node:assert';
+import { TitleManager, groupTitle } from '../src/title.js';
+
+let pass = 0;
+let fail = 0;
+function t(name, fn) {
+  try { fn(); console.log(`  ✅ ${name}`); pass++; }
+  catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
+}
+
+function make(opts = {}) {
+  const renamed = [];
+  const logs = [];
+  const mgr = new TitleManager({
+    sessionTitle: {
+      rename: (session, title) => {
+        renamed.push({ id: String(session.id), title });
+        return { title };
+      },
+      get: () => undefined,
+    },
+    log: (x) => logs.push(x),
+    throttleMs: opts.throttleMs ?? 0,
+  });
+  return { mgr, renamed, logs };
+}
+
+const sess = (id) => ({ id });
+
+console.log('=== groupTitle ===');
+
+t('群名 + 群号', () => assert.strictEqual(groupTitle('测试群', '123'), '测试群（123）'));
+t('只有群号', () => assert.strictEqual(groupTitle('', '123'), '群 123'));
+t('只有群名', () => assert.strictEqual(groupTitle('测试群', ''), '测试群'));
+t('都没有', () => assert.strictEqual(groupTitle('', ''), '群 '));
+
+console.log('\n=== 基础标题 ===');
+
+t('setBase 会改名', () => {
+  const { mgr, renamed } = make();
+  mgr.setBase(sess('s1'), '测试群（123）');
+  assert.strictEqual(renamed.length, 1);
+  assert.strictEqual(renamed[0].title, '测试群（123）');
+});
+
+t('同标题重复 setBase 不改名', () => {
+  const { mgr, renamed } = make();
+  mgr.setBase(sess('s1'), '测试群（123）');
+  mgr.setBase(sess('s1'), '测试群（123）');
+  assert.strictEqual(renamed.length, 1, '标题没变不该重复写事件');
+});
+
+t('空标题忽略', () => {
+  const { mgr, renamed } = make();
+  mgr.setBase(sess('s1'), '');
+  mgr.setBase(sess('s1'), '   ');
+  assert.strictEqual(renamed.length, 0);
+});
+
+console.log('\n=== 告警装饰 ===');
+
+t('setWarn(true) 加 ⚠️ 前缀', () => {
+  const { mgr, renamed } = make();
+  mgr.setBase(sess('s1'), '测试群（123）');
+  mgr.setWarn(sess('s1'), true);
+  assert.strictEqual(renamed.length, 2);
+  assert.ok(renamed[1].title.startsWith('⚠️ '), `实际: ${renamed[1].title}`);
+  assert.strictEqual(renamed[1].title, '⚠️ 测试群（123）');
+});
+
+t('setWarn(false) 去掉前缀', () => {
+  const { mgr, renamed } = make();
+  mgr.setBase(sess('s1'), '测试群（123）');
+  mgr.setWarn(sess('s1'), true);
+  mgr.setWarn(sess('s1'), false);
+  assert.strictEqual(renamed[renamed.length - 1].title, '测试群（123）');
+});
+
+t('重复 setWarn(true) 不改名（状态没变）', () => {
+  const { mgr, renamed } = make();
+  mgr.setBase(sess('s1'), '测试群（123）');
+  mgr.setWarn(sess('s1'), true);
+  const n = renamed.length;
+  mgr.setWarn(sess('s1'), true);
+  mgr.setWarn(sess('s1'), true);
+  assert.strictEqual(renamed.length, n, '状态没变不该重复改名');
+});
+
+t('没有基础标题时 setWarn 不报错也不改名', () => {
+  const { mgr, renamed } = make();
+  mgr.setWarn(sess('s1'), true);
+  assert.strictEqual(renamed.length, 0);
+});
+
+t('先 warn 再 setBase → 保留 ⚠️', () => {
+  const { mgr, renamed } = make();
+  mgr.setWarn(sess('s1'), true); // 此时无基础标题，不改名
+  mgr.setBase(sess('s1'), '测试群（123）');
+  assert.strictEqual(renamed.length, 1);
+  assert.strictEqual(renamed[0].title, '⚠️ 测试群（123）', '有告警时设置基础标题应带前缀');
+});
+
+console.log('\n=== 节流 ===');
+
+t('节流窗口内改名被跳过', () => {
+  const { mgr, renamed, logs } = make({ throttleMs: 5000 });
+  mgr.setBase(sess('s1'), 'A（1）');   // force=true，允许
+  mgr.setWarn(sess('s1'), true);       // 节流内，被跳过
+  assert.strictEqual(renamed.length, 1, `实际改名 ${renamed.length} 次`);
+  assert.ok(logs.some((l) => l.includes('节流')));
+});
+
+t('expected() 反映真实状态（即使被节流）', () => {
+  const { mgr } = make({ throttleMs: 5000 });
+  mgr.setBase(sess('s1'), 'A（1）');
+  mgr.setWarn(sess('s1'), true); // 改名被节流，但状态记录了
+  assert.strictEqual(mgr.expected('s1'), '⚠️ A（1）');
+});
+
+console.log('\n=== 多会话隔离 ===');
+
+t('不同会话互不影响', () => {
+  const { mgr, renamed } = make();
+  mgr.setBase(sess('s1'), '群A（1）');
+  mgr.setBase(sess('s2'), '群B（2）');
+  mgr.setWarn(sess('s1'), true);
+  assert.strictEqual(mgr.expected('s1'), '⚠️ 群A（1）');
+  assert.strictEqual(mgr.expected('s2'), '群B（2）');
+  assert.strictEqual(renamed.length, 3);
+});
+
+console.log('\n=== 容错 ===');
+
+t('rename 抛错不影响状态', () => {
+  const logs = [];
+  const mgr = new TitleManager({
+    sessionTitle: {
+      rename: () => { throw new Error('服务已销毁'); },
+      get: () => undefined,
+    },
+    log: (x) => logs.push(x),
+    throttleMs: 0,
+  });
+  mgr.setBase(sess('s1'), '群A（1）');
+  assert.ok(logs.some((l) => l.includes('改名失败')));
+  assert.strictEqual(mgr.expected('s1'), '群A（1）', '状态仍应记录');
+});
+
+console.log(`\n合计: ${pass} pass / ${fail} fail`);
+process.exit(fail === 0 ? 0 : 1);

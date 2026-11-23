@@ -208,6 +208,29 @@ export class SnowLumaTransport {
       : { user_id: Number(targetId), message: [{ type: 'text', data: { text } }] };
     return this._call(action, params);
   }
+
+  /**
+   * 拿群信息（用于会话标题「群名（群号）」）。
+   * 失败返回 null，调用方退回「群 <群号>」。
+   */
+  async getGroupInfo(groupId) {
+    try {
+      const r = await this._call('get_group_info', { group_id: Number(groupId) });
+      return { name: String(r?.data?.group_name ?? ''), id: String(groupId) };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 拿登录账号信息（用于 Workspace / 账号名）。 */
+  async getLoginInfo() {
+    try {
+      const r = await this._call('get_login_info', {});
+      return { qq: String(r?.data?.user_id ?? ''), name: String(r?.data?.nickname ?? '') };
+    } catch {
+      return null;
+    }
+  }
 }
 
 /**
