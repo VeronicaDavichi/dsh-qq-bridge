@@ -9,6 +9,7 @@
 import { Config } from './src/config.js';
 import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake, isAllowed, sessionKey } from './src/wake.js';
+import { injectHiddenContext, buildHiddenContext, buildTrigger } from './src/hidden.js';
 
 export const name = 'dsh-qq-bridge';
 export const inject = ['agents', 'sessions'];
@@ -111,11 +112,18 @@ export function apply(ctx, rawConfig) {
     st.busy = true;
     try {
       const agent = await getOrCreateAgent(key);
-      const promptText = buildPrompt(msg, reason);
+      const session = ctx.sessions.get(agent.id);
+      if (!session) throw new Error('拿不到 session');
+
+      // ① 先造隐藏层：append 空 → replace 成真实记录
+      //    UI 看到的是那条「空」的，模型看到 replace 后的完整记录（001 机制 1）
+      injectHiddenContext(session, buildHiddenContext(msg));
+
+      // ② 再推一条干净的触发消息（这条两边都看得到）
       const message = {
         id: `qq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         role: 'user',
-        content: [{ type: 'text', text: promptText }],
+        content: [{ type: 'text', text: buildTrigger(msg, reason) }],
         source: { kind: 'user' },
       };
 
@@ -175,20 +183,18 @@ function encodeSessionId(key) {
 }
 
 /**
- * 组装本轮 user 文本。
- * P0 是单层；001 机 1 的双层（append 空 + replace）在 P0.1 升级。
+ * 双层隐藏上下文（001 机制 1）。
+ *
+ * 做法：先 append 一条空 content 的 user，再立刻 replace 成真实记录。
+ * 依据 dsh-session/surface.ts：
+ *   "Append-origin events are that transcript's durable source material;
+ *    replacement copies stay model-only."
+ * ⇒ 屏幕侧保留 append 的空版本，模型侧看到 replace 后的记录。
+ *
+ * 两条必须成对：只 append 空不 replace，会给模型留下一条空消息（探针实测）。
+ *
+ * 注意：会话跑久了隐藏层会累积 —— 压缩是 P1（机制 4），P0 先不管。
  */
-function buildPrompt(msg, reason) {
-  const lines = [];
-  lines.push(`【群聊消息】${msg.senderName || msg.senderId}：${msg.text}`);
-  if (reason === 'atMention') lines.push('【现在】有人 @ 了你或引用了你的消息');
-  else if (reason === 'private') lines.push('【现在】私聊消息');
-  else if (reason.startsWith('keyword:')) lines.push(`【现在】提到了关键词「${reason.slice(8)}」`);
-  else lines.push('【现在】群里在聊，你可以选择接一句');
-  lines.push('直接说话，不要解释你在做什么。');
-  return lines.join('\n');
-}
-
 /** 从 session 里取最后一条 assistant 文本 */
 function readLastAssistant(ctx, agent) {
   try {
