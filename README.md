@@ -1,14 +1,8 @@
-<div align="center">
-
 # 🐟 dsh-qq-bridge
 
-**把 QQ 群聊接进 DeepSeek Harness，让 LLM 只说一句话**
+> **把 QQ 群聊接进 DeepSeek Harness，让 LLM 只说一句话**
 
-[![status](https://img.shields.io/badge/status-design%20phase-blue)]()
-[![specs](https://img.shields.io/badge/specs-2%20written-success)]()
-[![probes](https://img.shields.io/badge/probes-3%20passed-brightgreen)]()
-
-</div>
+**状态** 设计阶段 · **Spec** 2 份 · **探针** 3/3 通过
 
 ---
 
@@ -213,8 +207,4 @@ bge-m3（可选）──► 表情向量化 / 话题召回
 
 ---
 
-<div align="center">
-
 **让 LLM 做它最擅长的事：说话。**
-
-</div>

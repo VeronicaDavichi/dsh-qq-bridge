@@ -204,7 +204,7 @@ CREATE TABLE session_config (
 | 成员 | `speakerIds[]` | string[] / [] |
 | 节奏 | `batchWindowMs` | 5000~120000 / 15000 |
 | | `cooldownMs` | 0~3600000 / 60000 |
-| 潜水 | `mode` | `diving` \| `active` / diving |
+| 潜水 | `mode` | `diving` 或 `active`，默认 diving |
 | | `infinite` | bool / true |
 | | `sleepMs` | 60000~86400000 / 3600000 |
 | 响应 | `burstMax` | 1~8 / 2 |
