@@ -1,0 +1,37 @@
+
+=================== PROBE-EMPTY START 2026-11-23T09:47:18.739Z ===================
+
+=== 场景 A：append 空 content ===
+append 空 content OK, seq=0
+A1  deriveMessages=1  nodes=[0]
+   A1[0] role=user contentBlocks=0 text=""
+
+=== 场景 B：先 append 占位「.」再 replace ===
+append 占位 OK, seq=0
+B1  deriveMessages=1  nodes=[0]
+   B1[0] role=user contentBlocks=1 text="."
+replace 成真实内容 OK, seq=1
+B2  deriveMessages=1  nodes=[1]
+   B2[0] role=user contentBlocks=1 text="【群聊记录】张三：今天好热
+李四：是啊
+【现在】@你：在吗"
+
+=== 场景 C：append 空 + replace 成真实内容（目标方案）===
+append 空 OK, seq=0
+C1  deriveMessages=1  nodes=[0]
+   C1[0] role=user contentBlocks=0 text=""
+replace OK, seq=1
+C2  deriveMessages=1  nodes=[1]
+   C2[0] role=user contentBlocks=1 text="【群聊记录】这是模型才看得到的内容"
+
+=== 场景 D：空 + 正常消息混排 ===
+D  deriveMessages=2  nodes=[0,1]
+   D[0] role=user contentBlocks=0 text=""
+   D[1] role=user contentBlocks=1 text="【现在】@你：芙芙在吗"
+
+=== 场景 E：连续两条空 content ===
+E  deriveMessages=2  nodes=[0,1]
+   E[0] role=user contentBlocks=0 text=""
+   E[1] role=user contentBlocks=0 text=""
+
+=================== PROBE-EMPTY END ===================

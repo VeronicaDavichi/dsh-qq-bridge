@@ -119,8 +119,9 @@ UI 只渲染 append-origin 事件；replace 出来的副本**只有模型看得�
 | 隐藏 | `append(空 content)` → `replace(成记录)` | 保留 append 版（空） | 看到 replace 后的记录 |
 | 可见 | 直接 `append(触发句)` | 显示 | 显示 |
 
-**待验证**：空 content 的 user 在 Chat 面板是渲染空气泡还是完全折叠；若仍显气泡，退路是极短占位符。
-每轮只塞「新的」（上次之后的新消息），累积到阈值再压缩（机制 4）。源码依据见 `docs/probe-2026-11-23.md`。
+**已验证（探针）**：`append(空)` → `replace(成记录)` 后，`deriveMessages()` 只返回 replace 后的版本
+（旧节点被遮蔽），模型拿到完整记录；但空消息本身会进 deriveMessages，所以两者**必须成对执行**。
+UI 是否渲染空气泡待实机观察。详见 `docs/probe-empty.md`；每轮只塞新的，累积到阈值再压缩（机制 4）。
 
 ### 机制 2：零工具 LLM 与输出包装
 
@@ -365,11 +366,10 @@ llm:        { provider, model, reasoningEffort, maxTokens }
 
 | 项 | 结果 |
 |---|---|
-| `node:sqlite` (Node 24.22.3) | ✅ `DatabaseSync` + `loadExtension`（需 `{allowExtension:true}`） |
-| `sqlite-vec` 0.1.9 | ✅ `vec0.dll` 加载，KNN 距离 0/0.141/1.414 |
-| FTS5 `unicode61` / `trigram` | ✅ 可用 / ❌ 该 Node 不可用 |
-| bge-m3 embedding | ✅ 1024 维 |
+| `node:sqlite` + `sqlite-vec` 0.1.9 | ✅ `DatabaseSync`+`loadExtension`（需 `{allowExtension:true}`）；`vec0.dll` KNN 距离 0/0.141/1.414 |
+| FTS5 / bge-m3 | `unicode61` ✅、`trigram` ❌ 该 Node 未编译；bge-m3 1024 维 ✅ |
 | **append-origin 与 replace 副本分离** | ✅ 源码注释明确：`replacement copies stay model-only` |
+| **`ctx.tools.execute()` 跑 MCP** | ✅ 可执行且**不写 Session 事件**（004 的地基）；错误在结果里不抛异常 |
 | `turn`/`step` 递增校验 | ❌ 无校验，任意值可 append |
 | `agentPresets.register()` / `select` | ✅ 运行时注册；`select` 仅「首次 turn 之前」可换 → 拆加载/可见两级 |
 | `tools.restrict({allow,deny})` | ✅ 按 agent scope，立即生效，三层对齐 |

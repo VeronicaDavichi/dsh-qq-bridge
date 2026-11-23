@@ -114,39 +114,34 @@ function hasEntity(text, knownEntities) {
 2. **去重**（完全相同或编辑距离极近的条目只留一条）
 3. **按相关度排序**，超长截断
 
-### 技术路径：`ctx.tools.execute()`
+### 技术路径：`ctx.tools.execute()`（已实测可行）
 
 桥接作为 Host 插件，可以直接执行 MCP 工具：
 
 ```js
-const result = await ctx.tools.execute({
+const r = await ctx.tools.execute({
   calls: [{
     type: 'tool-call',
     id: 'recall-1',
     name: 'mcp__amarantine__memory_recall',
     arguments: JSON.stringify({ query, token_budget: 800 }),
   }],
-  signal,                    // 带超时
+  signal: AbortSignal.timeout(300),
   agent,                     // 带上 agent，走它的 guard
-  // 不传 log ⇒ 期望不写 turn/step 事件
 });
 ```
 
-### ⚠️ 最大风险：会不会污染 surface？
+**实测结果（2026-11-23，见 `docs/probe-tools.md`）**：
 
-如果直接执行工具会往 Session 里追加 `tool/result` 事件，那每次 recall 都多一条上下文 —— 就白干了。
+| 项 | 结果 |
+|---|---|
+| 执行 MCP 工具 | ✅ 真的跑通，`amarantine recall` 返回了真实记忆 |
+| 写 Session 事件 | ❌ **不写**（seq 0→0，事件列表为空） |
+| 返回结构 | `results[0].result = { isError, content, value?/error? }` |
+| 不存在的工具 | 返回 `isError:true` + `UNKNOWN_TOOL`，**不抛异常** |
+| 参数非法 | 返回 `isError:true` + 错误消息，**不抛异常** |
 
-`ToolBatchInput.log` 是**可选**的：
-
-```ts
-readonly log?: { readonly turn: number; readonly step: number };
-```
-
-**P0 必须先验证**：不传 `log` 是否真的不产生事件。
-
-**若验证失败**，退路：
-1. 改用 MCP 的「资源读取」而不是工具调用
-2. 或接受一条 `tool/result`（它语义上也算"我查了记忆"，不算太脏）
+> ⚠️ 因为错误是**结果**而不是异常，调用方必须**显式检查 `isError`**，否则会把错误文本当记忆注入。
 
 ### 注入形态
 
@@ -177,10 +172,11 @@ recall 结果会被**塞进隐藏层 user 的新节点**（末尾追加），不
 
 ## Plan
 
-### P0 — 验证与骨架
+### P0 — 骨架（阻塞项已验证，可直接开工）
 
-- [ ] **验证 `ctx.tools.execute()` 不传 `log` 是否产生事件**（阻塞项）
+- [x] **验证 `ctx.tools.execute()` 不写 Session 事件** ✅ 2026-11-23 探针通过
 - [ ] 单 memory 的 recall 调用打通
+- [ ] **显式检查 `isError`**（错误是结果不是异常，不检查会把错误文本当记忆注入）
 - [ ] 超时与异常不阻塞回合（fail-open）
 
 ### P1 — 查询词与实体判定
@@ -209,19 +205,24 @@ recall 结果会被**塞进隐藏层 user 的新节点**（末尾追加），不
 
 ## Notes
 
-### 已确认
+### 已确认（探针实测）
 
 | 项 | 结果 |
 |---|---|
 | amarantine 分词规则 | bigram 滑窗，CJK 相邻 2 字，零依赖（`tokenize.py`） |
 | amarantine 有 `match_entities(a,b)` | 但**没有**「从文本抽已知实体」的接口 |
-| `ctx.tools.execute()` 可执行 MCP 工具 | 签名确认，需带 `agent` 走 guard |
+| `ctx.tools.execute()` 可执行 MCP 工具 | ✅ 实测 `amarantine recall` 返回真实记忆 |
+| `ctx.tools.execute()` 写 Session 事件 | ❌ **不写**（seq 0→0，事件空）—— 不会污染上下文 |
+| 错误返回形态 | `isError:true` 在结果里，**不抛异常** |
 
 ### 待验证
 
-1. **`log` 不传是否真的不写事件**（阻塞项，P0 第一件事）
-2. **实体判定准确率**：需要真实群聊语料，停用词/长度阈值可能要调
-3. **recall 的实际延迟**：amarantine 走 WSL + Python，可能不止 300ms
+1. **实体判定准确率**：需要真实群聊语料，停用词/长度阈值可能要调
+2. **recall 的实际延迟**：amarantine 走 WSL + Python，300ms 可能不够（探针里一次约 1~2 秒）
+3. **`signal` 超时是否真的中断 MCP 调用**：`AbortSignal.timeout` 对 stdio MCP 的生效情况未测
+
+> 第 2 条影响设计：若实际延迟稳定在 1s+，超时闸要从 300ms 放宽，
+> 或者改成「先投递不含记忆的回合，记忆稍后补」的两段式。
 
 ### 备选方案（已否决）
 

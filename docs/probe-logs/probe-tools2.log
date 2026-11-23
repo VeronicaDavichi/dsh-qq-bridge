@@ -1,0 +1,154 @@
+
+=================== PROBE-TOOLS2 START 2026-11-23T09:46:35.349Z ===================
+测试 session seq=0
+
+── 1. leanspec get_capabilities ──
+  工具: mcp__leanspec__get_capabilities  args={}
+  ✅ 返回 concluded=false results=1
+  results 结构: [
+ {
+  "callId": "call-1795427197863",
+  "result": {
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"default_schema\":\"leanspec:markdown\",\"name\":\"markdown\",\"supports_create\":true,\"supports_delete\":true,\"supports_search\":true,\"supports_update\":true,\"supports_webhooks\":false}"
+    }
+   ],
+   "value": {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"default_schema\":\"leanspec:markdown\",\"name\":\"markdown\",\"supports_create\":true,\"supports_delete\":true,\"supports_search\":true,\"supports_update\":true,\"supports_webhooks\":false}"
+     }
+    ],
+    "structuredContent": {
+     "default_schema": "leanspec:markdown",
+     "name": "markdown",
+     "supports_create": true,
+     "supports_delete": true,
+     "supports_search": true,
+     "supports_update": true,
+     "supports_webhooks": false
+    }
+   }
+  }
+ }
+]
+  additionalContexts: []
+
+── 2. amarantine memory_recall ──
+  工具: mcp__amarantine__memory_recall  args={"query":"主人的偏好","token_budget":600}
+  ✅ 返回 concluded=false results=1
+  results 结构: [
+ {
+  "callId": "call-1795427197866",
+  "result": {
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"materials\": [{\"event_id\": \"evt_cedaa877c4235ac1\", \"summary\": \"主人（姐姐）指定：QQ 号 505456846（uid u_7zrOQx_TiNIGvZcyFZipCA）就是主人/姐姐本人，她的常用昵称有三种——【乌角鲨邀请您加入大群】、【Veronica Davichi】、【Veronica-薇落妮卡】；以后遇到这个号要认作主人，不得当成陌生人或其它群友。\", \"date_start\": \"2026-11-23T00:00:00Z\", \"importance\": 0.5, \"pinned\": true, \"unresolved\": [], \"raw_quote_ids\": [], \"score\": 0.9, \"tokens\": 83, \"forced\": true}, {\"event_id\": \"evt_771183e24be22e4b\", \"summary\": \"主人补充：除了【乌角鲨邀请您加入大群】【Veronica Davichi】【Veronica-薇落妮卡】，QQ 505456846 的昵称还包括【Вероника】（西里尔字母）和【Bérénice Sou】（主人键盘打不出 é，常写作 berenice 或 Berenice），这些全部都是主人/姐姐本人的马甲。\", \"date_start\": \"2026-11-23T00:00:00Z\", \"importance\": 0.5, \"pinned\": true, \"unresolved\": [], \"raw_quote_ids\": [], \"score\": 0.895264, \"tokens\": 82, \"forced\": true}, {\"event_id\": \"evt_b2c7773967d3bbd5\", \"summary\": \"排查并修复 qq-bridge 与 SnowLuma 的 WS 断连：根因是 snowluma.accessToken 误填了 HTTP token（应为 wsServers 的独立 token）、snowluma.homeDir 指向错误目录导致 token 自动发现失效、以及桥接主进程未启动。主人另行给 DSH 配了反向代理网关固定端口 28282 + 固定 accessToken。修复后启动 node src/bridge.js，SnowLuma 侧 3001 端口建立 1 条 ESTABLISHED 连接，双向 RPC 正常。\", \"date_start\": \"2026-11-23T00:00:00Z\", \"importance\": 0.5, \"pinned\": false, \"unresolved\": [], \"raw_quote_ids\": [], \"score\": 0.596894, \"tokens\": 127, \"forced\": true}], \"degraded\": false, \"partial\": false, \"trace\": {\"empt…(truncated)
+  additionalContexts: []
+
+── 3. memory search_nodes ──
+  工具: mcp__memory__search_nodes  args={"query":"测试"}
+  ✅ 返回 concluded=false results=1
+  results 结构: [
+ {
+  "callId": "call-1795427199852",
+  "result": {
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\n  \"entities\": [\n    {\n      \"name\": \"aml-scripts\",\n      \"entityType\": \"project\",\n      \"observations\": [\n        \"反洗钱话术生成微服务，工作目录 E:\\\\IdeaProjects\\\\aml-scripts，3 模块（api/service/zip），Spring Boot 2.2.13 + Hundsun JresCloud 3.0.9 + JPA，端口 30808\",\n        \"项目级要求（主人 09-29 提出）：本项目已接入 apifox，接口文档和测试用例全部需要放在 apifox 的 aml-scripts 模块里\",\n        \"验证方式：后端无 harness，用 mvn -pl aml-scripts-service -am test；构建需先设置 JAVA_HOME=D:\\\\\\\\.jdks\\\\ms-25.0.2\",\n        \"apifox 定位：nsc 项目（projectId=8198354）下的 aml-scripts 模块（moduleId=8653855），本项目接口文档和测试用例都放这里\",\n        \"ESB 调用方式（09-29 确定）：URL={esb.base-url}/ms/g/esb-service/v/{esb标识最后一段}，baseUrl 进配置（默认 https://tech.njzq.cn，不同环境不同）；鉴权=透传当前请求的 Cookie（内含 token）到 ESB\",\n        \"apifox 建 POST JSON 接口的正确 requestBody 格式：type=\\\"application/json\\\" + jsonSchema={type:object, properties, required, x-apifox-orders} + required=true；用 parameters 数组会导致请求体渲染空白（那是 form 表单格式）\",\n        \"apifox 建 POST JSON 接口完整格式（缺一不可）：type=\\\"application/json\\\" + jsonSchema(properties/required/x-apifox-orders) + required=true + examples=[{mediaType:\\\"application/json\\\",value:\\\"{...}\\\"}]；缺 examples 则 Body 内容区空白（apifox Body 渲染的是 examples 示例值）\",\n        \"已建 skill：apifox-api-sync（C:\\\\Users\\\\EDY\\\\.dsh\\\\skills\\\\apifox-api-sync\\\\SKILL.md），汇总 apifox MCP 建接口/测试用例的完整用法与踩坑（根目录 id 当 folderId、reque…(truncated)
+  additionalContexts: []
+
+── 4. 不存在的工具 ──
+  工具: __does_not_exist__  args={}
+  ✅ 返回 concluded=false results=1
+  results 结构: [
+ {
+  "callId": "call-1795427199881",
+  "result": {
+   "isError": true,
+   "error": {
+    "message": "unknown tool \"__does_not_exist__\"",
+    "info": {
+     "name": "ToolNotFoundError",
+     "code": "UNKNOWN_TOOL"
+    }
+   },
+   "content": [
+    {
+     "type": "text",
+     "text": "Error: unknown tool \"__does_not_exist__\""
+    }
+   ]
+  }
+ }
+]
+  additionalContexts: []
+
+── 5. 带 log + agent ──
+  工具: mcp__leanspec__get_capabilities  args={}
+  ✅ 返回 concluded=false results=1
+  results 结构: [
+ {
+  "callId": "call-1795427199885",
+  "result": {
+   "isError": false,
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"default_schema\":\"leanspec:markdown\",\"name\":\"markdown\",\"supports_create\":true,\"supports_delete\":true,\"supports_search\":true,\"supports_update\":true,\"supports_webhooks\":false}"
+    }
+   ],
+   "value": {
+    "content": [
+     {
+      "type": "text",
+      "text": "{\"default_schema\":\"leanspec:markdown\",\"name\":\"markdown\",\"supports_create\":true,\"supports_delete\":true,\"supports_search\":true,\"supports_update\":true,\"supports_webhooks\":false}"
+     }
+    ],
+    "structuredContent": {
+     "default_schema": "leanspec:markdown",
+     "name": "markdown",
+     "supports_create": true,
+     "supports_delete": true,
+     "supports_search": true,
+     "supports_update": true,
+     "supports_webhooks": false
+    }
+   }
+  }
+ }
+]
+  additionalContexts: []
+
+── 6. 参数非法 ──
+  工具: mcp__amarantine__memory_recall  args={"wrong_field":123}
+  ✅ 返回 concluded=false results=1
+  results 结构: [
+ {
+  "callId": "call-1795427199892",
+  "result": {
+   "isError": true,
+   "error": {
+    "message": "{\"error\": \"ValueError: query 必须是非空字符串\"}"
+   },
+   "content": [
+    {
+     "type": "text",
+     "text": "Error: {\"error\": \"ValueError: query 必须是非空字符串\"}"
+    }
+   ]
+  }
+ }
+]
+  additionalContexts: []
+
+最终 session seq=0  事件=[]
+=================== PROBE-TOOLS2 END ===================

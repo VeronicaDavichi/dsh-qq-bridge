@@ -1,0 +1,15 @@
+
+=================== PROBE-TOOLS START 2026-11-23T09:45:57.505Z ===================
+工具总数: 212
+选中工具: mcp__leanspec__get_capabilities
+[0] session 建立, seq=0, 事件=[]
+[A] execute(无 log) OK  results=1  concluded=false
+[A]   result isError=undefined blocks=0
+[A] seq: 0 -> 0  ✅ 未变化（不写事件）
+[A] 事件: []
+[B] execute(带 log) FAIL: Tool batch execution failed
+[C] 不存在的工具名: 没抛异常，results=1, isError=undefined
+[D] 活跃 agent 数: 34
+[D] execute(带 agent) OK results=1
+[D] seq: 0 -> 0  未变化
+=================== PROBE-TOOLS END ===================
