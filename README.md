@@ -21,7 +21,7 @@
 
 ## 为什么要重写
 
-上一代 [`qq-bridge`](https://github.com/xiongking/qq-bridge) 是个**外部进程**：131 个 HTTP 端点、33 个 MCP 工具、HTTP + Cookie 认证。
+上一代 `qq-bridge`（已归档，单文件 `bridge.js` 12,715 行）是个**外部进程**：131 个 HTTP 端点、33 个 MCP 工具、HTTP + Cookie 认证。
 它跑得起来，但代价是实打实的：
 
 | 指标 | 实测值 | 成因 |
