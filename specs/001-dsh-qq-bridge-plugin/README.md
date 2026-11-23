@@ -96,15 +96,11 @@ tags:
 **结构（双层：隐藏 + 可见）**：
 
 ```
-┌─────────────────────────────────────────────────┐
-│ system: soul 人设卡 + 极简 prefix（不动 / 重写）  │
-├─────────────────────────────────────────────────┤
-│ user(隐藏): 【群聊记录】张三：今天好热 / 李四：是啊 │ ← append 空→replace 成记录
-├─────────────────────────────────────────────────┤ │    UI 看不到，模型看得到
-│ user(可见): 【现在】@你：芙芙在吗                  │ ← 正常 append
-├─────────────────────────────────────────────────┤
-│ assistant: ��复（agent 自然写入）                 │
-└─────────────────────────────────────────────────┘
+[system]      soul 人设卡 + 极简 prefix
+[user·隐藏]   【群聊记录】张三：今天好热 / 李四：是啊
+              append 空 → replace 成记录   ⇒ UI 看不到，模型看得到
+[user·可见]   【现在】@你：芙芙在吗       ⇒ 正常 append
+[assistant]   回复（agent 自然写入）
 ```
 
 **原理**（`dsh-session/surface.ts` 原文）：
@@ -198,28 +194,33 @@ for (const node of oldestHiddenNodes.slice(0, k)) {
 
 ### 机制 5：情绪驱动的表情系统
 
-表情是**表达情绪**的，所以先判情绪，再决定发不发、发哪个：
+表情是表达情绪的。三级流水线：
 
 ```
-① init（一次性）  备注 → LLM 批量归成 8 类（开心/难过/无语/赞同/拒绝/撒娇/得意/安慰）
-                  存 sticker(id, category, remark) + 8 个类别锚点向量
-② 每轮            判情绪 E：快路径（emoji/标点/情绪词/句长，<1ms）
-                            慢路径（规则判不出时，消息 vec vs 锚点，~100ms）
-                  要发吗：rate（可配）× 自适应（可关）− 冷却
-③ 要发时          在该情绪类别内 vec 选 top-1，相似度 ≥ minConfidence 才发
+① init    备注 → LLM 归成 7 类；归不进的进「其他」，不参与自动发表情
+          每类建锚点向量（3~5 条典型语句的 embedding 均值）
+② 每轮    判情绪：消息 vec vs 7 锚点 → 最近者
+          要发吗：rate（可配）× 自适应（可关）− 冷却
+③ 要发    该类内 vec 选 top-1，相似度 ≥ minConfidence 才发
 ```
 
-**情绪回流**：判出的情绪同时写进隐藏层 `【本轮情绪：开心】`，
+| 类 | 典 | 孝 | 急 | 乐 | 绷 | 麻 | 草 |
+|---|---|---|---|---|---|---|---|
+| 义 | 嘲讽套路 | 讽刺维护 | 对方急了 | 看乐子 | 绷不住 | 麻了无语 | 震惊无奈 |
+
+七个字都是**「对他人的反应」**而非「自己的感受」，天然适配群聊观察者视角。
+
+**情绪回流**：判出的情绪同时写进隐藏层 `【本轮情绪：麻】`，
 让 LLM 的回复**自然带情绪**，而不是干巴巴陈述 —— 这是"表情包表达情绪"的另一半。
 
 ```sql
 sticker(id PK, res_id, url, md5, remark, category, use_count, last_used_at)
 sticker_vec(id INTEGER PK, embedding BLOB)      -- 可选，sqlite-vec 虚表
-category_anchor(category PK, embedding BLOB)    -- 8 个情绪锚点
+category_anchor(category PK, embedding BLOB)    -- 7 锚点 + 「其他」
 ```
 
-**配置**：`enabled` / `rate`（固定概率）/ `adaptive`（自适应开关）/ `adaptiveRange` /
-`cooldownTurns` / `minConfidence`。全部走插件配置，会话级可覆盖（见 002）。
+**配置**：`enabled` / `rate` / `adaptive` / `adaptiveRange` / `cooldownTurns` / `minConfidence`
+（插件级 + 会话级覆盖，见 002）。
 
 **硬约束**：表情数据**绝不进常驻提示词**；只有选中那一刻才出现在 user 消息里（≤60 字符）。
 
@@ -369,15 +370,14 @@ llm:        { provider, model, reasoningEffort, maxTokens }
 
 | 项 | 结果 |
 |---|---|
-| `node:sqlite` + `sqlite-vec` 0.1.9 | ✅ `DatabaseSync`+`loadExtension`（需 `{allowExtension:true}`）；`vec0.dll` KNN 距离 0/0.141/1.414 |
-| FTS5 / bge-m3 | `unicode61` ✅、`trigram` ❌ 该 Node 未编译；bge-m3 1024 维 ✅ |
+| `node:sqlite` + `sqlite-vec` 0.1.9 | ✅ `loadExtension`（需 `{allowExtension:true}`）；`vec0.dll` KNN 距离 0/0.141/1.414 |
+| bge-m3 / FTS5 | bge-m3 1024 维 ✅；FTS5 `unicode61` ✅、`trigram` ❌ 未编译 |
 | **append-origin 与 replace 副本分离** | ✅ 源码注释明确：`replacement copies stay model-only` |
 | **`ctx.tools.execute()` 跑 MCP** | ✅ 可执行且**不写 Session 事件**（004 的地基）；错误在结果里不抛异常 |
 | `turn`/`step` 递增校验 | ❌ 无校验，任意值可 append |
 | `agentPresets.register()` / `select` | ✅ 运行时注册；`select` 仅「首次 turn 之前」可换 → 拆加载/可见两级 |
 | `tools.restrict({allow,deny})` | ✅ 按 agent scope，立即生效，三层对齐 |
-| `conversation.view` / `settings.section` | ✅ 前者 `scope:session`（chat 0 / trajectory 10） |
-| `sessionTitle.rename()` / `workspace.setTitle()` | ✅ 均可自定义标题（session 会 pin） |
+| `conversation.view` / `settings.section` / 标题 API | ✅ 前者 `scope:session`（chat 0 / trajectory 10）；标题均可自定义 |
 
 ### 关键风险与开放问题
 
