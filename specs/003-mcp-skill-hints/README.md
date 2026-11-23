@@ -216,12 +216,24 @@ const providers = [
 
 **旧版 64% 的 token 浪费就来自这 205 个工具。**
 
-**正确做法**：在 `agent.ctx` 上 restrict。
+**正确做法：两道闸，缺一不可**
+
+`restrict` 只管**全局**工具。源码：
+
+> "Restrictions intersect; **scoped registrations remain visible**."
+
+实测验证：全局 212 个工具里**没有** `skill`；但当前会话可见的 246 个里**有**它
+（差 34 个是 scope-local）。
+
+| 闸 | 作用 | 漏掉会怎样 |
+|---|---|---|
+| **① preset 不挂** `tool-skill` / `mcp-client` 等行 | 没有 scope-local 工具 | `skill` 等工具会漏出来 |
+| **② `agent.ctx.tools.restrict({ allow: [] })`** | 清掉全局 212 个 | 212 个全局工具全部继承 |
 
 ```js
 ctx.on('agent/created', (agent) => {
   if (!isQQSession(agent.id)) return;
-  // 必须在 agent.ctx 调用；插件 ctx 会抛 "requires a scoped context"
+  // 闸 ②：必须在 agent.ctx 调用；插件 ctx 会抛 "requires a scoped context"
   return agent.ctx.tools.restrict({ allow: config.tools.allow });
 });
 ```
@@ -232,9 +244,23 @@ ctx.on('agent/created', (agent) => {
 
 | 目标 | 写法 |
 |---|---|
-| 零工具（默认） | `restrict({ allow: [] })` |
+| 零工具（默认） | preset 不挂工具行 + `restrict({ allow: [] })` |
 | 只留一个 | `restrict({ allow: ['memory_recall'] })` |
 | 黑名单 | `restrict({ deny: ['bash', 'write'] })`（名字必须在全局集合里，否则抛错） |
+
+### skill 也是工具，同样要管
+
+实测（2026-11-23）：
+
+| 项 | 值 |
+|---|---|
+| `~/.dsh/skills` 用户级 | **11 个**（都有 SKILL.md） |
+| 会话里实际可用 | **16 个**（多出 `dsh-doc` / `office`×4 / `diagnose-windows-sandbox-acl`，来自插件） |
+| `skill` 是不是全局工具 | ❌ 否，是 scope-local |
+| 旧版 QQ 会话可见工具数 | **205**（被 qq-tool-restrict 砍过，但没砍干净） |
+
+**结论**：QQ 会话只要 preset 不挂 `tool-skill`，skill 就不会出现。
+不需要单独为 skill 写拦截逻辑。
 
 | 状态 | 工具数 | 轮数 | 延迟 | 适用 |
 |---|---|---|---|---|
@@ -283,8 +309,9 @@ ctx.on('agent/created', (agent) => {
 
 - [ ] 隔离 preset：默认不含工具行 ⇒ 0 工具
 - [ ] 监听 `agent/created`，在 `agent.ctx.tools.restrict()` 上做零工具（**不是**靠 preset）
+- [ ] **两道闸都要**：preset 不挂工具行（挡 scope-local）+ restrict allow:[]（挡全局 212）
 - [ ] `tools.enabled` / `allow` / `maxPerTurn` / `maxSteps` 配置项
-- [ ] 明确记录：全局 212 个工具会合并进来，preset 挡不住
+- [ ] 明确记录：全局 212 个工具会合并进来，preset 挡不住；`skill` 是 scope-local，restrict 挡不住
 - [ ] 配置页明确标注代价（token ↑ / 延迟 ↑ / 必说确定性 ↓）
 
 ## Test
