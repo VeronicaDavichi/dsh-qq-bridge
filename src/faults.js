@@ -1,0 +1,158 @@
+// 故障上报与紧急联络（008）。
+//
+// 三条原则：
+//   1. 不在群里公开故障 —— 群友只会看到「正常回」或「不回」
+//   2. 能发消息的故障才通知人 —— SnowLuma 断了就发不出去，只能记录
+//   3. 记忆类故障静默降级 —— 没记忆也能聊天，不值得打扰
+//
+// 「Agent 内报错」的落点：插件日志 + 健康快照。**不写 session 事件**
+// （会进模型上下文、涨 token、可能被复述出去）。
+
+/**
+ * 故障种类注册表。
+ * notify=false 的不打扰人，只在日志里留痕。
+ */
+const KINDS = {
+  snowluma: { label: 'SnowLuma 连接', impact: 'QQ 完全不可用，所有消息无法收发', notify: false },
+  llm: { label: 'LLM 调用', impact: '暂时无法回复消息', notify: true },
+  memory: { label: '记忆服务', impact: '没有记忆，但聊天不受影响', notify: false },
+  db: { label: '数据库', impact: '表情与会话配置失效，文字聊天正常', notify: true },
+  embedding: { label: '向量服务', impact: '表情不再自动发送', notify: true },
+};
+
+export class FaultReporter {
+  /**
+   * @param {object} opts
+   * @param {{sendText: Function, connected: boolean}} opts.transport
+   * @param {(msg: string) => void} opts.log
+   * @param {string} [opts.contactQQ]        紧急联络人
+   * @param {string[]} [opts.notifyKinds]    哪几类要通知（默认 llm/db/embedding）
+   * @param {number} [opts.cooldownMs]       同类故障通知间隔
+   */
+  constructor(opts) {
+    this.transport = opts.transport;
+    this.log = opts.log;
+    this.contactQQ = opts.contactQQ ?? '';
+    this.notifyKinds = new Set(opts.notifyKinds ?? ['llm', 'db', 'embedding']);
+    this.cooldownMs = opts.cooldownMs ?? 300000;
+
+    /** @type {Map<string, {status:'ok'|'down', since:number, detail:string, lastNotifyAt:number}>} */
+    this.states = new Map();
+    /** 最近 10 条故障，给健康面板用 */
+    this.history = [];
+  }
+
+  spec(kind) {
+    return KINDS[kind] ?? { label: kind, impact: '', notify: false };
+  }
+
+  /** 记一次故障。只在「从 ok 变 down」时通知，避免刷屏。 */
+  report(kind, detail) {
+    const spec = this.spec(kind);
+    const st = this.states.get(kind) ?? { status: 'ok', since: 0, detail: '', lastNotifyAt: 0 };
+    const wasOk = st.status === 'ok';
+
+    st.status = 'down';
+    if (wasOk || !st.since) st.since = Date.now();
+    st.detail = String(detail ?? '');
+    this.states.set(kind, st);
+
+    this.log(`[fault] ${spec.label} 故障：${st.detail}`);
+    this._pushHistory('down', kind, st.detail);
+
+    if (wasOk && spec.notify && this.notifyKinds.has(kind)) {
+      void this._notifyDown(kind, spec, st);
+    }
+  }
+
+  /** 记一次恢复。 */
+  recover(kind) {
+    const st = this.states.get(kind);
+    if (!st || st.status === 'ok') return;
+
+    const spec = this.spec(kind);
+    const downMs = st.since ? Date.now() - st.since : 0;
+    st.status = 'ok';
+    st.since = 0;
+    this.states.set(kind, st);
+
+    this.log(`[fault] ${spec.label} 已恢复（故障持续 ${Math.round(downMs / 1000)}s）`);
+    this._pushHistory('ok', kind, `恢复（持续 ${Math.round(downMs / 1000)}s）`);
+
+    if (spec.notify && this.notifyKinds.has(kind)) {
+      void this._notifyUp(kind, spec, downMs);
+    }
+  }
+
+  _pushHistory(status, kind, detail) {
+    this.history.unshift({ status, kind, detail, at: Date.now() });
+    if (this.history.length > 10) this.history.length = 10;
+  }
+
+  /** 健康快照：给未来的配置页 / 诊断命令用 */
+  snapshot() {
+    const states = {};
+    for (const [k, v] of this.states) {
+      states[k] = { status: v.status, detail: v.detail, since: v.since };
+    }
+    return { states, history: [...this.history] };
+  }
+
+  // ── 通知（绕过 agent，直接调 transport）────────────────────
+  // LLM 挂了的时候 agent 根本跑不起来，告警必须是最低依赖通道。
+
+  _canNotify() {
+    if (!this.contactQQ) {
+      this.log('[fault] 未配置紧急联络人，跳过通知');
+      return false;
+    }
+    if (!this.transport?.connected) {
+      this.log('[fault] 通道不可用，跳过通知');
+      return false;
+    }
+    return true;
+  }
+
+  _throttled(kind) {
+    const st = this.states.get(kind);
+    if (!st) return false;
+    const now = Date.now();
+    if (now - (st.lastNotifyAt ?? 0) < this.cooldownMs) {
+      this.log(`[fault] ${kind} 通知节流中（${Math.round((this.cooldownMs - (now - st.lastNotifyAt)) / 1000)}s 后可再发）`);
+      return true;
+    }
+    st.lastNotifyAt = now;
+    return false;
+  }
+
+  async _notifyDown(kind, spec, st) {
+    if (!this._canNotify()) return;
+    if (this._throttled(kind)) return;
+
+    const text = [
+      `[dsh-qq-bridge] ${spec.label} 故障`,
+      `影响：${spec.impact}`,
+      `详情：${st.detail || '（无）'}`,
+      `时间：${new Date().toLocaleString()}`,
+    ].join('\n');
+
+    try {
+      await this.transport.sendText('private', this.contactQQ, text);
+      this.log('[fault] 已通知紧急联络人');
+    } catch (e) {
+      this.log(`[fault] 通知失败：${e?.message ?? e}`);
+    }
+  }
+
+  async _notifyUp(kind, spec, downMs) {
+    if (!this._canNotify()) return;
+    // 恢复通知**不节流**：一次故障周期只会恢复一次，不会刷屏。
+    // 若和故障通知共用冷却，「好了」的消息会被「坏了」的节流挡掉（实测踩过）。
+    const text = `[dsh-qq-bridge] ${spec.label} 已恢复（故障持续 ${Math.round(downMs / 1000)}s）`;
+    try {
+      await this.transport.sendText('private', this.contactQQ, text);
+    } catch (e) {
+      this.log(`[fault] 恢复通知失败：${e?.message ?? e}`);
+    }
+  }
+}

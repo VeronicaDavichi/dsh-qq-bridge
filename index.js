@@ -10,6 +10,7 @@ import { Config } from './src/config.js';
 import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake, isAllowed, sessionKey } from './src/wake.js';
 import { injectHiddenContext, buildHiddenContext, buildTrigger } from './src/hidden.js';
+import { FaultReporter } from './src/faults.js';
 
 export const name = 'dsh-qq-bridge';
 export const inject = ['agents', 'sessions'];
@@ -64,6 +65,20 @@ export function apply(ctx, rawConfig) {
     },
     log,
   );
+
+  // 故障上报（008）。SnowLuma 断开时通道不可用，所以它只会记录不会通知。
+  const faults = new FaultReporter({
+    transport,
+    log,
+    contactQQ: config.emergency?.contactQQ ?? '',
+    cooldownMs: config.emergency?.cooldownMs ?? 300000,
+  });
+
+  // 连接状态变化 → 故障/恢复
+  transport.onStatus(({ connected }) => {
+    if (connected) faults.recover('snowluma');
+    else faults.report('snowluma', 'WS 未连接，重连中');
+  });
 
   /** 每个会话的运行态（内存，丢了就丢了 —— 不落盘是刻意的，重启即失忆） */
   const state = new Map();
@@ -157,7 +172,6 @@ export function apply(ctx, rawConfig) {
         log(`[${key}] 没有产出回复`);
         return;
       }
-
       // 演练模式：走完整个流程但不动真格 —— 用于和旧桥接并存时验证
       if (config.runtime?.dryRun) {
         log(`[${key}] [dryRun] 本应发送：${reply.slice(0, 60)}${reply.length > 60 ? '…' : ''}`);
@@ -167,10 +181,17 @@ export function apply(ctx, rawConfig) {
 
       await transport.sendText(msg.scope, msg.targetId, reply);
       st.lastSpokeAt = Date.now();
+      faults.recover('llm'); // 能发出回复 ⇒ LLM 通路正常
       log(`[${key}] 已回复 ${reply.length} 字`);
     } catch (e) {
       // 不当众出丑（008）：错误只进日志，不发到 QQ
-      log(`[${key}] 本轮失败：${e?.message ?? e}`);
+      const detail = String(e?.message ?? e);
+      log(`[${key}] 本轮失败：${detail}`);
+
+      // 只在「疑似 LLM 通路故障」时上报 —— 单条消息发送失败不算系统故障
+      if (/turn 超时|llm|model|模型|provider/i.test(detail)) {
+        faults.report('llm', `${key}: ${detail}`);
+      }
     } finally {
       st.busy = false;
     }
@@ -215,7 +236,20 @@ export function apply(ctx, rawConfig) {
     };
   });
 
-  log(`已启动：账号 ${account.qq}，允许群 ${JSON.stringify(config.runtime?.groupAllow ?? [])}`);
+  // 健康快照挂到插件 ctx 上，未来的配置页 / 诊断命令通过它读
+  // （008 的「Agent 内报错」可视化落点）
+  try {
+    ctx.provide?.('qqBridgeHealth', () => faults.snapshot());
+    ctx.set?.('qqBridgeHealth', () => faults.snapshot());
+  } catch {
+    /* 拿不到就算了，日志里也有 */
+  }
+
+  const emergencyOn = config.emergency?.contactQQ ? `已配置（${config.emergency.contactQQ}）` : '未配置';
+  log(
+    `已启动：账号 ${account.qq}，允许群 ${JSON.stringify(config.runtime?.groupAllow ?? [])}，` +
+      `紧急联络人 ${emergencyOn}，模式 ${config.runtime?.dryRun ? '演练' : '实际发送'}`,
+  );
 }
 
 /** group:123 → qqb-g-123（001 的会话 id 契约，MCP 工具靠它绑定） */
