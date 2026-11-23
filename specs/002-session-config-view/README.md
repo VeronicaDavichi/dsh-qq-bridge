@@ -209,7 +209,7 @@ CREATE TABLE session_config (
 | | `sleepMs` | 60000~86400000 / 3600000 |
 | 响应 | `burstMax` | 1~8 / 2 |
 | | `proactive` | bool / false |
-| | `stickerEnabled` | bool / true |
+| | 表情 `stickerEnabled` / `stickerRate` / `stickerAdaptive` | bool / 0~1 / bool，默认 true / 0.2 / false |
 | | `fallbackReplies[]` | string[] / `["嗯","在","咋了","？"]` |
 | 工具 | `mcpAllow[]` | string[] / []（空=不限制；非空=只留这些） |
 | | `mcpDeny[]` | string[] / []（屏蔽这些 MCP server） |

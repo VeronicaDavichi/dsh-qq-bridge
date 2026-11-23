@@ -136,8 +136,7 @@ LLM 输出文本
 
 **包装器的职责**（姐姐说的「经代码包装后发给 SnowLuma」）：
 - 按句读/换行切 1~N 条（受 `send.burstMax` 限制，默认 2）；长度裁剪、敏感词审计
-- 表情命中且 LLM 未指定 → 按混合策略插入
-- 解析 `[表情:N]` / `[引用:消息id]` 轻量标记（标记说明只在首次唤醒注入一次）
+- 表情**由机制 5 独立决定**，包装器只按序插入；解析 `[引用:消息id]` 轻量标记
 - 空输出 / 只有标点 → 走兜底话术（唤醒必说，不跳过）
 
 ### 机制 3：唤醒判定（纯代码，短路序）
@@ -197,28 +196,32 @@ for (const node of oldestHiddenNodes.slice(0, k)) {
 **assistant 不处理**：删不掉，但零工具单步使其很小（100 轮 ≈ 1.2K token）；
 数百轮后靠 `/reset` 或 `sessions.fork` 重建兜底。
 
-### 机制 5：表情包检索（两套，默认无 embedding）
+### 机制 5：情绪驱动的表情系统
 
-**数据模型**（`node:sqlite` 内置，零原生依赖）：
+表情是**表达情绪**的，所以先判情绪，再决定发不发、发哪个：
 
-```sql
-sticks(id TEXT PK, res_id, url, md5, remark, note, tags, source, use_count, last_used_at)
-stick_terms(term TEXT, sticker_id TEXT, weight REAL)   -- 2-gram / 英文词 / 显式标签
-stick_vec(id INTEGER PK, embedding BLOB)               -- 可选，sqlite-vec 虚表
+```
+① init（一次性）  备注 → LLM 批量归成 8 类（开心/难过/无语/赞同/拒绝/撒娇/得意/安慰）
+                  存 sticker(id, category, remark) + 8 个类别锚点向量
+② 每轮            判情绪 E：快路径（emoji/标点/情绪词/句长，<1ms）
+                            慢路径（规则判不出时，消息 vec vs 锚点，~100ms）
+                  要发吗：rate（可配）× 自适应（可关）− 冷却
+③ 要发时          在该情绪类别内 vec 选 top-1，相似度 ≥ minConfidence 才发
 ```
 
-**写入**：备注/note/tags → 中文 2-gram + 英文按词 进 `stick_terms`（**永远建**）；
-配置了 embedding 端点时另算向量进 `stick_vec`（可选）。
+**情绪回流**：判出的情绪同时写进隐藏层 `【本轮情绪：开心】`，
+让 LLM 的回复**自然带情绪**，而不是干巴巴陈述 —— 这是"表情包表达情绪"的另一半。
 
-**检索**：无 embedding（默认）`query → 2-gram → 倒排 → TF-IDF → top-N`；
-有 embedding 时 `terms 粗筛 top-50 → 向量 KNN → (可选 reranker) → top-N`。
+```sql
+sticker(id PK, res_id, url, md5, remark, category, use_count, last_used_at)
+sticker_vec(id INTEGER PK, embedding BLOB)      -- 可选，sqlite-vec 虚表
+category_anchor(category PK, embedding BLOB)    -- 8 个情绪锚点
+```
 
-**投递（混合策略）**：
-- `score ≥ autoSendThreshold`（默认 0.82）→ **代码直接发**，不打扰 LLM
-- `score` 在 [候选阈值, autoSendThreshold) → 在触发消息里附 3 个候选：`【可发表情】1:无语 2:白眼 3:扶额`
-- `score < 候选阈值` → 不出现
+**配置**：`enabled` / `rate`（固定概率）/ `adaptive`（自适应开关）/ `adaptiveRange` /
+`cooldownTurns` / `minConfidence`。全部走插件配置，会话级可覆盖（见 002）。
 
-**硬约束**：表情数据 **绝不进常驻提示词**。只有被选中那一刻才出现在 user 消息里（≤60 字符）。
+**硬约束**：表情数据**绝不进常驻提示词**；只有选中那一刻才出现在 user 消息里（≤60 字符）。
 
 ### 机制 6：多账号 + 工作区隔离 + 每账号工具集
 
@@ -382,10 +385,8 @@ llm:        { provider, model, reasoningEffort, maxTokens }
 |---|---|---|
 | **空 content 的 user 在 Chat 面板如何渲染** | 双层「隐藏」是否真的看不见 | **待实机验证**；若仍显气泡，退路是极短占位符 |
 | 零工具后 LLM 输出旁白（"我要回复…"） | 群里出戏 | 极简 prefix + 输出清洗 |
-| 每账号动态 preset 触发热重载抖动 | 连接闪断 | 账号变更整批重建，不做增量 |
-| 插件内 WS 长连接在 DSH 重载时泄漏 | 重复收消息 | `ctx.effect` 严格注册清理 |
-| `ctx.credentials` API 未逐项实测 | 凭证流程卡住 | P2 前验证 `resolve/set` |
-| DSH 升级导致 Session 事件契约漂移 | 注入失效 | 启动自检 + 显式失败（不静默） |
+| 动态 preset 触发热重载抖动 / WS 泄漏 | 连接闪断 / 重复收消息 | 账号变更整批重建；`ctx.effect` 严格清理 |
+| `ctx.credentials` 与升级契约漂移 | 凭证卡住 / 注入失效 | P2 前验证 `resolve/set`；启动自检并显式失败 |
 | assistant 回复不可删除会累积 | 数百轮后膨胀 | 零工具单步使其很小；`/reset` 或 `fork` 重建兜底 |
 | 多账号的 SnowLuma 发现方式 | 自动扫 vs 显式配 | P2 定 |
 
@@ -397,4 +398,3 @@ llm:        { provider, model, reasoningEffort, maxTokens }
 | 用 assistant 承载上下文 + replace 裁剪 | 平台硬约束：assistant 不能 replace（见机制 1） |
 | 用 developer role 承载上下文 | 语义偏系统指令，模型会当成约束而非记忆 |
 | 每次唤醒新建 Session | 丢 preset、丢缓存、成本更高 |
-| 全量向量化（无倒排） | 用户明确要求无 embedding 也能工作 |
