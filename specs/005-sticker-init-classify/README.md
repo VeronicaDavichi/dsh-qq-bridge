@@ -46,22 +46,26 @@ if (!url) throw new Error(`表情 ${entry.id} 没有可发送的图片地址`);
 
 ### 目标
 
-1. 有 desc 的：文本分类（快、省）
-2. 空 desc 的：**init 后第一个 session 起来时，用子代理看图归类**
-3. 归不进的：留在「其他」，不参与自动发表情（安全兜底）
+1. 有备注的：直接当场景描述用
+2. 空备注的：**init 后第一个 session 起来时，用子代理看图生成场景描述**
+3. 生成不出场景的：留「其他」，不参与自动发表情（安全兜底）
+
+> **产出是「场景描述」而不是「类别」**——依据 001 机制 5 的实测修正：
+> 16 张真实表情里「装傻/装死」占 37.5%，七字体系覆盖不了。
+> 场景描述既能当检索键，又能给人核对。
 
 ## Design
 
 ### 两阶段 init
 
 ```
-阶段 1（同步，init 时）：文本分类
-  有 desc 的表情 → LLM 批量归到 7 类
-  归属「其他」的 + 空 desc 的 → 进待处理队列
+阶段 1（同步，init 时）：文本
+  有备注的表情 → 备注即场景描述，直接入库
+  空备注的 → 进待处理队列
 
-阶段 2（异步，首个 session 时）：视觉分类
-  待处理队列 → 子代理看图 → 归到 7 类
-  失败 / 超时 / 看不懂 → 留「其他」
+阶段 2（异步，首个 session 时）：视觉
+  待处理队列 → 子代理看图 → 生成一句话场景描述
+  失败 / 超时 / 描述不出 → 留「其他」，不参与自动发表情
 ```
 
 **为什么分两阶段**：
@@ -102,10 +106,10 @@ const act = await ctx.subagents.startActivation({
           type: 'object',
           properties: {
             id: { type: 'string' },
-            category: { enum: ['典','孝','急','乐','绷','麻','草','其他'] },
-            note: { type: 'string' },    // 一句话描述，写回 localNote
+            scene: { type: 'string' },   // 一句话场景描述，如「装傻用，说不出话时发」
+            tags: { type: 'array', items: { type: 'string' } },  // 可选粗标签
           },
-          required: ['id', 'category'],
+          required: ['id', 'scene'],
         },
       },
     },
@@ -117,7 +121,7 @@ const act = await ctx.subagents.startActivation({
 });
 
 const result = await act.result;
-// result.structured → { assignments: [...] }
+// result.structured → { assignments: [{ id, scene, tags? }] }
 ```
 
 **关键事实**（`dsh-subagent-spawn-in-process` 源码）：
@@ -149,13 +153,20 @@ const result = await act.result;
 | 只跑一次 | 标记机制 | 不会反复烧钱 |
 | 失败降级 | 单张失败不影响整批 | 逐张 try/catch |
 
-### 写回与锚点
+### 写回与索引
 
-归类完成后：
+生成后：
 
-1. 写 `sticker.category` + `sticker.note`（`localNote`，不改 QQ 官方 desc）
-2. **重算该类的 `category_anchor`**（新样本进入均值）
-3. 若某类仍为空 → 该类不参与自动发表情
+1. 写 `sticker.note`（场景描述，**主索引**）
+2. 写 `sticker.tags[]`（可选粗标签，只做筛选/统计）
+3. **不覆盖 QQ 官方 `remark`**（那是账号级元数据，只读）
+4. 重算该表情的向量 → `sticker_vec`
+
+**空白图不是坏图**：实测 #02 是 43 字节的 GIF，是**故意的空白图**（用于「装死发空白」）。
+有效性检查不能只看文件大小。
+
+> 实测标注样本见 [docs/sticker-scene-labels.md](../../docs/sticker-scene-labels.md)，
+> 包含 16 张真实表情的场景描述，可作为本功能的效果基准。
 
 ### 为什么不在 init 时同步做
 

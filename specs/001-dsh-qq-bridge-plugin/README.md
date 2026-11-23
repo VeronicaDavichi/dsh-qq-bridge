@@ -191,37 +191,37 @@ for (const node of oldestHiddenNodes.slice(0, k)) {
 **assistant 不处理**：删不掉，但零工具单步使其很小（100 轮 ≈ 1.2K token）；
 数百轮后靠 `/reset` 或 `sessions.fork` 重建兜底。
 
-### 机制 5：情绪驱动的表情系统
+### 机制 5：场景索引的表情系统
 
-表情是表达情绪的。三级流水线：
+**核心修正**（2026-11-23 实测 16 张真实表情后）：索引是**场景描述**，不是情绪类别。
 
 ```
-① init    备注 → LLM 归成 7 类；归不进的进「其他」不参与；每类建锚点向量（3~5 句均值）
-② 每轮    判情绪：最近 3~5 条消息 vec vs 7 锚点 → 最近者
+① init    每个表情：note（场景描述，主索引）+ tags[]（可选粗标签）；没 note 的走视觉子代理
+② 每轮    最近 3~5 条消息 embedding vs 所有表情 note 的 embedding → top-N
           要发吗：rate（可配）× 自适应（可关）− 冷却
-③ 要发    该类内 vec 选 top-1，相似度 ≥ minConfidence 才发
+③ 要发    取 top-1，相似度 ≥ minConfidence 才发
 ```
 
-| 类 | 典 | 孝 | 急 | 乐 | 绷 | 麻 | 草 |
-|---|---|---|---|---|---|---|---|
-| 义 | 嘲讽套路 | 讽刺维护 | 对方急了 | 看乐子 | 绷不住 | 麻了无语 | 震惊无奈 |
+**为什么不用七类做主索引**：实测 16 张里「装傻/装死」占 **6 张（37.5%）**，而七字里没有它
+（「麻」是被动无语，「装傻」是主动表演）；「有大佬发言」这类围观姿态也映射不进七类。
 
-七个字都是**「对他人的反应」**而非「自己的感受」，天然适配群聊观察者视角。
-**判情绪要看窗口**：「典/孝/急」评的是别人的说话方式，只看「这波可以啊」判不出是乐是典还是绷，
-所以输入 = **最近 3~5 条消息**（与 004 的窗口一致）。
+**标签（`tags[]`）可拓展、多值**：默认 `典孝急乐绷麻草`，可加 `装傻/围观/傲娇/摸鱼`。
+只用于配置页筛选与统计，**不参与检索主路径**——重度用户（贴吧系）有比七字更细的体系。
 
-**情绪回流**：判出的情绪写进隐藏层 `【本轮情绪：麻】`，让 LLM 回复**自然带情绪**——这是表情包表达情绪的另一半。
+**判场景要看窗口**：只看「这波可以啊」判不出该用哪张，输入 = **最近 3~5 条消息**（同 004）。
+
+**场景回流**：判定结果写进隐藏层 `【本轮场景：对方在装逼】`，让 LLM 回复自然贴合。
 
 ```sql
-sticker(id PK, res_id, url, md5, remark, category, use_count, last_used_at)
-sticker_vec(id INTEGER PK, embedding BLOB)      -- 可选，sqlite-vec 虚表
-category_anchor(category PK, embedding BLOB)    -- 7 锚点 + 「其他」
+sticker(id PK, res_id, url, md5, remark, note, tags JSON, use_count, last_used_at)
+sticker_vec(id INTEGER PK, embedding BLOB)      -- note 的向量，sqlite-vec 虚表
 ```
 
 **配置**：`enabled` / `rate` / `adaptive` / `adaptiveRange` / `cooldownTurns` / `minConfidence`
 （插件级 + 会话级覆盖，见 002）。
 
-**初始化**：有 desc 走文本分类；空 desc 也能发（只取 url），由子代理在首个 session 补归类 —— 见 [005](../005-sticker-init-classify/README.md)。
+**初始化**：有备注走文本；空备注由子代理生成场景描述 —— 见 [005](../005-sticker-init-classify/README.md)。
+实测标注见 [docs/sticker-scene-labels.md](../../docs/sticker-scene-labels.md)。
 
 **硬约束**：表情数据**绝不进常驻提示词**；只有选中那一刻才出现在 user 消息里（≤60 字符）。
 
