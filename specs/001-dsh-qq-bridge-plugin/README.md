@@ -146,8 +146,7 @@ LLM 输出文本
 | 3 | `poke` 拍一拍 | 必回（可回拍） |
 | 4 | `nameMention` | 只匹配非引用正文 |
 | 5 | `keywords` | 命中后过 `keywordProbability` 骰子，**没中继续往下判** |
-| 6 | `speakerIds` | 指定群友 |
-| 7 | `probability` | 普通消息概率 |
+| 6 | `speakerIds` / `probability` | 指定群友 / 普通消息概率 |
 | — | `null` | 不唤醒，静默入队 |
 
 **唤醒 = 必说**：任何一行命中，都会产生一次**必须产出消息**的 turn。
@@ -197,9 +196,8 @@ for (const node of oldestHiddenNodes.slice(0, k)) {
 表情是表达情绪的。三级流水线：
 
 ```
-① init    备注 → LLM 归成 7 类；归不进的进「其他」，不参与自动发表情
-          每类建锚点向量（3~5 条典型语句的 embedding 均值）
-② 每轮    判情绪：消息 vec vs 7 锚点 → 最近者
+① init    备注 → LLM 归成 7 类；归不进的进「其他」不参与；每类建锚点向量（3~5 句均值）
+② 每轮    判情绪：最近 3~5 条消息 vec vs 7 锚点 → 最近者
           要发吗：rate（可配）× 自适应（可关）− 冷却
 ③ 要发    该类内 vec 选 top-1，相似度 ≥ minConfidence 才发
 ```
@@ -209,6 +207,9 @@ for (const node of oldestHiddenNodes.slice(0, k)) {
 | 义 | 嘲讽套路 | 讽刺维护 | 对方急了 | 看乐子 | 绷不住 | 麻了无语 | 震惊无奈 |
 
 七个字都是**「对他人的反应」**而非「自己的感受」，天然适配群聊观察者视角。
+
+**判情绪要看窗口**：「典/孝/急」评的是**别人的说话方式**，必须有参照物——
+只看「这波可以啊」判不出是乐是典还是绷。所以输入 = **最近 3~5 条消息**（与 004 的窗口一致）。
 
 **情绪回流**：判出的情绪同时写进隐藏层 `【本轮情绪：麻】`，
 让 LLM 的回复**自然带情绪**，而不是干巴巴陈述 —— 这是"表情包表达情绪"的另一半。
@@ -229,11 +230,10 @@ category_anchor(category PK, embedding BLOB)    -- 7 锚点 + 「其他」
 **层级**：
 
 ```
-机器人账号 A（昵称a，2751722562）   →  Workspace【昵称a（2751722562）】
-    ├─ Session【群X（485490399）】  ← preset: qq-chat-A
-    └─ Session【群Y（995137175）】
-机器人账号 B（昵称b，xxx）          →  Workspace【昵称b（xxx）】
-    └─ Session【群X（485490399）】  ← preset: qq-chat-B（不同工具集）
+账号 A（昵称a，号A）  →  Workspace【昵称a（号A）】
+    ├─ Session【群X（群号）】  ← preset: qq-chat-A
+    └─ Session【群Y（群号）】
+账号 B（昵称b，号B）  →  Workspace【昵称b（号B）】 ← 同群、不同工作区、不同工具集
 ```
 
 **命名实现**：
