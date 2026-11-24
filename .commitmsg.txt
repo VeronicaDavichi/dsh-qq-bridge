@@ -1,65 +1,74 @@
-feat(007): Phase 2 完成 —— 配置表单自己画 + 侧栏只读浮层
+feat(007): 配置表单控件升级 —— 表格 / 标签 / 级联下拉
 
-进度 3/28 → 5/28。测试 485 → 529 用例（+44），全绿。
+按主人 2026-11-24 的 9 条反馈改。
 
-## Task 2.2 配置表单（REQ-6 / REQ-1 / REQ-2）
+## 逐条对应
 
-主人反馈「哥们你写了个啥」—— 之前那个卡片是空壳：我写的是「宿主不给 form 时
-退化成入口卡片」这条降级分支，而 form 从来没来过，所以只剩卡片。
+1. 「插件总开关」→ **不需要**：表单隐藏（字段保留、代码仍尊重、默认改 true）。
+   装了就是为了用，安全靠群白名单兜，不需要一个开关占位置。
 
-### 三条路都试了，只有第三条通
+2. 「机器人账号，每个账号一条」→ **可增删行的表格**：
+   accounts 现在是 table 类型，11 列（qq / nickname / wsUrl / httpUrl / 两个 token /
+   两个 tokenRef / groups / personPrefix / plugins），每行一个「删除」，
+   底部「＋ 加一行」。
 
-① 渲染宿主给的 form —— 不存在。翻 dsh-client-ui-plugin-manager 源码：
-   renderSlot('plugins.bundle.config', { view:'page' }, { entryKey })
-   **只传 view，不传 form**。ConfigPageForm 在整个 Desktop 包里只出现在
-   槽位目录的文档字符串中，没有任何代码构造它。
+3. 「主人 QQ 号」→ **改名「私聊允许范围」+ 多值**：
+   新字段 runtime.privateAllow（array）；旧 runtime.ownerQQ 保留兼容
+   （填了等同往白名单加一个），但表单隐藏。
+   代码侧新增 privateAllowList() 合并两者去重，isAllowedFor 用它判定。
 
-② settings.configure({ auto:true }) —— 调用成功不报错，但设置页左侧导航
-   还是那五项，没有本插件。「内置插件」标签页列的是 DSH 自带的 tool-*。
+4. 「群聊允许范围和私聊允许范围用 tag 方式」→ tags 类型：
+   回车或失焦生成一个标签，点 × 删除，空输入时退格删最后一个；
+   支持逗号/顿号/空格一次加多个。
 
-③ Host @Remote（抄 dsh-bridge-next 的做法）—— @deepseek-ai/dsh-typert-protocol
-   在本环境**全局不可用**（profile 与本地 node_modules 只有 cosmokit + schemastery）。
-   bridge-next 把它列在 peerDependencies，期望宿主提供，但这里没被满足。
+5. 「关键词唤醒用 tag 方式」→ 同上（wake.keywords / tools.allow 也一起改了）。
 
-④ **HTTP 路由（最终采用）** —— 复用 DSH 自己的 webServer（已有 cookie/peer 鉴权），
-   不额外开端口。新增 GET/POST /qq-bridge/config。
+6. 「模型选择走下拉框不要填空」→ select 类型：
+   provider / model / sticker.visionProvider / sticker.visionModel 四个字段
+   都改成下拉，候选来自 Host 的 llm.listProviders() / listModels()。
 
-### 走了一大圈的坑
+7. 表情标注 provider/model → 下拉（同上）。
 
-settings.describe() 返回的 schema **不是 JSON Schema**，而是 schemastery 的
-序列化形式 { uid, refs }，节点形如 { type, meta, dict, list, inner }，用 uid 互引。
+8. 「快问快答 token 配 1 会不会炸」→ **确实有风险，默认改成 4**：
+   maxTokens 是**输出**上限（不是请求携带量）。1 在部分分词器下可能只拿到
+   半截字符（想吐 "1." 只收到 "1"）。4 多花 3 个 token，换掉这个风险。
+   说明文案也写清了「这是输出上限，不是请求的 token 数」。
+   兜底仍在：parseQuickVerdict 返回 null 就落回完整回复，炸不了。
 
-我按 JSON Schema 写了整套解析（properties / anyOf / $ref），结果**永远 0 组**，
-配置页一片空白。查 DSH 源码才发现 dsh-client-ui-settings 里内置了 schemastery 的
-Schema 函数，专门做 {refs,uid} 的反序列化。
+## 一个必须单独说的坑
 
-正解很简单：**Host 侧本来就有活的 Config**，直接遍历 .dict / .meta 就行，
-只从 settings 取 value 和 revision。零解包。
+model 的 id **在不同 provider 下会重名**（deepseek-flash 三个 provider 都有）。
+第一版下拉直接给全量，结果出现三个一模一样的「deepseek-flash」，选了也分不清。
 
-### DSH 的另一个硬约束
+改成按 provider 级联：
+- choices 返回 modelsByProvider（按 provider 分组）+ models（全量兜底）
+- buildForm 里根据**同组已选的 provider** 过滤
+- sticker.visionProvider 留空时回退 llm.provider
 
-配置写在 cordis.patch.yml 里时，settings.update 会拒绝：
-  Configuration for "qq-bridge" is overridden by a home patch or command-line overlay
+真机验证：llm.provider=hongwang → llm.model 候选只有 1 个（该 provider 的 deepseek-flash）。
 
-这不是 bug —— patch 优先级最高。已翻译成人话，并在页面顶部提前告知 + 给出文件路径。
-真实验证：
-  GET  → ok=true groups=13 revision=0 patchPath=...\qqtest\cordis.patch.yml
-  POST → ok=false code=patch-overridden + 人话错误
+## 另一个坑
 
-### 新增文件
+choicesFor 一开始用 `groupValues['llm.provider']` 取同组值 —— 但配置值是**嵌套对象**，
+点号字符串索引恒为 undefined，级联静默失效（测试没抓到时因为断言写松了）。
+改成 valueAt(config, path) 逐层下钻。
 
-src/config-form.js  schemastery → 表单字段（纯函数）
-  - 布尔→勾选，0~1 数字→滑块+百分比，其它数字→数字框
-  - 字符串→文本框，数组→多行（一行一个），union→按默认值类型退化
-  - 人话四件套解析（推荐：/影响：从 description 里拆出来）
-  - volatile 从 meta.volatile 读（不是 meta.extra.volatile）
+## 顺带
 
-### 顺带修的
+- HIDDEN_PATHS 集中管理表单不显示的 4 个字段
+  （enabled / ownerQQ / agentPreset / thresholdTokensOverride）
+- 字段数 47 → 48（加 privateAllow），表单显示 44（隐藏 4 个）
+- essentialGroups 从三组变两组（enabled 隐藏）
 
-- prepareDocument() 是 async，当同步用会拿到 Promise、序列化后变空串
-- web-routes 的 handler 从同步变异步，异常全部收进 Promise 链
-- POST 校验 content-type（挡跨站表单提交）+ 请求体 256KB 上限
+## 测试
 
-## Task 2.3 侧栏浮层（REQ-9）
+test/config-form.test.mjs 35 → 42 passed（+7 条级联过滤断言）
+test/config-describe.test.mjs 更新字段数与 enabled 默认值
+test/preflight.test.mjs 私聊白名单文案改指 privateAllow
+全量 529 → 536 passed / 0 failed
 
-已经在上一轮做完（注册、开合、遮罩关闭、配色 token），这轮把它标完成。
+## 真机
+
+GET /qq-bridge/config → ok=true groups=12
+  accounts=table(11 列) / 4 个 tags / 4 个 select
+  llm.provider=hongwang → llm.model 候选 1 个

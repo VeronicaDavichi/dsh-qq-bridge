@@ -21,6 +21,46 @@
 //   node.meta.min / .max      数值范围
 
 /**
+ * 表单里**不显示**的字段。
+ *
+ * - `enabled`：装了插件就是为了用，不需要一个「总开关」占位置（2026-11-24 主人要求）。
+ *   字段仍然保留，代码逻辑也仍然尊重它，只是配置页不画。
+ * - `runtime.ownerQQ`：已被 `runtime.privateAllow`（多值）取代，留作兼容。
+ * - `context.thresholdTokensOverride`：仅测试用，正常用户不该看到。
+ */
+const HIDDEN_PATHS = new Set([
+  'enabled',
+  'runtime.ownerQQ',
+  'context.thresholdTokensOverride',
+  'llm.agentPreset',
+]);
+
+/**
+ * 用「标签输入」而不是多行文本的字段（回车/失焦生成一个标签）。
+ *
+ * 判断依据：数组 + 元素是字符串 + 语义是「一组编号或词」。
+ */
+const TAG_ARRAY_PATHS = new Set([
+  'runtime.groupAllow',
+  'runtime.privateAllow',
+  'wake.keywords',
+  'tools.allow',
+]);
+
+/**
+ * 用「下拉」而不是文本框的字段。
+ *
+ * 值来自 Host 侧的候选列表（provider 来自 llm.listProviders，
+ * model 来自 llm.listModels），前端不该让人手打。
+ */
+const SELECT_PATHS = new Map([
+  ['llm.provider', 'providers'],
+  ['llm.model', 'models'],
+  ['sticker.visionProvider', 'providers'],
+  ['sticker.visionModel', 'models'],
+]);
+
+/**
  * 把一个字段的 schemastery 节点压成「渲染一个控件所需的最少信息」。
  *
  * @param {object} node  schemastery 字段节点
@@ -75,14 +115,39 @@ export function fieldOf(node, path, required = false) {
   }
 
   if (type === 'string') {
+    // provider / model 这类：改成下拉，不许手打（2026-11-24 主人要求）
+    const selectKey = SELECT_PATHS.get(path);
+    if (selectKey) {
+      out.type = 'select';
+      out.selectFrom = selectKey;
+      out.default = meta.default ?? '';
+      return out;
+    }
     out.type = 'string';
     out.default = meta.default ?? '';
     return out;
   }
 
   if (type === 'array') {
-    out.type = 'list';
     out.default = Array.isArray(meta.default) ? meta.default : [];
+    // ⚠️ schemastery 的 array 元素在 **`inner`**（单个 schema），不是 `list`，也不是数组。
+    // 实测：Config.dict.accounts.inner.type === 'object'、groupAllow.inner.type === 'string'。
+    const itemNode = n.inner ?? (Array.isArray(n.list) ? n.list[0] : n.list);
+    if (itemNode?.dict || itemNode?.type === 'object') {
+      out.type = 'table';
+      // 表格的列定义：元素对象的每个子字段
+      out.columns = Object.entries(itemNode.dict ?? {}).map(([key, sub]) => {
+        const f = fieldOf(sub, `${path}.${key}`);
+        return { key, what: f.what || key, type: f.type, isRatio: f.isRatio, default: f.default };
+      });
+      return out;
+    }
+    // 元素是字符串且语义是「一组编号/词」→ 标签输入
+    if (TAG_ARRAY_PATHS.has(path)) {
+      out.type = 'tags';
+    } else {
+      out.type = 'list';
+    }
     return out;
   }
 
@@ -109,19 +174,73 @@ export function fieldOf(node, path, required = false) {
 }
 
 /**
+ * 从嵌套的配置值里按 `a.b` 路径取值。
+ * （`current` 是嵌套对象，不能直接用点号字符串索引）
+ */
+function valueAt(config, path) {
+  const parts = String(path).split('.');
+  let node = config;
+  for (const p of parts) {
+    if (node === null || typeof node !== 'object') return undefined;
+    node = node[p];
+  }
+  return node;
+}
+
+/**
+ * 下拉框的候选怎么挑。
+ *
+ * - `llm.provider` / `sticker.visionProvider` → 全量 provider 列表
+ * - `llm.model` → 按**同组已选的 provider** 过滤（不同 provider 下 model id 会重名）
+ * - `sticker.visionModel` → 按 `sticker.visionProvider` 过滤，留空则回退 `llm.provider`
+ */
+function choicesFor(field, choices, configValues) {
+  if (!field.selectFrom) return null;
+
+  if (field.selectFrom === 'providers') {
+    const list = choices.providers ?? [];
+    return list.length ? list : null;
+  }
+
+  // models
+  const byProvider = choices.modelsByProvider ?? {};
+  // 找同组的 provider 字段（llm.provider / sticker.visionProvider）
+  const groupId = field.path.split('.')[0];
+  const provKey = `${groupId}.${groupId === 'sticker' ? 'visionProvider' : 'provider'}`;
+  let prov = String(valueAt(configValues, provKey) ?? '').trim();
+  // sticker 没单独选 provider 时，回退聊天用的 provider
+  if (!prov && groupId === 'sticker') {
+    prov = String(valueAt(configValues, 'llm.provider') ?? '').trim();
+  }
+
+  const scoped = prov ? byProvider[prov] : null;
+  if (Array.isArray(scoped) && scoped.length) return scoped;
+
+  // provider 没选 / 拿不到 → 用全量（label 里带 provider 名，能区分）
+  const all = choices.models ?? [];
+  return all.length ? all : null;
+}
+
+/**
  * 把整个 Config 展开成「分组 → 字段」。
  *
  * @param {object} schema  **活的** schemastery schema（就是 `Config` 本身）
  * @param {object} value   当前生效值（来自 settings.describe().value）
+ * @param {object} [options]
+ * @param {{providers: Array, modelsByProvider: object, models: Array}} [options.choices] 下拉候选
  * @returns {Array<{id: string, title: string, volatile: boolean, fields: object[]}>}
  */
-export function buildForm(schema, value) {
+export function buildForm(schema, value, options = {}) {
   const dict = schema?.dict;
   if (!dict) return [];
   const current = value ?? {};
+  const choices = options.choices ?? {};
   const groups = [];
 
   for (const [key, node] of Object.entries(dict)) {
+    // 整组隐藏（比如只要一个字段的组，字段本身在隐藏名单里）
+    if (HIDDEN_PATHS.has(key)) continue;
+
     const meta = node?.meta ?? {};
 
     // 有 dict 的是「组」；没有的是单字段
@@ -129,9 +248,14 @@ export function buildForm(schema, value) {
       const subValue = current[key] ?? {};
       const fields = [];
       for (const [subKey, subNode] of Object.entries(node.dict)) {
-        const f = fieldOf(subNode, `${key}.${subKey}`);
+        const subPath = `${key}.${subKey}`;
+        if (HIDDEN_PATHS.has(subPath)) continue;
+        const f = fieldOf(subNode, subPath);
         const live = subValue?.[subKey];
         f.value = live !== undefined ? live : f.default;
+        if (f.type === 'select') {
+          f.choices = choicesFor(f, choices, current);
+        }
         fields.push(f);
       }
       if (!fields.length) continue;
@@ -146,6 +270,9 @@ export function buildForm(schema, value) {
 
     const f = fieldOf(node, key, true);
     f.value = current[key] !== undefined ? current[key] : f.default;
+    if (f.type === 'select') {
+      f.choices = choicesFor(f, choices, current);
+    }
     groups.push({
       id: key,
       title: f.what || key,
@@ -182,11 +309,12 @@ export function toPatch(changes) {
  * 从表单分组里挑出「必配项」—— 首次配置时只显示这些。
  *
  * 依据：不配就跑不起来的（见 src/preflight.js）。
+ * `enabled` 已从表单隐藏（默认就是开的），所以这里只剩账号和运行范围。
  *
  * @param {Array} groups buildForm 的结果
  * @returns {Array}
  */
 export function essentialGroups(groups) {
-  const WANTED = new Set(['enabled', 'accounts', 'runtime']);
+  const WANTED = new Set(['accounts', 'runtime']);
   return (groups ?? []).filter((g) => WANTED.has(g.id));
 }

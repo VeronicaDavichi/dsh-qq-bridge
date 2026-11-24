@@ -121,10 +121,10 @@ t('账号级 groups 有值 → 不再警告群白名单', () => {
   assert.strictEqual(find(preflight(cfg), 'runtime.groupAllow'), undefined);
 });
 
-t('没填主人 QQ → warn（私聊全拒）', () => {
+t('没填私聊白名单 → warn（私聊全拒）', () => {
   const cfg = BASE();
   cfg.runtime.ownerQQ = '';
-  const i = find(preflight(cfg), 'runtime.ownerQQ');
+  const i = find(preflight(cfg), 'runtime.privateAllow');
   assert.ok(i && i.level === 'warn');
   assert.ok(i.what.includes('私聊'));
 });

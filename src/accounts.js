@@ -34,6 +34,27 @@ export function encodeSessionId(key, prefix = 'qqb-') {
 }
 
 /**
+ * 私聊允许范围（多值）。
+ *
+ * `privateAllow` 是新的权威字段；`ownerQQ` 是旧字段，仍然生效（为了兼容旧配置）。
+ * 两者合并去重 —— 用户在任一处填了号都算数。
+ *
+ * @param {object} config
+ * @returns {string[]}
+ */
+export function privateAllowList(config) {
+  const runtime = config?.runtime ?? {};
+  const fromArray = Array.isArray(runtime.privateAllow) ? runtime.privateAllow : [];
+  const legacy = String(runtime.ownerQQ ?? '').trim();
+  const out = [];
+  for (const v of [...fromArray, ...(legacy ? [legacy] : [])]) {
+    const s = String(v ?? '').trim();
+    if (s && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
+/**
  * 该账号是否接管这个会话。
  * @param {{qq: string}} account
  * @param {object} msg
@@ -43,9 +64,10 @@ export function isAllowedFor(account, msg, config) {
   // 账号级覆盖优先
   const perAccount = account.groups;
   if (msg.scope === 'private') {
-    const owner = String(config.runtime?.ownerQQ ?? '').trim();
-    if (!owner) return false;
-    return String(msg.senderId) === owner;
+    const allow = privateAllowList(config);
+    // ⚠️ 空 = 全部拒绝（安全默认），不是「谁都回」
+    if (allow.length === 0) return false;
+    return allow.includes(String(msg.senderId));
   }
 
   const allow = Array.isArray(perAccount) && perAccount.length > 0

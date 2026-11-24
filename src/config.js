@@ -274,12 +274,12 @@ const Quick = z.object({
 
   maxTokens: z.number()
     .min(1).max(16).step(1)
-    .default(1)
+    .default(4)
     .description(
       say(
-        '快问快答最多输出几个 token。',
-        '1 —— 它只需要吐一个字符（R / 0 / 数字）。',
-        '调大不会更准，只会更慢更贵。',
+        '快问快答最多输出几个 token（这是**输出**上限，不是请求携带的 token 数）。',
+        '4 —— 它只需要吐一个字符，但留点余量防止被截断。',
+        '调到 1 在部分分词器下可能只拿到半截字符（比如想吐 "1." 只收到 "1"）；调太大多花几分钱但判定不会更准。',
       ),
     ),
 
@@ -461,13 +461,23 @@ const Runtime = z.object({
       ),
     ),
 
+  privateAllow: z.array(z.string())
+    .default([])
+    .description(
+      say(
+        '私聊允许范围：只有这些 QQ 号私聊它才会回。',
+        '填你自己的 QQ 号。可以填多个（比如给自己和小号都开）。',
+        '⚠️ 留空 = 所有私聊全部拒绝（不是「谁都回」）。群聊不受这里影响。',
+      ),
+    ),
+
   ownerQQ: z.string()
     .default('')
     .description(
       say(
-        '主人 QQ 号。',
-        '填你自己的号。',
-        '⚠️ 私聊只认这个号；留空 = 所有私聊全部拒绝。',
+        '【旧字段，已由「私聊允许范围」取代】单个主人 QQ 号。',
+        '留空。新配置请用 privateAllow（支持多个号）。',
+        '为了兼容旧配置仍然生效：这里填了号，等同于往 privateAllow 里加一个。',
       ),
     ),
 
@@ -565,12 +575,12 @@ const Server = z.object({
 
 export const Config = z.object({
   enabled: z.boolean()
-    .default(false)
+    .default(true)
     .description(
       say(
         '插件总开关。',
-        '开启。',
-        '⚠️ 关闭后不连 SnowLuma、不接管任何消息。配完一切却发现没反应，第一个查这里。',
+        '保持开启 —— 装了就是为了用。',
+        '⚠️ 关掉后不连 SnowLuma、不接管任何消息。只有做故障排查时才需要关。',
       ),
     )
     .extra('volatile', true),

@@ -32,18 +32,18 @@ console.log('=== 真实 Config 能不能解析出字段 ===');
 
 const GROUPS = buildForm(Config, {});
 
-t('**用活的 Config 能解析出 13 组**（按 JSON Schema 解析会是 0 组）', () => {
-  assert.strictEqual(GROUPS.length, 13, `实际 ${GROUPS.length} 组：${GROUPS.map((g) => g.id)}`);
+t('**用活的 Config 能解析出 12 组**（enabled 已隐藏；按 JSON Schema 解析会是 0 组）', () => {
+  assert.strictEqual(GROUPS.length, 12, `实际 ${GROUPS.length} 组：${GROUPS.map((g) => g.id)}`);
 });
 
-t('**字段总数 47**（与 config-describe.test.mjs 的 47 一致）', () => {
+t('**字段总数 44**（48 个叶子字段里隐藏了 4 个：enabled / ownerQQ / agentPreset / thresholdTokensOverride）', () => {
   const total = GROUPS.reduce((n, g) => n + g.fields.length, 0);
-  assert.strictEqual(total, 47, `实际 ${total} 个字段`);
+  assert.strictEqual(total, 44, `实际 ${total} 个字段`);
 });
 
-t('必配三组都在（enabled / accounts / runtime）', () => {
+t('必配两组都在（accounts / runtime；enabled 已隐藏）', () => {
   const ids = essentialGroups(GROUPS).map((g) => g.id);
-  assert.deepStrictEqual(ids, ['enabled', 'accounts', 'runtime']);
+  assert.deepStrictEqual(ids, ['accounts', 'runtime']);
 });
 
 t('每个字段都带 path / type / value', () => {
@@ -153,8 +153,8 @@ const MINI = z.object({
 
 const mg = buildForm(MINI, {});
 
-t('标量字段单独成组', () => {
-  assert.ok(mg.find((g) => g.id === 'enabled'));
+t('hidden 名单里的字段不出现（enabled 已从表单移除）', () => {
+  assert.strictEqual(mg.find((g) => g.id === 'enabled'), undefined, 'enabled 该被隐藏');
 });
 
 t('对象组被展开成多个字段', () => {
@@ -171,8 +171,8 @@ t('分组标题取 description 第一行', () => {
 });
 
 t('**当前值优先于 meta.default**', () => {
-  const g2 = buildForm(MINI, { enabled: true, wake: { probability: 0.5 } });
-  assert.strictEqual(g2.find((g) => g.id === 'enabled').fields[0].value, true);
+  const g2 = buildForm(MINI, { wake: { probability: 0.5, atMention: false } });
+  assert.strictEqual(g2.find((g) => g.id === 'wake').fields.find((f) => f.path === 'wake.atMention').value, false);
   assert.strictEqual(
     g2.find((g) => g.id === 'wake').fields.find((f) => f.path === 'wake.probability').value,
     0.5,
@@ -180,8 +180,8 @@ t('**当前值优先于 meta.default**', () => {
 });
 
 t('当前值是 false 也算有值（不被 default 覆盖）', () => {
-  const g2 = buildForm(MINI, { enabled: false });
-  assert.strictEqual(g2.find((g) => g.id === 'enabled').fields[0].value, false);
+  const g2 = buildForm(MINI, { wake: { atMention: false } });
+  assert.strictEqual(g2.find((g) => g.id === 'wake').fields.find((f) => f.path === 'wake.atMention').value, false);
 });
 
 t('当前值缺失时回落到 default', () => {
@@ -241,16 +241,80 @@ t('值是数组时不被展开', () => {
 
 console.log('\n=== essentialGroups ===');
 
-t('只保留必配三组', () => {
+t('只保留必配两组', () => {
   const groups = [
     { id: 'enabled' }, { id: 'accounts' }, { id: 'runtime' },
     { id: 'wake' }, { id: 'repeat' },
   ];
-  assert.deepStrictEqual(essentialGroups(groups).map((g) => g.id), ['enabled', 'accounts', 'runtime']);
+  assert.deepStrictEqual(essentialGroups(groups).map((g) => g.id), ['accounts', 'runtime']);
 });
 
 t('空输入返回空数组', () => {
   assert.deepStrictEqual(essentialGroups(null), []);
+});
+
+
+console.log('\n=== 下拉候选：按 provider 级联过滤 ===');
+
+const CHOICES = {
+  providers: [
+    { value: 'a', label: 'Provider A' },
+    { value: 'b', label: 'Provider B' },
+  ],
+  modelsByProvider: {
+    a: [{ value: 'm1', label: 'M1 · 支持图片' }, { value: 'm2', label: 'M2 · 不支持图片' }],
+    b: [{ value: 'm1', label: 'M1b' }],
+  },
+  models: [
+    { value: 'm1', label: 'M1 · A' },
+    { value: 'm2', label: 'M2 · A' },
+  ],
+};
+
+const pickChoices = (cfg, groupId, path) =>
+  buildForm(Config, cfg, { choices: CHOICES })
+    .find((g) => g.id === groupId)
+    .fields.find((f) => f.path === path).choices;
+
+t('**provider 选中后，model 只给该 provider 的**', () => {
+  const got = pickChoices({ llm: { provider: 'b' } }, 'llm', 'llm.model').map((c) => c.label);
+  assert.deepStrictEqual(got, ['M1b'], `实际：${got}`);
+});
+
+t('不同 provider 下 model 重名时能被正确区分', () => {
+  const a = pickChoices({ llm: { provider: 'a' } }, 'llm', 'llm.model');
+  const b = pickChoices({ llm: { provider: 'b' } }, 'llm', 'llm.model');
+  assert.notDeepStrictEqual(a.map((x) => x.label), b.map((x) => x.label));
+});
+
+t('provider 留空 → 退回全量（label 里带 provider 名）', () => {
+  const got = pickChoices({}, 'llm', 'llm.model').map((c) => c.label);
+  assert.deepStrictEqual(got, ['M1 · A', 'M2 · A']);
+});
+
+t('provider 字段本身给全量 provider 列表', () => {
+  assert.strictEqual(pickChoices({}, 'llm', 'llm.provider').length, 2);
+});
+
+t('sticker 没单独选 provider → 回退 llm.provider', () => {
+  const got = pickChoices({ llm: { provider: 'a' } }, 'sticker', 'sticker.visionModel').map((c) => c.label);
+  assert.deepStrictEqual(got, ['M1 · 支持图片', 'M2 · 不支持图片'], `实际：${got}`);
+});
+
+t('sticker 自己选了 provider → 用自己那个', () => {
+  const got = pickChoices(
+    { llm: { provider: 'a' }, sticker: { visionProvider: 'b' } },
+    'sticker',
+    'sticker.visionModel',
+  ).map((c) => c.label);
+  assert.deepStrictEqual(got, ['M1b'], `实际：${got}`);
+});
+
+t('候选全空时 choices 为 null（前端退化成手填）', () => {
+  const got = buildForm(Config, {}, { choices: {} })
+    .find((g) => g.id === 'llm')
+    .fields.find((f) => f.path === 'llm.provider').choices;
+  assert.strictEqual(got, null);
 });
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);

@@ -50,8 +50,8 @@ const PATHS = ALL.map((f) => f.path);
 
 console.log('=== 结构完整性 ===');
 
-t('字段数与预期一致（47 个叶子字段）', () => {
-  assert.strictEqual(ALL.length, 47);
+t('字段数与预期一致（48 个叶子字段 —— 2026-11-24 加了 privateAllow）', () => {
+  assert.strictEqual(ALL.length, 48);
 });
 
 t('**send 组里没有重复定义**（2026-11-24 bug：maxSendPerHour 被覆盖成死配置）', () => {
@@ -145,8 +145,8 @@ for (const [path, label] of NEEDS_WARNING) {
 
 console.log('\n=== 默认值合理性 ===');
 
-t('enabled 默认关闭（安全默认：装了不自动上岗）', () => {
-  assert.strictEqual(ALL.find((f) => f.path === 'enabled').meta.default, false);
+t('enabled 默认**开启**（装了就是为了用；安全靠群白名单兜）', () => {
+  assert.strictEqual(ALL.find((f) => f.path === 'enabled').meta.default, true);
 });
 
 t('runtime.groupAllow 默认空（不接管任何群）', () => {

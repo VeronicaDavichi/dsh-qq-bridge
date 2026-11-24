@@ -306,6 +306,62 @@ window.__ModuleLoader__.load({
             resize: 'vertical',
           },
         });
+      } else if (field.type === 'select') {
+        // 下拉选择（provider / model）—— 不许手打，手打拼错就静默失效
+        const opts = field.choices;
+        if (Array.isArray(opts) && opts.length) {
+          control = h(
+            'select',
+            {
+              id,
+              'data-testid': testid,
+              value: value === undefined || value === null ? '' : String(value),
+              onChange: (e) => onChange(e.target.value),
+              style: {
+                padding: '4px 8px',
+                borderRadius: 'var(--dsw-radius-sm, 8px)',
+                border: '1px solid var(--dsw-alias-border-l3)',
+                background: 'transparent',
+                color: 'inherit',
+                font: 'inherit',
+                fontSize: '12px',
+                minWidth: '240px',
+                maxWidth: '100%',
+              },
+            },
+            // 空值 = 跟 DSH 默认走
+            h('option', { value: '' }, '（留空 = 跟 DSH 默认）'),
+            opts.map((o) =>
+              h('option', { key: String(o.value), value: String(o.value) }, o.label),
+            ),
+          );
+        } else {
+          // 候选拉不到时退化成手填（不能锁死用户）
+          control = h('input', {
+            id,
+            type: 'text',
+            'data-testid': testid,
+            value: value === undefined || value === null ? '' : String(value),
+            onChange: (e) => onChange(e.target.value),
+            placeholder: '候选列表拉取失败，可手填',
+            style: {
+              padding: '4px 8px',
+              borderRadius: 'var(--dsw-radius-sm, 8px)',
+              border: '1px solid var(--dsw-alias-border-l3)',
+              background: 'transparent',
+              color: 'inherit',
+              font: 'inherit',
+              fontSize: '12px',
+              minWidth: '240px',
+            },
+          });
+        }
+      } else if (field.type === 'tags') {
+        // 标签输入：回车 / 失焦生成一个 tag，点 × 删除
+        control = h(TagInput, { field, testid, value: Array.isArray(value) ? value : [], onChange });
+      } else if (field.type === 'table') {
+        // 可增删行的表格（accounts）
+        control = h(RowTable, { field, testid, value: Array.isArray(value) ? value : [], onChange });
       } else if (field.type === 'string') {
         control = h('input', {
           id,
@@ -356,6 +412,250 @@ window.__ModuleLoader__.load({
             : null,
         ),
         h('div', { style: { flex: isInline ? '1 1 auto' : 'none' } }, control, metaLine),
+      );
+    }
+
+    /**
+     * 标签输入：回车或失焦时把输入框内容变成一个标签，点 × 删掉。
+     *
+     * 为什么不用多行文本：群号、关键词这类「一组短值」用换行编辑时，
+     * 用户分不清「我加的空行算不算一个值」，也不好删中间某一个。
+     */
+    function TagInput(props) {
+      const { field, testid, value, onChange } = props;
+      const st = react.useState('');
+      const text = st[0];
+      const setText = st[1];
+
+      const commit = () => {
+        const t = String(text ?? '').trim();
+        if (!t) return;
+        // 支持逗号/顿号/空格分隔一次加多个
+        const parts = t.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean);
+        const next = [...value];
+        for (const p of parts) if (!next.includes(p)) next.push(p);
+        onChange(next);
+        setText('');
+      };
+
+      const remove = (tag) => onChange(value.filter((v) => v !== tag));
+
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '6px', width: '100%' } },
+        value.length
+          ? h(
+              'div',
+              { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } },
+              value.map((tag) =>
+                h(
+                  'span',
+                  {
+                    key: String(tag),
+                    'data-testid': `${testid}-tag`,
+                    style: {
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '2px 4px 2px 8px',
+                      borderRadius: '999px',
+                      border: '1px solid var(--dsw-alias-border-l3)',
+                      background: 'var(--dsw-alias-bg-layer-2)',
+                      fontSize: '12px',
+                      lineHeight: '18px',
+                    },
+                  },
+                  h('span', null, String(tag)),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      'aria-label': `删除 ${tag}`,
+                      style: {
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--dsw-alias-label-tertiary)',
+                        cursor: 'pointer',
+                        fontSize: '13px',
+                        lineHeight: 1,
+                        padding: '0 2px',
+                      },
+                      onClick: () => remove(tag),
+                    },
+                    '×',
+                  ),
+                ),
+              ),
+            )
+          : null,
+        h('input', {
+          type: 'text',
+          'data-testid': testid,
+          value: text,
+          placeholder: '输入后回车添加（逗号/空格可一次加多个）',
+          onChange: (e) => setText(e.target.value),
+          onBlur: commit,
+          onKeyDown: (e) => {
+            if (e?.key === 'Enter') {
+              e.preventDefault();
+              commit();
+            } else if (e?.key === 'Backspace' && !text && value.length) {
+              // 空输入时退格删最后一个，符合标签输入的直觉
+              onChange(value.slice(0, -1));
+            }
+          },
+          style: {
+            padding: '4px 8px',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l3)',
+            background: 'transparent',
+            color: 'inherit',
+            font: 'inherit',
+            fontSize: '12px',
+          },
+        }),
+      );
+    }
+
+    /**
+     * 可增删行的表格（账号列表用）。
+     *
+     * 行内每个格子是一个输入框；布尔是勾选，0~1 数字是数字框（不做滑块，格子太窄）。
+     */
+    function RowTable(props) {
+      const { field, testid, value, onChange } = props;
+      const columns = field.columns ?? [];
+
+      const setCell = (rowIndex, key, v) => {
+        const next = value.map((row, i) => (i === rowIndex ? { ...row, [key]: v } : row));
+        onChange(next);
+      };
+      const addRow = () => {
+        /** @type {object} */
+        const blank = {};
+        for (const c of columns) {
+          if (c.type === 'boolean') blank[c.key] = c.default === true;
+          else if (c.type === 'number') blank[c.key] = c.default ?? 0;
+          else if (c.type === 'list' || c.type === 'tags') blank[c.key] = [];
+          else blank[c.key] = '';
+        }
+        onChange([...value, blank]);
+      };
+      const removeRow = (i) => onChange(value.filter((_, idx) => idx !== i));
+
+      const cellInput = (row, rowIndex, col) => {
+        const v = row?.[col.key];
+        const style = {
+          width: '100%',
+          boxSizing: 'border-box',
+          padding: '3px 6px',
+          borderRadius: 'var(--dsw-radius-sm, 8px)',
+          border: '1px solid var(--dsw-alias-border-l3)',
+          background: 'transparent',
+          color: 'inherit',
+          font: 'inherit',
+          fontSize: '12px',
+        };
+        if (col.type === 'boolean') {
+          return h('input', {
+            type: 'checkbox',
+            checked: v === true,
+            onChange: (e) => setCell(rowIndex, col.key, e.target.checked),
+          });
+        }
+        if (col.type === 'number') {
+          return h('input', {
+            type: 'number',
+            value: v === undefined || v === null ? '' : Number(v),
+            onChange: (e) => setCell(rowIndex, col.key, e.target.value === '' ? undefined : Number(e.target.value)),
+            style,
+          });
+        }
+        if (col.type === 'list' || col.type === 'tags') {
+          return h('input', {
+            type: 'text',
+            value: Array.isArray(v) ? v.join(',') : '',
+            placeholder: '逗号分隔',
+            onChange: (e) =>
+              setCell(
+                rowIndex,
+                col.key,
+                String(e.target.value).split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean),
+              ),
+            style,
+          });
+        }
+        return h('input', {
+          type: 'text',
+          value: v === undefined || v === null ? '' : String(v),
+          onChange: (e) => setCell(rowIndex, col.key, e.target.value),
+          style,
+        });
+      };
+
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' } },
+        value.length === 0
+          ? h('div', { style: S.hint }, '还没有账号 —— 点下面的「＋ 加一行」')
+          : h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+              value.map((row, rowIndex) =>
+                h(
+                  'div',
+                  {
+                    key: rowIndex,
+                    'data-testid': `${testid}-row`,
+                    style: {
+                      border: '1px solid var(--dsw-alias-border-l3)',
+                      borderRadius: 'var(--dsw-radius-sm, 8px)',
+                      padding: '8px 10px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                    },
+                  },
+                  h(
+                    'div',
+                    { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+                    h('span', { style: { ...S.hint, fontWeight: 600 } }, `第 ${rowIndex + 1} 个账号`),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        'data-testid': `${testid}-remove`,
+                        style: { ...S.iconButton, width: 'auto', padding: '0 8px', fontSize: '12px', color: 'var(--dsw-alias-state-error-primary)' },
+                        onClick: () => removeRow(rowIndex),
+                      },
+                      '删除',
+                    ),
+                  ),
+                  columns.map((col) =>
+                    h(
+                      'div',
+                      { key: col.key, style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+                      h(
+                        'span',
+                        { style: { ...S.hint, flex: '0 0 150px', fontSize: '11px' } },
+                        col.what || col.key,
+                      ),
+                      h('div', { style: { flex: '1 1 auto' } }, cellInput(row, rowIndex, col)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        h(
+          'button',
+          {
+            type: 'button',
+            'data-testid': `${testid}-add`,
+            style: { ...S.ghost, alignSelf: 'flex-start' },
+            onClick: addRow,
+          },
+          '＋ 加一行',
+        ),
       );
     }
 

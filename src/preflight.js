@@ -136,13 +136,17 @@ export function preflight(config) {
     );
   }
 
-  // ── 4. 主人 QQ：空 = 私聊全拒 ─────────────────────────────
-  if (!String(runtime.ownerQQ ?? '').trim()) {
+  // ── 4. 私聊白名单：空 = 私聊全拒 ─────────────────────────
+  const privateAllow = [
+    ...(Array.isArray(runtime.privateAllow) ? runtime.privateAllow : []),
+    ...(String(runtime.ownerQQ ?? '').trim() ? [String(runtime.ownerQQ).trim()] : []),
+  ].map((v) => String(v).trim()).filter(Boolean);
+  if (privateAllow.length === 0) {
     add(
       'warn',
-      'runtime.ownerQQ',
-      '没填主人 QQ —— **所有私聊都会被拒绝**',
-      '填你自己的 QQ 号。群聊不受影响',
+      'runtime.privateAllow',
+      '私聊允许范围是空的 —— **所有私聊都会被拒绝**',
+      '填你自己的 QQ 号（可填多个）。群聊不受影响',
     );
   }
 

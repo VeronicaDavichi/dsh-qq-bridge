@@ -814,6 +814,54 @@ export function apply(ctx, rawConfig) {
     );
   };
 
+  /**
+   * 下拉框的候选值（provider / model）。
+   *
+   * 为什么要从 Host 拿：模型列表在 DSH 的 LLM 服务里，前端不该让人手打
+   * （手打拼错一个字就静默失效，那正是 007 要消灭的体验）。
+   *
+   * ⚠️ model 的 id 在不同 provider 下**会重名**（deepseek-flash 三个 provider 都有）。
+   * 所以这里按 provider 分组返回（`modelsByProvider`），由 buildForm 根据
+   * 同组已选的 provider 过滤 —— 否则下拉里会出现三个一模一样的「deepseek-flash」，
+   * 选了也分不清是哪个。
+   *
+   * `inputModalities` 含 'image' 的标「支持图片」—— 决定「重建描述」能不能出现。
+   */
+  const buildChoices = async () => {
+    const llm = ctx.get('llm');
+    if (!llm) return { providers: [], modelsByProvider: {}, models: [] };
+    try {
+      const provs = llm.listProviders?.() ?? [];
+      const providers = provs.map((p) => ({ value: p.id, label: p.name || p.id }));
+      /** @type {Record<string, Array<{value: string, label: string, canSeeImage: boolean}>>} */
+      const modelsByProvider = {};
+      /** @type {Array<{value: string, label: string}>} */
+      const models = [];
+      for (const p of provs) {
+        try {
+          const list = await llm.listModels(p.id);
+          const mine = (list ?? []).map((m) => {
+            const sees = Array.isArray(m.inputModalities) && m.inputModalities.includes('image');
+            return {
+              value: m.id,
+              label: `${m.name || m.id} · ${sees ? '支持图片' : '不支持图片'}`,
+              canSeeImage: sees,
+            };
+          });
+          modelsByProvider[p.id] = mine;
+          for (const m of mine) {
+            models.push({ value: m.value, label: `${m.label} · ${p.name || p.id}` });
+          }
+        } catch {
+          /* 某个 provider 拿不到模型列表不该拖垮整个配置页 */
+        }
+      }
+      return { providers, modelsByProvider, models };
+    } catch {
+      return { providers: [], modelsByProvider: {}, models: [] };
+    }
+  };
+
   /** GET /qq-bridge/config → 表单字段 + 当前值 + revision */
   const readConfig = async () => {
     const settings = ctx.get('settings');
@@ -830,7 +878,8 @@ export function apply(ctx, rawConfig) {
       // 而不是 settings.describe() 的 schema —— 后者是 schemastery 的序列化形式
       // `{uid, refs}`，不是 JSON Schema。实测按 JSON Schema 解析会得到 0 组。
       // settings 那边只取 value（当前生效值）和 revision（并发保护）。
-      const groups = buildForm(Config, mine.value);
+      const choices = await buildChoices();
+      const groups = buildForm(Config, mine.value, { choices });
       if (groups.length === 0) {
         if (!readConfig._diagLogged) {
           readConfig._diagLogged = true;
