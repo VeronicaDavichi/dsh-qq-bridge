@@ -7,6 +7,27 @@
 // ⇒ 屏幕侧保留 append 的空版本，模型侧看到 replace 后的记录。
 //
 // 两条**必须成对**：只 append 空不 replace，会给模型留下一条空消息（探针实测）。
+//
+// ⚠️ 致命约束（踩过）：**session 的 `system/message` 必须是第一个 surface 事件**。
+// 在第一个 turn 之前注入 `user/message` 会让 session 变成「corrupt」，
+// 之后连恢复都失败（`SessionFormatError: system/message requires a protected
+// first surface head`）。
+//
+// 所以注入前必须确认 session 已经有 system/message —— 也就是至少跑过一轮。
+// 第一轮用单层（记录和触发合一），之后才用双层。
+
+/**
+ * session 是否已经有受保护的 system 头（即至少开始过一个 turn）。
+ * @param {{snapshotEvents?: Function}} session
+ */
+export function hasSystemHead(session) {
+  try {
+    if (typeof session.snapshotEvents !== 'function') return false;
+    return session.snapshotEvents().some((e) => e?.type === 'system/message');
+  } catch {
+    return false;
+  }
+}
 
 /**
  * @param {{append: Function}} session  DSH Session（或测试用 mock）

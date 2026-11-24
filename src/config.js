@@ -127,6 +127,9 @@ export const Config = z.object({
     sessionPrefix: z.string()
       .default('qqb-')
       .description('DSH 会话 id 前缀。默认 qqb-；隔离测试时改成别的（如 qqtest-），避免和旧桥接共用会话。'),
+    workspaceRoot: z.string()
+      .default('')
+      .description('机器人账号的 Workspace 根目录。留空表示用插件目录下的 workspaces/。每个账号会在其下建一个子目录。'),
   }).description('运行范围').extra('volatile', true),
 });
 

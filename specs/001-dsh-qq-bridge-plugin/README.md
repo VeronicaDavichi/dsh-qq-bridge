@@ -17,39 +17,36 @@ tags:
 
 ### 要解决什么
 
-现有 `qq-bridge`（`E:\NodeProjects\qq-bridge`，单文件 `bridge.js` 12,715 行）是一个**外部进程**：
-它夹在 SnowLuma 和 DSH 之间，靠 131 个 HTTP 端点 + 33 个 MCP 工具 + HTTP/Cookie 认证工作。
-实测代价（`docs/architecture-for-rewrite.md` §7）：
+现有 `qq-bridge`（单文件 `bridge.js` 12,715 行）是个**外部进程**：夹在 SnowLuma 和 DSH 之间，
+靠 131 个 HTTP 端点 + 33 个 MCP 工具 + HTTP/Cookie 认证工作。实测代价：
 
 | 指标 | 实测值 | 成因 |
 |---|---|---|
 | 每会话固定前缀 | **≈50.4k token** | 33 工具 schema 7.9k + 人设 + 唤醒模板 |
 | 每轮 LLM 往返 | **9.6 步** | LLM 要自己决定回不回、读消息、选表情、发消息、mark_read、设唤醒 |
 | 每轮延迟 | **14 秒** | ≈1.5s/步 × 9.6 步 |
-| 唤醒提示词重复率 | **64%** | 13 段手写死字面量逐字重发（22 条共 72,792 字符，其中 46,844 是重复） |
-| 表情策略注入 | **500 字符/条** | 每轮重发 697 字符策略 + 266 字符表情列表 |
+| 唤醒提示词重复率 | **64%** | 13 段死字面量逐字重发（22 条共 72,792 字符） |
 | 工具 schema 浪费 | **4.0k token** | 19/33 工具在 229 次调用窗口内 0 调用 |
-| compaction | **从未生效** | 会话从 50k 单调涨到 138k，130 步内 0 次回落 |
+| compaction | **从未生效** | 会话从 50k 单调涨到 138k |
 
 ### 目标
 
-**把"决策"从 LLM 移到代码，LLM 只做一件事：看着聊天记录，说一句话。**
+**把「决策」从 LLM 移到代码，LLM 只做一件事：看着聊天记录，说一句话。**
 
 验收口径（可二值判定）：
 
 1. 单轮 LLM 步数 = **1**（零工具调用）
-2. **记录容器恒定**：每轮只有 1 个 `user` 容器节点，内容受 `contextMaxBlocks/Chars` 约束
+2. 上下文用量超过 `contextWindow × 0.75` 时自动压缩到 50%
 3. 表情包**不进常驻提示词**，只在命中时出现
-4. 配置全部在 **DSH 插件配置页**可改，且能一键重启桥接
-5. 多机器人账号：每账号一个 Workspace，命名 `昵称（QQ号）`
-6. 每群一个 Session，命名 `群名（群号）`；每账号可挂独立工具集
-7. **每个 QQ Session 有独立配置页**，入口在会话标签栏「轨迹」之后
-8. **唤醒即必说**：不提供「醒了可以不说」的配置项
+4. 配置全在 **DSH 插件配置页**可改，能一键重启桥接
+5. 每账号一个 Workspace `QQ:昵称（QQ号）`；每群一个 Session `群名（群号）`
+6. **每个 QQ Session 有独立配置页**，入口在「轨迹」之后
+7. **唤醒即必说**：不提供「醒了可以不说」的配置项
 
-### 不做什么（第一版明确不做）
+### 不做什么（第一版）
 
 - ❌ 黑话学习 / 联网搜索注入 / 语音发送；迁移旧 `state/*.json`
-- ❌ 修改 DSH 核心；保留 131 个 HTTP 控制台端点（改为 DSH 配置页 + Remote action）
+- ❌ 修改 DSH 核心；保留 131 个 HTTP 控制台端点
 
 ## Design
 
@@ -102,37 +99,30 @@ tags:
 [assistant]   回复（agent 自然写入）
 ```
 
-**原理**（`dsh-session/surface.ts` 原文）：
-
-> "Append-origin events are that transcript's durable source material;
-> **replacement copies stay model-only**."
-
-UI 只渲染 append-origin 事件；replace 出来的副本**只有模型看得见**。
+**原理**（`dsh-session/surface.ts`）：*"Append-origin events are that transcript's durable
+source material; **replacement copies stay model-only**."* ⇒ UI 只渲染 append-origin，replace 副本只给模型。
 
 | 层 | 写入方式 | UI | 模型 |
 |---|---|---|---|
-| 隐藏 | `append(空 content)` → `replace(成记录)` | 保留 append 版（空） | 看到 replace 后的记录 |
+| 隐藏 | `append(空 content)` → `replace(成记录)` | 保留空版 | 看到完整记录 |
 | 可见 | 直接 `append(触发句)` | 显示 | 显示 |
 
-**已验证（探针）**：`append(空)` → `replace(成记录)` 后，`deriveMessages()` 只返回 replace 后的版本
-（旧节点被遮蔽），模型拿到完整记录；但空消息本身会进 deriveMessages，所以两者**必须成对执行**。
-UI 是否渲染空气泡待实机观察。详见 `docs/probe-empty.md`；每轮只塞新的，累积到阈值再压缩（机制 4）。
+**已验证**：`deriveMessages()` 只返回 replace 后的版本（旧节点被遮蔽）。
+但空消息本身会进 deriveMessages，所以两者**必须成对执行**。
+**首轮必须先有 `system/message`**，否则 session 变 corrupt（详见下方技术底座）。
+UI 是否渲染空气泡待实机观察。详见 `docs/probe-empty.md`。
 
 ### 机制 2：零工具 LLM 与输出包装
 
-LLM **不注册任何工具**。它只输出文本。
+LLM **不注册任何工具**，只输出文本：
 
 ```
-LLM 输出文本
-   → 桥接监听 assistant/message 事件捕获全文
-   → 代码包装：分条 / 表情插入 / 引用绑定 / 限流
-   → SnowLuma HTTP send_group_msg
+LLM 输出 → 桥接监听 assistant/message 捕获全文 → 代码包装 → SnowLuma 发送
 ```
 
-**包装器的职责**（姐姐说的「经代码包装后发给 SnowLuma」）：
-- 按句读/换行切 1~N 条（受 `send.burstMax` 限制，默认 2）；长度裁剪、敏感词审计
-- 表情**由机制 5 独立决定**，包装器只按序插入；解析 `[引用:消息id]` 轻量标记
-- 空输出 / 只有标点 → 走兜底话术（唤醒必说，不跳过）
+**包装器职责**：按句读切 1~N 条（受 `send.burstMax` 限制）、长度裁剪、敏感词审计；
+表情由机制 5 独立决定，包装器只按序插入；解析 `[引用:消息id]`；
+空输出走兜底话术（唤醒必说，不跳过）。
 
 ### 机制 3：唤醒判定（纯代码，短路序）
 
@@ -153,19 +143,33 @@ LLM 输出文本
 - 没有「唤醒但不说话」这个配置项（想安静就关掉触发源）
 - LLM 输出空 / 只有标点 / 只剩元描述 → 代码重试一次 → 仍空则发兜底话术
 - 「是否响应」100% 由代码决定，LLM 没有否决权
+- **代码侧还有「值不值得开口」**：活跃度窗口（冷清时降概率）、冷却（刚说过不再搭腔，@ 例外）、
+  连续未获回复降频（防自说自话）
 
-> 会话级如何配置这些触发（以及兜底话术），见 [002-session-config-view](../002-session-config-view/README.md)。
+> 会话级如何配置这些触发与兜底话术，见 [002-session-config-view](../002-session-config-view/README.md)。
 
-**新增：代码侧「值不值得开口」**（替代 LLM 的自主判断）
-- 活跃度窗口：最近 N 分钟群内消息数低于阈值 ⇒ 降低概率
-- 冷却：距上次发言 < `replyCooldownMs` ⇒ 跳过概率类唤醒（@ 例外）
-- 连续未获回复次数超阈值 ⇒ 降频（防止自说自话）
+### 机制 4：上下文压缩（按窗口百分比）
 
-### 机制 4：上下文压缩
+**触发条件：占 `contextWindow` 的 75%**（不是固定条数/字符）。
 
-**平时不压缩**：每轮只 append 一条隐藏层记录，节点数随轮数增长。
+```
+从 session.requestContext() 读 contextWindow（实测：deepseek-flash 是 1,000,000）
+当前用量 = 最近一次 assistant/message 的 usage.inputTokens + cacheReadTokens
+超过 contextWindow × threshold（默认 0.75）→ 触发压缩
+```
 
-触发：`隐藏层节点数 > context.maxBlocks`（默认 50）或总字符 > `context.maxChars`。
+**为什么用百分比而不是固定值**：
+
+| 场景 | contextWindow | 75% 阈值 |
+|---|---|---|
+| deepseek-flash | 1,000,000 | 750,000 |
+| 自部署小模型（Qwen 7B 等） | 32,768 | 24,576 |
+| 更小的（本地 8k） | 8,192 | 6,144 |
+
+写死「50 条」或「8000 字符」在小模型上会**来不及**，在大模型上又**白压**。
+
+**延迟不是压缩的动机**（实测：上下文涨 6.8 倍，延迟仍在 464~945ms）——
+真正的原因是：① 小模型的硬上限 ② token 越多越贵。
 
 **压缩动作**：把最旧的 K 条隐藏层节点**逐个 replace** 成一行摘要：
 
@@ -178,9 +182,12 @@ for (const node of oldestHiddenNodes.slice(0, k)) {
 }
 ```
 
-**为什么不一次性 range replace**：范围会跨过 `assistant` 节点，
-而 range replace 要求 `sourceEventSeqs` 覆盖所有被遮蔽节点——`assistant` 不可替换，会失败。
+**为什么不一次性 range replace**：范围会跨过 `assistant` 节点，而 range replace 要求
+`sourceEventSeqs` 覆盖所有被遮蔽节点——`assistant` 不可替换（机制 1），会失败。
 所以只能**单节点逐个压**。
+
+**压多少**：一次压到 `targetRatio`（默认 0.5），不是压一条留一条。
+太保守会导致「刚压完又超」。
 
 **三种摘要策略**（按配置）：
 1. 规则摘要（默认，零成本）：`（更早的 37 条已省略：最后是 王五「空调坏了」）`
@@ -226,38 +233,32 @@ sticker_vec(id INTEGER PK, embedding BLOB)      -- note 的向量，sqlite-vec �
 
 ### 机制 6：多账号 + 工作区隔离 + 每账号工具集
 
-**层级**：
-
 ```
-账号 A（昵称a，号A）  →  Workspace【昵称a（号A）】
+账号 A（昵称a，号A）  →  Workspace【QQ:昵称a（号A）】
     ├─ Session【群X（群号）】  ← preset: qq-chat-A
     └─ Session【群Y（群号）】
-账号 B（昵称b，号B）  →  Workspace【昵称b（号B）】 ← 同群、不同工作区、不同工具集
+账号 B（昵称b，号B）  →  Workspace【QQ:昵称b（号B）】 ← 同群、不同工作区、不同工具集
 ```
 
-**命名实现**：
 | 对象 | 写法 | API |
 |---|---|---|
-| Workspace | `昵称（QQ号）` | `workspaceRegistry.create(path, title)` / `workspace.setTitle()` |
-| Session | `群名（群号）` | `sessionTitle.rename()`，`source:{kind:'user'}` 会 pin 住（自动命名停用） |
+| Workspace | `QQ:昵称（QQ号）` | `workspaceRegistry.create(path, title)` + **`attachSession()`** |
+| Session | `群名（群号）` | `sessionTitle.rename()`，`source:{kind:'user'}` 会 pin 住 |
 
-**每账号工具集**：插件按配置**动态注册 agent preset**
-`agentPresets.register({ id: 'qq-chat-<account>', plugins: [...] })`，
-plugins 列表 = 基础行 + 该账号的 MCP 列表 + 全局共享 MCP 列表。
-Session 创建时用 `agentPresets.select(agent, presetId)` 绑定。
+**⚠️ 两个实测坑**：
+1. workspace 的 `sessionIds` **不会因为 cwd 匹配自动填充**，必须显式 `attachSession()`
+2. `sessionTitle` / `workspaceRegistry` 在 `apply` 时可能还没就绪 —— 要延迟获取
 
-**工具的两级控制**（重要）：
+**工具的两级控制**：
 
 | 层级 | 控制什么 | 机制 | 何时生效 |
 |---|---|---|---|
 | 账号级 | **加载**哪些 MCP | agent preset 的 plugins 行 | session 创建时绑定，之后固定 |
 | 会话级 | **可见**哪些 MCP | `agent.ctx` 上 `tools.restrict({allow, deny})` | 随时改，立即生效 |
 
-原因：`agentPresets.select()` 只允许在 session **首次 turn 之前**选择，
-`recompose()` 也要求 "blank Agent"。所以「加载」一旦定下就不能改（改要重建 session、丢上下文）。
-但 `tools.restrict()` 可以在 agent 生命周期内随时增删，且它的三层对齐
-（schema 展示 / `get()` 查找 / `executable()` 执行）保证了真正的隔离。
-会话级只能在账号已加载的集合里选，超出范围时提示而不是自动拉起。
+`agentPresets.select()` 只允许在 session **首次 turn 之前**选择，`recompose()` 也要求 "blank Agent"
+⇒ 「加载」定下就不能改（改要重建 session）。但 `tools.restrict()` 可以随时增删，且三层对齐
+（schema 展示 / `get()` / `executable()`）保证真隔离。
 
 **⚠️ 零工具必须靠 `restrict` 而非 preset** —— `assemble()` 会把全局与 scoped 工具**合并**，
 preset 挡不住（实测全局 212 个、旧版 QQ 会话可见 **205 个**）。写法见 003。
@@ -266,17 +267,15 @@ preset 挡不住（实测全局 212 个、旧版 QQ 会话可见 **205 个**）�
 
 ### 机制 7：两级配置页与重启
 
-- **全局配置页**：Host 导出 `Config`（schemastery，字段带 `.extra('volatile', true)`）；
-  Client 注册 `settings.section`，渲染表单读 `settings.describe()`
-- **会话配置页**：每个 QQ Session 有自己的配置页，入口在会话标签栏「轨迹」**之后**，
-  可覆盖唤醒词/概率/响应方式；三层继承（全局 → 账号 → 会话）
-- **重启按钮**：Host Remote action `qqBridge.restart()` → 断开并重建所有 SnowLuma 连接
-  + 重载表情库（重启的是**桥接连接**，不是 DSH 进程）
-- **凭证**：SnowLuma 的 HTTP/WS token 走 `ctx.credentials`，不落明文进配置
+- **全局配置页**：Host 导出 `Config`（字段带 `.extra('volatile', true)`）；Client 注册
+  `settings.section`，读 `settings.describe()` 渲染
+- **会话配置页**：每会话独立，入口在「轨迹」之后，三层继承（全局 → 账号 → 会话）
+- **重启按钮**：Host Remote `qqBridge.restart()` 重建 SnowLuma 连接 + 重载表情库
+  （重启的是**桥接连接**，不是 DSH 进程）
+- **凭证**：SnowLuma token 走 `ctx.credentials`，不落明文进配置
 
-> 会话配置页见 [002-session-config-view](../002-session-config-view/README.md)；
-> 每个 MCP 的会话级**技能提示**（让模型知道何时拉起它）见
-> [003-mcp-skill-hints](../003-mcp-skill-hints/README.md)。
+> 会话配置页见 [002](../002-session-config-view/README.md)；MCP 技能提示见
+> [003](../003-mcp-skill-hints/README.md)。
 
 ### 配置契约（草案，字段以 schemastery 为准）
 
@@ -286,7 +285,7 @@ accounts[]: { qq, nickname, wsUrl, httpUrl, httpTokenRef, wsTokenRef, homeDir,
 common:     { mcps: string[], agentPresetBase }
 wake:       { atMention, nameMention, poke, keywords[], keywordProbability,
               probability, speakerIds[], cooldownMs, maxWakePerHour }
-context:    { maxBlocks, maxChars, summaryMode: rule|llm|vector, keepChars }
+context:    { thresholdRatio: 0.75, targetRatio: 0.5, summaryMode: rule|llm|vector }
 send:       { burstMax, minGapMs, maxSendPerMinute, maxSendPerHour }
 sticker:    { enabled, autoSendThreshold, candidateThreshold, candidates, promptOnceOnly }
 embedding:  { enabled, endpoint, model, rerankModel, dimensions }   // enabled=false 时走倒排
@@ -372,24 +371,24 @@ llm:        { provider, model, reasoningEffort, maxTokens }
 
 | 项 | 结果 |
 |---|---|
-| `node:sqlite` + `sqlite-vec` 0.1.9 | ✅ `loadExtension`（需 `{allowExtension:true}`）；`vec0.dll` KNN 距离 0/0.141/1.414 |
-| bge-m3 / FTS5 | bge-m3 1024 维 ✅；FTS5 `unicode61` ✅、`trigram` ❌ 未编译 |
-| **append-origin 与 replace 副本分离** | ✅ 源码注释明确：`replacement copies stay model-only` |
-| **`ctx.tools.execute()` 跑 MCP** | ✅ 可执行且**不写 Session 事件**（004 的地基）；错误在结果里不抛异常 |
-| `turn`/`step` 递增校验 | ❌ 无校验，任意值可 append |
-| `agentPresets.register()` / `select` | ✅ 运行时注册；`select` 仅「首次 turn 之前」可换 → 拆加载/可见两级 |
-| `tools.restrict({allow,deny})` | ✅ **必须 agent.ctx**；`allow:[]` 合法（压到 0 工具），插件 ctx 会抛错 |
-| `conversation.view` / `settings.section` / 标题 API | ✅ 前者 `scope:session`（chat 0 / trajectory 10）；标题均可自定义 |
+| `node:sqlite` + `sqlite-vec` 0.1.9 | ✅ `loadExtension`（需 `{allowExtension:true}`）；`vec0.dll` KNN |
+| bge-m3 / FTS5 | bge-m3 1024 维 ✅；FTS5 `unicode61` ✅、`trigram` ❌ |
+| append-origin 与 replace 副本分离 | ✅ `replacement copies stay model-only` |
+| `ctx.tools.execute()` 跑 MCP | ✅ 不写 Session 事件；错误在结果里不抛异常 |
+| `agentPresets.select` | ✅ 仅「首次 turn 之前」可换 → 拆加载/可见两级 |
+| `tools.restrict` | ✅ **必须 agent.ctx**；`allow:[]` 合法扣到 0 工具 |
+| `requestContext().contextWindow` | ✅ 实测 1,000,000（deepseek-flash） |
+| 延迟 vs 上下文长度 | ✅ 涨 6.8 倍仍在 464~945ms，**无趋势性上升** |
+| `conversation.view` / `settings.section` / 标题 API | ✅ 前者 `scope:session`（chat 0 / trajectory 10） |
 
-### 关键风险与开放问题
+### 关键风险
 
-| 项 | 影响 / 问题 | 缓解 / 待定 |
+| 项 | 影响 | 缓解 |
 |---|---|---|
-| **空 content 的 user 在 Chat 面板如何渲染** | 双层「隐藏」是否真的看不见 | **待实机验证**；若仍显气泡，退路是极短占位符 |
-| 零工具后 LLM 输出旁白（"我要回复…"） | 群里出戏 | 极简 prefix + 输出清洗 |
-| 动态 preset 触发热重载抖动 / WS 泄漏 | 连接闪断 / 重复收消息 | 账号变更整批重建；`ctx.effect` 严格清理 |
-| `ctx.credentials` 与升级契约漂移 | 凭证卡住 / 注入失效 | P2 前验证 `resolve/set`；启动自检并显式失败 |
-| assistant 回复不可删除会累积 | 数百轮后膨胀 | 零工具单步使其很小；`/reset` 或 `fork` 重建兜底 |
+| 空 content 的 user 在 Chat 面板如何渲染 | 双层「隐藏」是否真看不见 | 待实机验证；退路是极短占位符 |
+| 零工具后 LLM 输出旁白 / 被注入内容带跑风格 | 群里出戏 | 极简 prefix + 输出清洗；注入内容加框定 |
+| 动态 preset 热重载抖动 / WS 泄漏 | 闪断 / 重复收消息 | 账号变更整批重建；`ctx.effect` 严格清理 |
+| assistant 回复不可删除会累积 | 数百轮后膨胀 | 靠机制 4 压缩；`/reset` 或 `fork` 兜底 |
 
 ### 备选方案（已否决）
 

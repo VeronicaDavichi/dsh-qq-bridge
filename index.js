@@ -9,9 +9,11 @@
 import { Config } from './src/config.js';
 import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake, isAllowed, sessionKey } from './src/wake.js';
-import { injectHiddenContext, buildHiddenContext, buildTrigger } from './src/hidden.js';
+import { injectHiddenContext, buildHiddenContext, buildTrigger, hasSystemHead } from './src/hidden.js';
 import { FaultReporter } from './src/faults.js';
 import { TitleManager, groupTitle } from './src/title.js';
+import { ensureAccountWorkspace } from './src/workspace.js';
+import path from 'node:path';
 
 export const name = 'dsh-qq-bridge';
 export const inject = ['agents', 'sessions'];
@@ -97,6 +99,31 @@ export function apply(ctx, rawConfig) {
   /** 群名缓存：避免每次都调 get_group_info */
   const groupNames = new Map();
 
+  /**
+   * 账号的 Workspace（001 机制 6）：标题 `QQ:昵称（QQ号）`。
+   * agent 创建时传 cwd 到这里，会话才会归到该 workspace 下，而不是「未分组」。
+   * 延迟初始化：需要 transport 连着才能拿账号昵称。
+   */
+  let accountWorkspace; // undefined=未初始化, null=失败, object=就绪
+  async function getAccountWorkspace() {
+    if (accountWorkspace !== undefined) return accountWorkspace;
+    const registry = ctx.get('workspaceRegistry');
+    if (!registry) {
+      log('[workspace] workspaceRegistry 还没就绪，稍后再试');
+      return null; // 不缓存失败，下次再试
+    }
+
+    const login = await transport.getLoginInfo();
+    const rootDir = config.runtime?.workspaceRoot || path.join(process.cwd(), 'workspaces');
+    accountWorkspace = await ensureAccountWorkspace(registry, {
+      rootDir,
+      accountQQ: login?.qq || account.qq,
+      accountName: login?.name || account.nickname || '',
+      log,
+    });
+    return accountWorkspace;
+  }
+
   /** 每个会话的运行态（内存，丢了就丢了 —— 不落盘是刻意的，重启即失忆） */
   const state = new Map();
   const stateOf = (key) => {
@@ -170,15 +197,26 @@ export function apply(ctx, rawConfig) {
         tm.setBase(session, groupTitle(name, msg.targetId));
       }
 
-      // ① 先造隐藏层：append 空 → replace 成真实记录
-      //    UI 看到的是那条「空」的，模型看到 replace 后的完整记录（001 机制 1）
-      injectHiddenContext(session, buildHiddenContext(msg));
+      // ① 隐藏层：**只有 session 已经有 system 头时才注入**。
+      //    在第一轮（system/message 还没写）注入 user/message 会让 session 变 corrupt，
+      //    之后连恢复都失败（SessionFormatError: system/message requires a protected
+      //    first surface head）。第一轮就把记录合并进触发句。
+      const layered = hasSystemHead(session);
+      if (layered) {
+        injectHiddenContext(session, buildHiddenContext(msg));
+      } else {
+        log(`[${key}] 首轮，用单层（不注入隐藏层，避免破坏 session 格式）`);
+      }
 
-      // ② 再推一条干净的触发消息（这条两边都看得到）
+      // ② 再推触发消息（这条两边都看得到）
+      const triggerText = layered
+        ? buildTrigger(msg, reason)
+        : `${buildHiddenContext(msg)}\n${buildTrigger(msg, reason)}`;
+
       const message = {
         id: `qq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         role: 'user',
-        content: [{ type: 'text', text: buildTrigger(msg, reason) }],
+        content: [{ type: 'text', text: triggerText }],
         source: { kind: 'user' },
       };
 
@@ -232,7 +270,18 @@ export function apply(ctx, rawConfig) {
   async function getOrCreateAgent(key) {
     const sessionId = encodeSessionId(key, config.runtime?.sessionPrefix);
     const live = ctx.agents.get(sessionId);
-    if (live) return live;
+    if (live) {
+      // 活着的 agent 也补一次 attach —— 覆盖「workspace 后建」和「上次没 attach 成功」
+      const wsLive = await getAccountWorkspace();
+      if (wsLive?.workspace && typeof wsLive.workspace.attachSession === 'function') {
+        try {
+          await wsLive.workspace.attachSession(live.id);
+        } catch {
+          /* 已经 attach 过会抛，忽略 */
+        }
+      }
+      return live;
+    }
 
     const agentOptions = {
       provider: config.llm?.provider || undefined,
@@ -240,12 +289,16 @@ export function apply(ctx, rawConfig) {
       reasoningEffort: config.llm?.reasoningEffort || undefined,
     };
 
+    // cwd 决定 session 归到哪个 Workspace；拿不到就退回「未分组」
+    const ws = await getAccountWorkspace();
+    const meta = ws?.dir ? { cwd: ws.dir } : {};
+
     // 先尝试 create；如果 session 已存在（上一次运行留下 / 别的实例建过），
     // 改用 resume 接管，而不是直接失败。
     let handle;
     try {
-      handle = await ctx.agents.create({ sessionId, agentOptions });
-      log(`[${key}] 新建 agent ${sessionId}`);
+      handle = await ctx.agents.create({ sessionId, agentOptions, meta });
+      log(`[${key}] 新建 agent ${sessionId}${ws ? ` @ ${ws.title}` : ''}`);
     } catch (e) {
       const msg = String(e?.message ?? e);
       if (!msg.includes('already exists')) throw e;
@@ -257,6 +310,17 @@ export function apply(ctx, rawConfig) {
     // 写成 `ctx.effect(() => handle.dispose())` 会在创建后立刻 dispose ——
     // 表现为 followup 的消息进 inbox 后马上 outcome:"canceled"，turn 永远不启动。
     ctx.effect(() => () => handle.dispose());
+
+    // workspace 的 sessionIds 不会因为 cwd 匹配就自动填充（实测为空），
+    // 必须显式 attach，会话才会出现在那个分组下而不是「未分组」。
+    if (ws?.workspace && typeof ws.workspace.attachSession === 'function') {
+      try {
+        await ws.workspace.attachSession(handle.agent.id);
+      } catch (e) {
+        log(`[${key}] attachSession 失败：${e?.message ?? e}`);
+      }
+    }
+
     return handle.agent;
   }
 

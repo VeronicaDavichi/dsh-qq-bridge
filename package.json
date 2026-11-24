@@ -21,7 +21,7 @@
     }
   },
   "scripts": {
-    "test": "node test/wake.test.mjs && node test/hidden-context.test.mjs && node test/faults.test.mjs && node test/title.test.mjs"
+    "test": "node test/wake.test.mjs && node test/hidden-context.test.mjs && node test/faults.test.mjs && node test/title.test.mjs && node test/workspace.test.mjs"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0"
