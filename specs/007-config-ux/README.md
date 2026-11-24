@@ -40,7 +40,7 @@ tags:
 | REQ-7 | 会话配置页（`conversation.view`）+ 三层覆盖 | P0 |
 | REQ-8 | 重启桥接按钮（不重启 DSH） | P0 |
 | REQ-9 | 侧栏状态入口（**只读**浮层） | P0 |
-| REQ-10 | 表情数据维护（同步 / 重建分类 / 重建描述） | P1 |
+| REQ-10 | 表情数据维护（同步 / 重建分类 / 重建描述）+ 独立选视觉模型 | P1 |
 
 ## 已知约束（动手前必看）
 
@@ -52,9 +52,11 @@ tags:
 4. **配色只能量不能猜**：alias token 定义在 `body` 上（不是 `:root`）；
    `bg-overlay` 深色是 `#61666b`（中灰，不是弹窗面）、`brand-primary` 是 `#f9fafb`（近白）。
    颜色**不写硬编码 fallback**。
-5. **视觉能力要探测两项**：`inputModalities` 含 `image` **且** `attachments` 可用，
+5. **表情标注模型独立选**：`sticker.visionProvider` / `visionModel` 留空才回退聊天模型。
+   用户选到不支持图片的模型 → **重建描述按钮不出现**（选了就是不重构，不报错）。
+6. **视觉能力要探测两项**：`inputModalities` 含 `image` **且** `attachments` 可用，
    缺一就抛 `UNSUPPORTED_CONTENT`。
-6. **向导的「自动发现」必须与「手动填写」并存** —— 自动扫描易静默失败（001 的 `homeDir` 教训）。
+7. **向导的「自动发现」必须与「手动填写」并存** —— 自动扫描易静默失败（001 的 `homeDir` 教训）。
 
 ## 与其他 Spec 的关系
 

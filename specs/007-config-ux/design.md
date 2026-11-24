@@ -148,11 +148,46 @@ window.__ModuleLoader__.load({
 
 ## 视觉能力探测（REQ-10 的地基）
 
-「重建描述」要不要显示，取决于**两件事同时成立**，缺一不可。
+「重建描述」要不要显示，取决于**三件事同时成立**。
 
-### ① 模型能看图 —— 用 DSH 官方字段，别猜
+### ⓪ 先选一个专门的表情标注模型（主人 2026-11-24 定）
+
+表情标注和聊天是**两件事**，不该共用同一个模型：
+
+- 聊天要快、要便宜、要有人味 → 可能是 text-only 小模型
+- 表情标注要能看图、量大、一次性 → 可以单独挑一个视觉模型
+
+所以配置里开两个字段：
+
+```yaml
+sticker:
+  visionProvider: ''   # 留空 = 继承 llm.provider
+  visionModel: ''      # 留空 = 继承 llm.model
+```
+
+**留空就回退到聊天模型**，保持「不配也能跑」。填了就按填的探测。
+
+**UI 上要让用户选的时候就知道结果** —— 这不是隐藏的技术细节，
+而是「选了没视觉的模型 = 你决定不重构」这个决策本身：
+
+```
+表情标注模型  [ DeepSeek-V4.1-Flash · 支持图片 ▾ ]
+                ├ DeepSeek-V4.1-Flash · 支持图片
+                ├ DeepSeek-V4-Pro     · 不支持图片
+                └ （留空 = 用聊天模型）
+```
+
+选项的「支持图片」后缀来自 `llm.listModels()` 的 `inputModalities`。
+**选到「不支持图片」的，下面就不出现重建按钮** —— 用户自己做的决定，不需要再报错。
+
+> 这样设计的好处：用户不用理解 `inputModalities` 是什么，
+> 他在下拉里看到「不支持图片」就不会选，或者选了也知道后果。
+
+### ① 这个模型能看图 —— 用 DSH 官方字段，别猜
 
 ```js
+const provider = sticker.visionProvider || config.llm.provider;
+const model = sticker.visionModel || config.llm.model;
 const info = await llm.resolveModelInfo(provider, model);
 const canSee = (info.inputModalities ?? []).includes('image');
 ```
@@ -192,7 +227,8 @@ const ready = canSee && Boolean(ctx.get('attachments'));
 | 探测结果 | UI |
 |---|---|
 | `ready === true` | 显示「重建描述」+ 二次确认勾选 |
-| `ready === false`（明确无视觉） | **隐藏** + 一行灰字说明原因 |
+| `ready === false`（模型无视觉） | **隐藏** + 灰字「当前模型不支持图片」 |
+| `canSee` 但 `attachments` 不可用 | **隐藏** + 灰字「图片存储不可用」 |
 | 探测失败（服务未就绪 / 字段未声明） | **隐藏** + 提供「我的模型能看图」手动覆盖（默认关） |
 
 **为什么留手动覆盖**：自定义 provider（`hongwang` / `pi-ai`）未必填 `inputModalities`，
@@ -201,13 +237,14 @@ const ready = canSee && Boolean(ctx.get('attachments'));
 
 ### 渲染时序
 
-`resolveModelInfo` 是 **async**，配置页渲染时不能同步拿到：
+`resolveModelInfo` 与 `listModels` 都是 **async**，配置页渲染时不能同步拿到：
 
 ```
-渲染 → 显示「检测中…」（约 100ms）→ 拿到结果 → 显示或隐藏
+渲染 → 模型下拉显示「读取中…」→ 拿到列表 → 每项标注能否看图
+     → 选中项探测 → 显示或隐藏重建按钮
 ```
 
-不能因为探测慢就卡住整个配置页。
+不能因为探测慢就卡住整个配置页。模型列表拉失败时退化成**可手填的输入框**（不锁死）。
 
 ## 表情维护的三个动作
 

@@ -259,18 +259,32 @@ tags:
    SHALL NOT 调模型、SHALL NOT 改 `note`
 3. GIVEN 点「重建描述」 WHEN 执行 THEN SHALL 调视觉模型重算 `note`，
    SHALL 只覆盖 `note_source='auto'` 的条目，SHALL **保留 `manual`**
-4. GIVEN 模型 `inputModalities` 含 `'image'` 且 `attachments` 可用 WHEN 渲染 THEN
-   SHALL 显示「重建描述」
-5. GIVEN 无视觉 或 `attachments` 不可用 WHEN 渲染 THEN SHALL **隐藏** + 一行灰字说明原因
-6. GIVEN 探测失败（llm 未就绪 / 字段未声明）WHEN 渲染 THEN SHALL 按「无视觉」处理，
-   并提供**手动覆盖开关**（默认关）
-7. GIVEN 用户强开覆盖 WHEN 执行 THEN SHALL 尝试；真不支持时捕获 `UNSUPPORTED_CONTENT`
-   并提示「模型不支持图片」，SHALL NOT 崩溃
-8. GIVEN 多账号 WHEN 触发 THEN SHALL 明确作用于哪个账号（各账号表情库完全不同）
-9. GIVEN 同一账号正在执行 WHEN 再次点击 THEN 按钮 SHALL disabled
-10. GIVEN 重建进行中 WHEN 群里有消息 THEN SHALL 正常处理（不阻塞消息链路）
-11. GIVEN 动作完成 WHEN 显示 THEN SHALL 给出摘要（成功 N / 失败 M / 耗时）
-12. GIVEN 「重建描述」 WHEN 渲染 THEN SHALL 标注预估耗时与计费说明
+
+**视觉模型由用户单独选**（主人 2026-11-24 定）：
+
+4. GIVEN 配置里存在 `sticker.visionProvider` / `sticker.visionModel`
+   WHEN 探测 THEN 系统 SHALL 用**这两个字段指定的模型**，SHALL NOT 用聊天模型
+5. GIVEN 这两个字段留空 WHEN 探测 THEN 系统 SHALL 回退到 `llm.provider` / `llm.model`
+6. GIVEN 用户选了一个**没有视觉能力**的模型 WHEN 渲染 THEN 系统 SHALL **隐藏「重建描述」**
+   —— 选了不支持图片的模型就等于决定不重构
+7. GIVEN 配置页呈现模型下拉 WHEN 渲染 THEN 每个选项 SHALL 标注是否支持图片
+   （如「DeepSeek-V4.1-Flash · 支持图片」/「DeepSeek-V4-Pro · 不支持图片」），
+   让用户在**选的时候**就知道结果
+8. GIVEN 模型列表拉取失败 WHEN 渲染 THEN 系统 SHALL 显示可手动填写的输入框（不锁死）
+9. GIVEN 选定模型支持图片 但 `attachments` 服务不可用 WHEN 渲染 THEN
+   SHALL **隐藏**该动作 + 灰字说明「图片存储不可用」
+10. GIVEN 探测失败（llm 未就绪 / 字段未声明）WHEN 渲染 THEN SHALL 按「无视觉」处理，
+    并提供**手动覆盖开关**（默认关）
+11. GIVEN 用户强开覆盖 WHEN 执行 THEN SHALL 尝试；真不支持时捕获 `UNSUPPORTED_CONTENT`
+    并提示「模型不支持图片」，SHALL NOT 崩溃
+
+**范围与并发**：
+
+12. GIVEN 多账号 WHEN 触发 THEN SHALL 明确作用于哪个账号（各账号表情库完全不同）
+13. GIVEN 同一账号正在执行 WHEN 再次点击 THEN 按钮 SHALL disabled
+14. GIVEN 重建进行中 WHEN 群里有消息 THEN SHALL 正常处理（不阻塞消息链路）
+15. GIVEN 动作完成 WHEN 显示 THEN SHALL 给出摘要（成功 N / 失败 M / 耗时）
+16. GIVEN 「重建描述」 WHEN 渲染 THEN SHALL 标注预估耗时与计费说明
 
 **Priority**: P1 · **Dependencies**: REQ-6, [005](../005-sticker-init-classify/README.md)
 
@@ -278,6 +292,7 @@ tags:
 
 | 控件 | data-testid | 触发行为 | 副作用（可观察） |
 |------|-------------|---------|----------------|
+| 表情标注模型 | `sel-vision-model` | 选 provider + model | 选中即重算能力；不支持图片则不显示重建按钮 |
 | 同步表情 | `btn-sticker-sync` | 拉列表增量合并 | 总数变化；日志「新增 N / 移除 M」 |
 | 重建分类 | `btn-sticker-retag` | 本地词典重算 `tags[]` | 分类分布变化；耗时 < 1s |
 | 重建描述 | `btn-sticker-redesc` | 视觉模型重算 `note` | 需先勾选；进度条推进 |

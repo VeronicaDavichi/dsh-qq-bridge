@@ -118,37 +118,57 @@
 
 > 依赖 [005](../005-sticker-init-classify/README.md)。三个动作**代价差 1000 倍**，必须分开。
 
-- [ ] **Task 5.1** [REQ-10] 先给 005 补 `note_source` 字段
+- [ ] **Task 5.1** [REQ-10] 建 `sticker` 配置组（含视觉模型两个字段）
+  - 005 还没建 `sticker` 组，这里一起建起来：
+    ```js
+    sticker: z.object({
+      enabled: z.boolean().default(false).description('表情系统总开关…'),
+      rate: z.number().min(0).max(1).default(0.05).description('发消息时带表情的频率…'),
+      visionProvider: z.string().default('')
+        .description('表情标注用哪个 provider。留空 = 跟聊天模型一样。'),
+      visionModel: z.string().default('')
+        .description('表情标注用哪个模型。留空 = 跟聊天模型一样。\n' +
+          '⚠️ 只有支持图片的模型才能重建描述；选了不支持的，那个按钮不会出现。'),
+    }).extra('volatile', true)
+    ```
+  - **留空回退**：`visionProvider || llm.provider`、`visionModel || llm.model`
+  - Test: 留空时等于聊天模型；填了就用填的
+  - Refs: REQ-10, 005
+
+- [ ] **Task 5.2** [REQ-10] 给 005 补 `note_source` 字段
   - `sticker` 表加 `note_source TEXT DEFAULT 'auto'`（`'auto'` | `'manual'`）
   - 迁移脚本：已有行按「有 note 且非本次生成」保守判为 `manual`（宁可不覆盖）
   - 人工标注入口写 `manual`；视觉模型生成写 `auto`
   - Test: `test/sticker.test.mjs`：默认值、人工写入标 manual、重建时按来源过滤
   - Refs: REQ-10, 005
 
-- [ ] **Task 5.2** [REQ-10] `qqBridge.stickerSync(qq)` — 同步表情
+- [ ] **Task 5.3** [REQ-10] `qqBridge.stickerSync(qq)` — 同步表情
   - 调 SnowLuma 表情列表，**增量**增删本地记录
   - **不触碰**已有条目的 `note` / `tags`
   - 返回 `{ added, removed, total }`
   - Test: 新增/删除/无变化三种情况；已有 note 不被改写
   - Refs: REQ-10
 
-- [ ] **Task 5.3** [REQ-10] `qqBridge.stickerRetag(qq)` — 重建分类
+- [ ] **Task 5.4** [REQ-10] `qqBridge.stickerRetag(qq)` — 重建分类
   - 用**本地词典**从 `note` 重算 `tags[]`
   - **不调任何模型**、**不改 `note`**
   - 返回 `{ retagged, total, ms }`（应 < 1s）
   - Test: 改词表后重算结果变化；note 保持不变；耗时 < 1s
   - Refs: REQ-10
 
-- [ ] **Task 5.4** [REQ-10] 视觉能力探测（`src/vision.js`）
-  - `async probeVision(ctx, provider, model)` → `{ canSee, hasAttachments, ready, reason }`
-  - 用 `llm.resolveModelInfo()` 读 `inputModalities`，再检查 `attachments` 是否可用
+- [ ] **Task 5.5** [REQ-10] 视觉能力探测（`src/vision.js`）
+  - `async resolveVisionTarget(config)` → `{ provider, model }`（处理留空回退）
+  - `async probeVision(ctx, config)` → `{ canSee, hasAttachments, ready, reason, target }`
+  - 用**配置指定的**模型调 `llm.resolveModelInfo()` 读 `inputModalities`，
+    再检查 `attachments` 是否可用
   - **两个条件都成立**才 `ready: true`（缺一就抛 `UNSUPPORTED_CONTENT`）
   - 探测失败不抛错，返回 `reason` 供 UI 显示
-  - Test: `test/vision.test.mjs`：有视觉+有 attachments / 只有视觉 / 都没有 /
-    服务未就绪 / 字段未声明 —— 五种情况
+  - `async listVisionModels(ctx)` → 给前端下拉用，每项带 `{ provider, model, name, canSeeImage }`
+  - Test: `test/vision.test.mjs`：留空回退 / 指定模型优先 / 有视觉+有 attachments /
+    只有视觉 / 都没有 / 服务未就绪 / 字段未声明 / 模型列表拉取失败 —— 八种情况
   - Refs: REQ-10
 
-- [ ] **Task 5.5** [REQ-10] `qqBridge.stickerRedesc(qq, { force })` — 重建描述
+- [ ] **Task 5.6** [REQ-10] `qqBridge.stickerRedesc(qq, { force })` — 重建描述
   - 前置：`probeVision().ready === true` 或 `force === true`
   - `attachments.saveImage()` 存图 → messages 放 `{ type:'image', attachment }` → 调视觉模型
   - **只覆盖 `note_source='auto'`**，`manual` 跳过并计入 `skipped`
@@ -158,10 +178,16 @@
   - Test: manual 条目被跳过；unsupported 时返回错误而非抛出；进度回调被调用
   - Refs: REQ-10
 
-- [ ] **Task 5.6** [REQ-10] 前端：表情维护控件区
+- [ ] **Task 5.7** [REQ-10] 前端：模型选择 + 表情维护控件区
+  - **模型下拉** `sel-vision-model`：
+    - 选项来自 `listVisionModels()`，每项后缀「· 支持图片」/「· 不支持图片」
+    - 首项是「（留空 = 用聊天模型）」
+    - 选中即立刻探测，**不支持图片就不渲染重建按钮**
+    - 列表拉取失败 → 退化成可手填的输入框（provider + model 两个 input，不锁死）
   - 账号选择 `sel-sticker-account`（多账号时必须显式选）
   - `btn-sticker-sync` / `btn-sticker-retag` 无条件显示
-  - `btn-sticker-redesc` **条件显示**：`ready !== true` 时隐藏 + 一行灰字说明原因
+  - `btn-sticker-redesc` **条件显示**：`ready !== true` 时隐藏 + 灰字说明原因
+    （「当前模型不支持图片」/「图片存储不可用」）
   - `cb-sticker-redesc` 二次确认（未勾选时按钮 disabled）+ 标注「约 30~60 秒，按图计费」
   - `sw-sticker-force-vision` 手动覆盖（默认关，收在提示行后面）
   - 执行中：按钮 disabled（同一账号不并发）+ 进度显示
@@ -240,8 +266,10 @@
   - Refs: REQ-5
 
 - [ ] **Task 8.3** [REQ-10] `e2e/qq-bridge-sticker.spec.ts`
-  - 场景：无视觉能力时「重建描述」按钮**不存在**（`btn-sticker-redesc` 查不到）
-  - 场景：有视觉能力时按钮存在，但未勾选 `cb-sticker-redesc` → disabled
+  - 场景：`sticker.visionModel` 选一个**不支持图片**的模型 →
+    `btn-sticker-redesc` **不存在**（不是 disabled，是不渲染）
+  - 场景：模型下拉里每项带「支持图片 / 不支持图片」后缀
+  - 场景：选到支持图片的模型 → 按钮出现，但未勾选 `cb-sticker-redesc` → disabled
   - 场景：点「重建分类」→ 耗时 < 1s，`note` 未变（查 DB 前后对比）
   - Test: `./harness/verify-e2e.sh qq-bridge-sticker headless` 跑绿
   - Refs: REQ-10
