@@ -36,7 +36,7 @@ tags:
 验收口径（可二值判定）：
 
 1. 单轮 LLM 步数 = **1**（零工具调用）
-2. 上下文用量超过 `contextWindow × 0.75` 时自动压缩到 50%
+2. 上下文用量超过 `contextWindow × 0.75` 时自动压缩到 30%
 3. 表情包**不进常驻提示词**，只在命中时出现
 4. 配置全在 **DSH 插件配置页**可改，能一键重启桥接
 5. 每账号一个 Workspace `QQ:昵称（QQ号）`；每群一个 Session `群名（群号）`
@@ -150,23 +150,26 @@ LLM 输出 → 桥接监听 assistant/message 捕获全文 → 代码包装 → 
 
 ### 机制 4：上下文压缩（按窗口百分比）
 
-**触发条件：占 `contextWindow` 的 75%**（不是固定条数/字符）。
+**触发：占 `contextWindow` 的 75%；目标：压到 30%。**
 
 ```
 从 session.requestContext() 读 contextWindow（实测：deepseek-flash 是 1,000,000）
 当前用量 = 最近一次 assistant/message 的 usage.inputTokens + cacheReadTokens
-超过 contextWindow × threshold（默认 0.75）→ 触发压缩
+用量 > contextWindow × 0.75  →  压到 contextWindow × 0.3
 ```
+
+**为什么压到 30% 而不是 50%**：压缩本身要重建历史（一次全量 cacheMiss + 摘要成本），
+压一次就要管很久才划算。压到 50% 意味着「刚压完不久又要压」，频繁压缩比不压更贵。
 
 **为什么用百分比而不是固定值**：
 
-| 场景 | contextWindow | 75% 阈值 |
-|---|---|---|
-| deepseek-flash | 1,000,000 | 750,000 |
-| 自部署小模型（Qwen 7B 等） | 32,768 | 24,576 |
-| 更小的（本地 8k） | 8,192 | 6,144 |
+| 场景 | contextWindow | 触发 75% | 目标 30% |
+|---|---|---|---|
+| deepseek-flash | 1,000,000 | 750,000 | 300,000 |
+| 自部署 Qwen 7B | 32,768 | 24,576 | 9,830 |
+| 本地 8k | 8,192 | 6,144 | 2,458 |
 
-写死「50 条」或「8000 字符」在小模型上会**来不及**，在大模型上又**白压**。
+写死「50 条」或「8000 字符」在小模型上**来不及**，在大模型上又**白压**。
 
 **延迟不是压缩的动机**（实测：上下文涨 6.8 倍，延迟仍在 464~945ms）——
 真正的原因是：① 小模型的硬上限 ② token 越多越贵。
@@ -183,19 +186,14 @@ for (const node of oldestHiddenNodes.slice(0, k)) {
 ```
 
 **为什么不一次性 range replace**：范围会跨过 `assistant` 节点，而 range replace 要求
-`sourceEventSeqs` 覆盖所有被遮蔽节点——`assistant` 不可替换（机制 1），会失败。
-所以只能**单节点逐个压**。
-
-**压多少**：一次压到 `targetRatio`（默认 0.5），不是压一条留一条。
-太保守会导致「刚压完又超」。
+`sourceEventSeqs` 覆盖所有被遮蔽节点——`assistant` 不可替换（机制 1），会失败。所以只能**单节点逐个压**。
 
 **三种摘要策略**（按配置）：
 1. 规则摘要（默认，零成本）：`（更早的 37 条已省略：最后是 王五「空调坏了」）`
 2. LLM 摘要（可选）：对旧内容做一次额外调用，压成 2~3 句
 3. 向量召回（可选）：旧内容进向量库，按当前话题召回 top-K 进摘要
 
-**assistant 不处理**：删不掉，但零工具单步使其很小（100 轮 ≈ 1.2K token）；
-数百轮后靠 `/reset` 或 `sessions.fork` 重建兜底。
+**assistant 不处理**：删不掉，但零工具单步使其很小（100 轮 ≈ 1.2K token）；数百轮后靠 `/fork` 重建兜底。
 
 ### 机制 5：场景索引的表情系统
 
@@ -285,7 +283,7 @@ accounts[]: { qq, nickname, wsUrl, httpUrl, httpTokenRef, wsTokenRef, homeDir,
 common:     { mcps: string[], agentPresetBase }
 wake:       { atMention, nameMention, poke, keywords[], keywordProbability,
               probability, speakerIds[], cooldownMs, maxWakePerHour }
-context:    { thresholdRatio: 0.75, targetRatio: 0.5, summaryMode: rule|llm|vector }
+context:    { thresholdRatio: 0.75, targetRatio: 0.3, summaryMode: rule|llm|vector }
 send:       { burstMax, minGapMs, maxSendPerMinute, maxSendPerHour }
 sticker:    { enabled, autoSendThreshold, candidateThreshold, candidates, promptOnceOnly }
 embedding:  { enabled, endpoint, model, rerankModel, dimensions }   // enabled=false 时走倒排
