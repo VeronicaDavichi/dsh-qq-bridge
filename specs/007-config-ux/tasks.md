@@ -81,23 +81,41 @@
   - 验证：`./harness/verify-e2e.sh qq-bridge headless` 跑绿
   - Refs: REQ-6
 
-- [ ] **Task 2.2** [REQ-6] Client 侧渲染插件详情页配置区
-  - 注册 `plugins.bundle.config`（**key = 包名** `@local/dsh-qq-bridge`）
-  - **渲染宿主给的 `form`**（`ConfigPageForm`），不手写字段列表
-  - 拿不到 `form` 时退化成入口卡片（查看健康 / 打印状态），**不白屏**
-  - 控件绑定：
-    - `btn-save` → `onSave`（提交表单值）
-    - `link-health` → 新标签页打开 `/qq-bridge/health`
-    - `btn-restart` → `onRestart`（调 `qqBridge.restart()`，期间 `disabled`）
-    - `btn-reconnect` → `onReconnect`（只重连当前账号 WS）
-    - `btn-wizard` → `onOpenWizard`
-  - ⚠️ **不挂 `settings.section`**（2026-11-24 主人要求移除）
-  - ⚠️ 浏览器半必须走 `window.__ModuleLoader__.load({ id, factory })`，**不能写 ESM**
-  - Test: `npm test`（`test/client.test.mjs` 断言注册的槽位与 key）+ e2e
-  - 验证：`./harness/verify-e2e.sh qq-bridge headless` 跑绿（插件详情页出现配置区）
-  - Refs: REQ-6
+- [x] **Task 2.2** [REQ-6] 配置区渲染（**自己画表单**，宿主不给 form）
+  - **实测纠正**：`plugins.bundle.config` 的 ownerProps 声明了 `form?: ConfigPageForm`，
+    但 plugin-manager 的实际渲染是 `renderSlot(..., { view:'page' }, { entryKey })`
+    —— **只传 view，不传 form**。`ConfigPageForm` 在整个 Desktop 包里只出现在
+    槽位目录的文档字符串中，没有任何代码构造它。所以「渲染宿主现成表单」这条路不存在。
+  - 三条替代路都试过，只有第三条通：
+    ① `settings.configure({ auto: true })` —— 调用成功但不生成可见页面
+    ② Host `@Remote`（抄 dsh-bridge-next）—— `@deepseek-ai/dsh-typert-protocol`
+       在本环境**全局不可用**（profile 与本地只有 cosmokit + schemastery）
+    ③ **HTTP 路由**（采用）—— 复用 DSH 自己的 webServer（已有 cookie/peer 鉴权）
+  - 新增 `GET /qq-bridge/config` + `POST /qq-bridge/config`
+  - 新增 `src/config-form.js`：schemastery schema → 表单字段（纯函数）
+  - **关键坑（走了一大圈才找到）**：`settings.describe()` 返回的 `schema`
+    **不是 JSON Schema**，而是 schemastery 的序列化形式 `{ uid, refs }`
+    （节点形如 `{ type, meta, dict, list, inner }` 用 uid 互引）。
+    按 JSON Schema 解析（找 `properties`/`anyOf`）**永远是 0 组**，配置页一片空白。
+    正解：Host 侧本来就有活的 `Config`，直接遍历 `.dict` / `.meta`，只从 settings 取
+    `value` 和 `revision`。
+  - 渲染：布尔→勾选，0~1 数字→**滑块 + 百分比**，其它数字→数字框，
+    字符串→文本框，数组→多行（一行一个），union→按默认值类型退化
+  - 默认只显示必配 3 组（enabled/accounts/runtime），「显示全部」才展开 13 组 47 字段
+  - 顶部显示预检结果；改动数实时显示；保存提交**嵌套 patch**
+  - **DSH 硬约束**：配置写在 `cordis.patch.yml`（patch 文件）时，
+    `settings.update` 会拒绝 —— `Configuration for "qq-bridge" is overridden by a home patch`。
+    这不是 bug：patch 优先级最高。已翻译成人话并在页面顶部提前告知 + 给出文件路径
+  - Test: `test/config-form.test.mjs` **35 passed**（含「真实 Config → 13 组 47 字段」
+    和「volatile 从 meta.volatile 读而不是 meta.extra.volatile」）
+    `test/web-routes.test.mjs` **17 passed**（含 POST 非 JSON 拒绝、体积上限、业务失败不返 500）
+  - 真机验证：
+    - `GET /qq-bridge/config` → `ok=true groups=13 revision=0`
+      `patchPath=C:\Users\EDY\.dsh\profiles\qqtest\cordis.patch.yml`
+    - `POST` → `ok=false code=patch-overridden` + 人话错误文案
+  - Refs: REQ-6, REQ-1, REQ-2
 
-- [ ] **Task 2.3** [REQ-9] 侧栏状态入口 + 只读浮层
+- [x] **Task 2.3** [REQ-9] 侧栏状态入口 + 只读浮层
   - 注册 `sidebar.footer.action`（`id: dsh-qq-bridge`，`order: 60`，`label` 用 thunk）
   - 按钮：宽栏显示「🐟 QQ 桥接」，窄栏（`wide=false`）只显示 🐟
   - 点击**弹浮层**（不跳标签页）；浮层内并发拉 `/qq-bridge/status` + `/qq-bridge/health`

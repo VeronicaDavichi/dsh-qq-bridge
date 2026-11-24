@@ -1,66 +1,65 @@
-feat(007): Phase 1 完成 —— 字段人话化 / 配置降级 / 错误三件套
+feat(007): Phase 2 完成 —— 配置表单自己画 + 侧栏只读浮层
 
-3/28 任务。测试 402 → 485 用例（+83），全绿。
+进度 3/28 → 5/28。测试 485 → 529 用例（+44），全绿。
 
-## Task 1.1 字段「人话四件套」(REQ-1)
+## Task 2.2 配置表单（REQ-6 / REQ-1 / REQ-2）
 
-新增 say(what, recommend, impact) 统一拼三行式，47 个叶子字段全覆盖：
-  一句话说明 / 推荐：xxx / 影响：xxx
+主人反馈「哥们你写了个啥」—— 之前那个卡片是空壳：我写的是「宿主不给 form 时
+退化成入口卡片」这条降级分支，而 form 从来没来过，所以只剩卡片。
 
-顺手修掉两个真 bug：
-  ① send 键重复定义 —— 第 119 行用 Send 常量、第 141 行又用内联对象，
-     后者把前者整个覆盖，maxSendPerHour 一直是死配置（已删除该字段）
-  ② llm.provider 空串直传 —— 默认改成 ''（跟 DSH 设置走）后，
-     快问快答那处没做 || undefined，会让 llm.stream 找不到 adapter
+### 三条路都试了，只有第三条通
 
-新增 sticker 配置组（含 visionProvider / visionModel，为 REQ-10 铺路）。
-概率类统一写成「0.01（即 1%）」，不再只给裸小数。
+① 渲染宿主给的 form —— 不存在。翻 dsh-client-ui-plugin-manager 源码：
+   renderSlot('plugins.bundle.config', { view:'page' }, { entryKey })
+   **只传 view，不传 form**。ConfigPageForm 在整个 Desktop 包里只出现在
+   槽位目录的文档字符串中，没有任何代码构造它。
 
-## Task 1.2 配置降级 (REQ-3)
+② settings.configure({ auto:true }) —— 调用成功不报错，但设置页左侧导航
+   还是那五项，没有本插件。「内置插件」标签页列的是 DSH 自带的 tool-*。
 
-新增 src/preflight.js：纯函数，管「合法但不完整」的配置。
-分工写清：类型错由 DSH 的 schemastery 拦在插件之前（实测它抛错、不静默回退），
-这里只管 schemastery 管不了的组合问题。
+③ Host @Remote（抄 dsh-bridge-next 的做法）—— @deepseek-ai/dsh-typert-protocol
+   在本环境**全局不可用**（profile 与本地 node_modules 只有 cosmokit + schemastery）。
+   bridge-next 把它列在 peerDependencies，期望宿主提供，但这里没被满足。
 
-9 类检查，每类带「发生了什么 + 怎么修」：
-  没有账号 / 账号没填 QQ / 两个 tokenRef 填成同值（SnowLuma 经典坑，代码主动检测）/
-  两个明文 token 同值 / 一个 token 都没有 / 只配 HTTP（发得出收不到）/
-  只配 WS（收得到发不出）/ 永不唤醒组合 / burstMax 大 + 间隔小
+④ **HTTP 路由（最终采用）** —— 复用 DSH 自己的 webServer（已有 cookie/peer 鉴权），
+   不额外开端口。新增 GET/POST /qq-bridge/config。
 
-blocked 时 apply() 提前退出不崩。结果进 /qq-bridge/health 的 config 段
-（只进日志和 HTTP，绝不发进 QQ 群）。
+### 走了一大圈的坑
 
-## Task 1.3 错误三件套 (REQ-4)
+settings.describe() 返回的 schema **不是 JSON Schema**，而是 schemastery 的
+序列化形式 { uid, refs }，节点形如 { type, meta, dict, list, inner }，用 uid 互引。
 
-新增 src/errors.js：humanize(error) → { what, why, fix, raw, code }
-10 条规则，其中 401 的解释是关键：不写「token 错了」，写「两个 token 填成了同一个」
-—— 那才是本项目最高频的真实原因。
+我按 JSON Schema 写了整套解析（properties / anyOf / $ref），结果**永远 0 组**，
+配置页一片空白。查 DSH 源码才发现 dsh-client-ui-settings 里内置了 schemastery 的
+Schema 函数，专门做 {refs,uid} 的反序列化。
 
-永不抛错：覆盖 Error / 字符串 / {error:} / null / 数字 / 循环引用。
-接入 faults.js：report(kind, detail, error?) 第三参数可选，
-命中已知错误时算 hint 存进快照，日志/通知里补「为什么 + 怎么修」。
-transport.lastCloseCode 记录关闭码，让 detail 带上 code=1006
-（纯文字「未连接」humanize 认不出来）。
+正解很简单：**Host 侧本来就有活的 Config**，直接遍历 .dict / .meta 就行，
+只从 settings 取 value 和 revision。零解包。
 
-## 三次黑盒验证（防假绿）
+### DSH 的另一个硬约束
 
-三个新测试文件都做了「注入违规 → 确认变红 → 恢复」的验证：
-  config-describe: 注入裸传 provider → 1 条变红
-  preflight:       关掉 tokenRef 同值检测 → 2 条变红
-  errors:          抹掉 401 真因 + fix 改废话 → 5 条变红
+配置写在 cordis.patch.yml 里时，settings.update 会拒绝：
+  Configuration for "qq-bridge" is overridden by a home patch or command-line overlay
 
-过程中抓到一个测试框架级隐患：config-describe 的 t() 不 await 异步回调，
-一条 async 断言全程没执行却仍显示 28 pass。已给该文件的 t() 加 thenable 检测。
+这不是 bug —— patch 优先级最高。已翻译成人话，并在页面顶部提前告知 + 给出文件路径。
+真实验证：
+  GET  → ok=true groups=13 revision=0 patchPath=...\qqtest\cordis.patch.yml
+  POST → ok=false code=patch-overridden + 人话错误
 
-## 真机验证
+### 新增文件
 
-preflight 日志：
-  [preflight] ℹ llm.provider：插件会强制用 hongwang / deepseek-flash，不跟 DSH 设置页走
-  [preflight] 配置检查通过
+src/config-form.js  schemastery → 表单字段（纯函数）
+  - 布尔→勾选，0~1 数字→滑块+百分比，其它数字→数字框
+  - 字符串→文本框，数组→多行（一行一个），union→按默认值类型退化
+  - 人话四件套解析（推荐：/影响：从 description 里拆出来）
+  - volatile 从 meta.volatile 读（不是 meta.extra.volatile）
 
-health HTTP 返回 config 段：
-  config: { issues: [...], blocked: false, summary: {error:0,warn:0,info:1} }
+### 顺带修的
 
-错误人话化（真机日志）：
-  [fault] SnowLuma 连接 故障：2751722562 的 WS 未连接（code=1006），重连中
-  [fault] SnowLuma 连接 提示：WebSocket 握手失败 —— ① 先查 wsTokenRef 指向的值是不是 WS 那个 token
+- prepareDocument() 是 async，当同步用会拿到 Promise、序列化后变空串
+- web-routes 的 handler 从同步变异步，异常全部收进 Promise 链
+- POST 校验 content-type（挡跨站表单提交）+ 请求体 256KB 上限
+
+## Task 2.3 侧栏浮层（REQ-9）
+
+已经在上一轮做完（注册、开合、遮罩关闭、配色 token），这轮把它标完成。

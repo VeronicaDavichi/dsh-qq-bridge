@@ -30,6 +30,7 @@ import {
 import { shouldQuoteReply } from './src/quote.js';
 import { quickDecide } from './src/quick.js';
 import { preflight, logPreflight } from './src/preflight.js';
+import { buildForm } from './src/config-form.js';
 import { stickerCategoriesFor } from './src/stickers.js';
 import { mountRoutes } from './src/web-routes.js';
 import path from 'node:path';
@@ -767,6 +768,158 @@ export function apply(ctx, rawConfig) {
     sessions: state.size,
   });
 
+  // 尝试让 DSH 给本插件自动生成配置页（007 REQ-6）。
+  //
+  // ⚠️⚠️ 2026-11-24 实测：**这条路在 Desktop 这个版本上无效**，保留代码只为将来版本变化时自动受益。
+  //
+  // 三条路都验证过了，全都不通：
+  //   ① `plugins.bundle.config` 那个槽位**不传 `form`**。
+  //      plugin-manager 的渲染代码是
+  //        `renderSlot('plugins.bundle.config', { view: 'page' }, { entryKey })`
+  //      —— 只给 view，没有 form。类型声明里的 `ConfigPageForm` 在整个 Desktop 包里
+  //      **只出现在槽位目录的文档字符串里**，没有任何实际代码构造它。
+  //   ② `settings.configure({ auto: true })` 调用成功（不报错），但设置页左侧导航
+  //      仍然只有「账号与余额 / 通用设置 / 模型 / 内置插件 / Agent 预设」五项，没有本插件。
+  //   ③ 「内置插件」标签页列的是 DSH 自带的 tool-* 等内置部署，不是用户装的插件。
+  //
+  // 结论：配置目前**只能靠插件自己画表单**（Host 用 `settings.describe/update` 读写，
+  // Client 自绘控件）。这是 007 Task 2.2 的真正工作量，待重做。
+  ctx.inject(['settings'], (scoped) => {
+    scoped.effect(() => {
+      try {
+        const dispose = scoped.settings.configure({ auto: true });
+        log('[settings] 已请求自动配置页（⚠️ 实测本版本不生成可见页面，见代码注释）');
+        return dispose;
+      } catch (e) {
+        // 已注册过、或宿主版本不认这个策略 —— 都不该让插件起不来
+        log(`[settings] 自动配置页注册失败（不影响收发消息）：${e?.message ?? e}`);
+        return () => {};
+      }
+    });
+  });
+
+  // 配置读写：Client 通过 HTTP 路由调（见 src/web-routes.js 的注释说明为什么不用 Remote）。
+  //
+  // 这一对函数是 007 REQ-6 的真正落点 —— 配置界面自己画，数据从 settings 服务来。
+  const CONFIG_ENTRY_ID = 'qq-bridge';
+
+  /** 找到本插件在 settings 里的那一条 */
+  const findSettingsEntry = (settings) => {
+    const all = settings.describe({ redactSecrets: true }) ?? [];
+    const id = CONFIG_ENTRY_ID;
+    return (
+      all.find((d) => String(d?.ns ?? '').trim() === id) ??
+      all.find((d) => String(d?.ns ?? '').includes(id)) ??
+      null
+    );
+  };
+
+  /** GET /qq-bridge/config → 表单字段 + 当前值 + revision */
+  const readConfig = async () => {
+    const settings = ctx.get('settings');
+    if (!settings) return { ok: false, error: 'settings 服务还没就绪，稍后重试' };
+    try {
+      const mine = findSettingsEntry(settings);
+      if (!mine) {
+        return {
+          ok: false,
+          error: `在 settings 里找不到 entry「${CONFIG_ENTRY_ID}」，可能 profile 里的 id 不一致`,
+        };
+      }
+      // ⚠️ 用**活的 Config**（本地 schemastery 对象）解析字段，
+      // 而不是 settings.describe() 的 schema —— 后者是 schemastery 的序列化形式
+      // `{uid, refs}`，不是 JSON Schema。实测按 JSON Schema 解析会得到 0 组。
+      // settings 那边只取 value（当前生效值）和 revision（并发保护）。
+      const groups = buildForm(Config, mine.value);
+      if (groups.length === 0) {
+        if (!readConfig._diagLogged) {
+          readConfig._diagLogged = true;
+          log(`[config] 表单解析出 0 组（异常）。Config.dict 键数=${Object.keys(Config.dict ?? {}).length}`);
+        }
+      }
+
+      // ⚠️ prepareDocument() 是 **async**（返回 Promise），
+      // 当同步用会拿到 Promise 对象、序列化后变成空串（实测踩过）。
+      let patchPath = null;
+      try {
+        const doc = settings.prepareDocument?.();
+        patchPath = doc && typeof doc.then === 'function' ? await doc : doc ?? null;
+      } catch {
+        patchPath = null;
+      }
+
+      return {
+        ok: true,
+        groups,
+        revision: mine.revision,
+        // 配置写在 patch 文件里时，界面改不动（DSH 硬约束）——
+        // 提前把文件路径给前端，让用户一开始就知道该改哪。
+        patchPath: typeof patchPath === 'string' && patchPath ? patchPath : null,
+        // 预检结果一起给：配置页顶部要显示「还缺什么」
+        preflight: preflight(config),
+      };
+    } catch (e) {
+      return { ok: false, error: String(e?.message ?? e) };
+    }
+  };
+
+  /** POST /qq-bridge/config → 保存 */
+  const writeConfig = async (body) => {
+    const settings = ctx.get('settings');
+    if (!settings) return { ok: false, error: 'settings 服务还没就绪' };
+
+    const patch = body?.patch ?? {};
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      return { ok: false, error: '提交的配置格式不对（应该是嵌套对象）' };
+    }
+    const keys = Object.keys(patch);
+    if (keys.length === 0) return { ok: false, error: '没有任何改动' };
+
+    try {
+      // 用 update（合并）而不是 replace（重置后覆盖）：
+      // replace 会把没提交的字段恢复默认，那是灾难。
+      await settings.update(CONFIG_ENTRY_ID, patch, body?.revision);
+    } catch (e) {
+      const msg = String(e?.message ?? e);
+
+      // ⚠️ DSH 的硬约束：patch 文件里的值优先级最高，settings.update 改不动。
+      // 我们的配置就在 cordis.patch.yml 里（home patch），所以这条必然命中。
+      // 这不是 bug，是「配置在文件里就只能改文件」。
+      if (/overridden by a home patch|overlay|patch/i.test(msg)) {
+        return {
+          ok: false,
+          code: 'patch-overridden',
+          error:
+            '这个配置是写在 cordis.patch.yml（patch 文件）里的，DSH 不允许从界面覆盖它 —— ' +
+            'patch 的优先级最高。要改只能编辑那个文件，然后重启 DSH。',
+          patchPath: (() => {
+            try {
+              return settings.prepareDocument?.() ?? null;
+            } catch {
+              return null;
+            }
+          })(),
+        };
+      }
+
+      return {
+        ok: false,
+        error: /revision|conflict|stale/i.test(msg)
+          ? `配置在别处被改过了（revision 对不上）。刷新页面后重试。原始信息：${msg}`
+          : msg,
+      };
+    }
+
+    log(`[config] 已保存：${keys.join(', ')}`);
+    // 回读新 revision，方便前端连续保存
+    try {
+      const mine = findSettingsEntry(settings);
+      return { ok: true, revision: mine?.revision };
+    } catch {
+      return { ok: true };
+    }
+  };
+
   ctx.inject(['webServer'], (scoped) => {
     scoped.effect(() => {
       const disposers = mountRoutes(scoped.webServer, {
@@ -774,6 +927,8 @@ export function apply(ctx, rawConfig) {
         // 但绝不发进 QQ 群 —— 这里是 HTTP 只读路由，群里看不到）
         health: () => ({ ...faults.snapshot(), config: pre }),
         status: statusProvider,
+        readConfig,
+        writeConfig,
         log,
       });
       return () => {

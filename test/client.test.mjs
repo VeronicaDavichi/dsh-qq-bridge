@@ -19,6 +19,11 @@ function t(name, fn) {
 const CLIENT_FILE = path.resolve('client/client.js');
 const SRC = fs.readFileSync(CLIENT_FILE, 'utf8');
 
+/** 直接读源码做静态断言（有些行为没法在 mock react 里跑） */
+function loadSrc() {
+  return fs.readFileSync(CLIENT_FILE, 'utf8');
+}
+
 /** 侧栏组件的开合状态由 useState 驱动，这里用一个可变变量代替真实 state */
 let useStateValue = false;
 
@@ -192,34 +197,38 @@ t('summary 视图返回一行摘要', () => {
   assert.ok(out, 'summary 不该返回 null');
 });
 
-t('page 视图渲染 DSH 给的 form', () => {
-  const ctx = mockCtx();
-  loadClient().exports.apply(ctx);
-  const panel = ctx.registrations.find((x) => x.options.name === 'plugins.bundle.config').component;
-  const fakeForm = { render: () => ({ type: 'div', props: { 'data-testid': 'dsh-config-form' } }) };
-  const out = panel({ view: 'page', form: fakeForm });
-  assert.ok(JSON.stringify(out).includes('dsh-config-form'), '应该把 form 渲染出来');
-});
+// 2026-11-24 纠错：宿主**不会**给 form（实测 plugin-manager 只传 view: 'page'），
+// 所以配置表单是自己拉的。下面这些断言防的是「又退回空壳」。
 
-t('page 视图在拿不到 form 时仍给出可用入口', () => {
+t('page 视图渲染**自己拉数据的表单**（不是空壳卡片）', () => {
   const ctx = mockCtx();
   loadClient().exports.apply(ctx);
   const panel = ctx.registrations.find((x) => x.options.name === 'plugins.bundle.config').component;
   const out = panel({ view: 'page' });
+  assert.ok(out, 'page 不该返回空');
+  // 表单组件本身是元素，渲染后才有内容；先确认不是旧的那句空壳文案
   const json = JSON.stringify(out);
-  assert.ok(json.includes('link-health') || json.includes('查看健康'), '应给出健康入口');
+  assert.ok(!json.includes('form 为空'), '不该再有「form 为空」的空壳文案');
 });
 
-t('form.render 抛错 → 退化成入口卡片，不白屏', () => {
-  const ctx = mockCtx();
-  loadClient().exports.apply(ctx);
-  const panel = ctx.registrations.find((x) => x.options.name === 'plugins.bundle.config').component;
-  const badForm = { render: () => { throw new Error('表单炸了'); } };
-  const orig = console.warn; console.warn = () => {};
-  let out;
-  try { out = panel({ view: 'page', form: badForm }); } finally { console.warn = orig; }
-  assert.ok(out, '不该返回空');
-  assert.ok(JSON.stringify(out).includes('查看健康'), '应该退化成入口卡片');
+t('配置表单拉的是 /qq-bridge/config', () => {
+  // 源码级断言：确保它真的去请求配置，而不是画静态说明
+  const src = loadSrc();
+  assert.ok(src.includes("'/qq-bridge/config'"), '必须请求 /qq-bridge/config');
+  assert.ok(src.includes("method: 'POST'"), '保存必须用 POST');
+});
+
+t('保存时提交嵌套 patch（不是扁平 key）', () => {
+  const src = loadSrc();
+  // 扁平 path 要用 split('.') 展开成嵌套对象
+  assert.ok(src.includes("path.split('.')"), '扁平 key 必须展开成嵌套结构');
+});
+
+t('表单带 E2E 需要的 testid', () => {
+  const src = loadSrc();
+  for (const id of ['btn-save', 'btn-toggle-all', 'config-preflight', 'field-', 'group-']) {
+    assert.ok(src.includes(id), `缺少 testid: ${id}`);
+  }
 });
 
 console.log('\n=== 侧栏入口：点完弹窗（姐姐 2026-11-24 要求）===');

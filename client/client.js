@@ -137,49 +137,429 @@ window.__ModuleLoader__.load({
     };
 
     /**
-     * 配置面板。
+     * 配置面板（007 REQ-6 / Task 2.2）。
      *
-     * `view === 'summary'`：只渲染一行摘要。
-     * `view === 'page'`：DSH 会通过 `form`（`ConfigPageForm`）给一个现成的配置表单，直接渲染它。
-     * 拿不到 form 时退化成「入口卡片」，至少给两个能点的东西，不留白屏。
+     * ⚠️ 2026-11-24 实测纠错：宿主**不会**经 `form` 传现成表单过来
+     * （plugin-manager 只 `renderSlot(..., { view: 'page' }, { entryKey })`），
+     * 所以这里自己拉 `/qq-bridge/config` 并自绘控件。
+     *
+     * `view === 'summary'`：只渲染一行摘要（详情页折叠时用）。
+     * `view === 'page'`：完整配置表单。
      */
     function QQBridgeConfigPanel(props) {
       const view = props?.view;
-      const form = props?.form;
-
       if (view === 'summary') {
-        return h('span', { style: S.hint }, 'QQ 桥接：账号 / 唤醒 / 发送 / 复读 / 快问快答');
+        return h('span', { style: S.hint }, 'QQ 桥接：账号 / 唤醒 / 发送 / 复读 / 表情');
+      }
+      return h(QQBridgeConfigForm, null);
+    }
+
+    /** 拉配置数据 */
+    function useConfigData() {
+      const st = react.useState({ loading: true, data: null, error: null });
+      const state = st[0];
+      const setState = st[1];
+
+      react.useEffect(() => {
+        let cancelled = false;
+        fetch('/qq-bridge/config', { headers: { accept: 'application/json' } })
+          .then((r) => r.json())
+          .then((j) => {
+            if (cancelled) return;
+            if (j.ok) setState({ loading: false, data: j, error: null });
+            else setState({ loading: false, data: null, error: j.error || '读取配置失败' });
+          })
+          .catch((e) => {
+            if (!cancelled) setState({ loading: false, data: null, error: String(e?.message ?? e) });
+          });
+        return () => {
+          cancelled = true;
+        };
+      }, []);
+
+      return state;
+    }
+
+    /** 把一个字段渲染成控件 */
+    function renderField(field, value, onChange) {
+      const id = `fld-${field.path.replace(/\./g, '-')}`;
+      const testid = `field-${field.path.replace(/\./g, '-')}`;
+
+      const label = h(
+        'label',
+        { htmlFor: id, style: { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' } },
+        field.what || field.path,
+      );
+
+      const meta = [];
+      if (field.recommend) meta.push(`推荐：${field.recommend}`);
+      if (field.impact) meta.push(`影响：${field.impact}`);
+      const metaLine = meta.length
+        ? h(
+            'div',
+            { style: { ...S.hint, fontSize: '11px', marginTop: '2px' } },
+            meta.join('　'),
+          )
+        : null;
+
+      let control = null;
+
+      if (field.type === 'boolean') {
+        control = h('input', {
+          id,
+          type: 'checkbox',
+          'data-testid': testid,
+          checked: value === true,
+          onChange: (e) => onChange(e.target.checked),
+          style: { width: '15px', height: '15px', cursor: 'pointer' },
+        });
+      } else if (field.type === 'enum') {
+        control = h(
+          'select',
+          {
+            id,
+            'data-testid': testid,
+            value: String(value ?? ''),
+            onChange: (e) => onChange(e.target.value),
+            style: {
+              padding: '4px 8px',
+              borderRadius: 'var(--dsw-radius-sm, 8px)',
+              border: '1px solid var(--dsw-alias-border-l3)',
+              background: 'transparent',
+              color: 'inherit',
+              font: 'inherit',
+              fontSize: '12px',
+              minWidth: '160px',
+            },
+          },
+          (field.options ?? []).map((o) =>
+            h('option', { key: String(o.value), value: String(o.value) }, o.label),
+          ),
+        );
+      } else if (field.type === 'number' && field.isRatio) {
+        // 概率：滑块 + 实时显示人话百分比（REQ-2：不出现裸 0.05）
+        control = h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+          h('input', {
+            id,
+            type: 'range',
+            'data-testid': testid,
+            min: field.min ?? 0,
+            max: field.max ?? 1,
+            step: 0.01,
+            value: Number(value ?? 0),
+            onChange: (e) => onChange(Number(e.target.value)),
+            style: { width: '180px' },
+          }),
+          h(
+            'span',
+            { style: { ...S.hint, minWidth: '42px' } },
+            `${Math.round(Number(value ?? 0) * 100)}%`,
+          ),
+        );
+      } else if (field.type === 'number') {
+        control = h('input', {
+          id,
+          type: 'number',
+          'data-testid': testid,
+          min: field.min,
+          max: field.max,
+          value: value === undefined || value === null ? '' : Number(value),
+          onChange: (e) => onChange(e.target.value === '' ? undefined : Number(e.target.value)),
+          style: {
+            padding: '4px 8px',
+            width: '100px',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l3)',
+            background: 'transparent',
+            color: 'inherit',
+            font: 'inherit',
+            fontSize: '12px',
+          },
+        });
+      } else if (field.type === 'list') {
+        // 一行一个，最直观
+        control = h('textarea', {
+          id,
+          'data-testid': testid,
+          rows: 3,
+          value: Array.isArray(value) ? value.join('\n') : '',
+          onChange: (e) =>
+            onChange(
+              String(e.target.value)
+                .split('\n')
+                .map((s) => s.trim())
+                .filter(Boolean),
+            ),
+          placeholder: '一行一个',
+          style: {
+            width: '100%',
+            boxSizing: 'border-box',
+            padding: '4px 8px',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l3)',
+            background: 'transparent',
+            color: 'inherit',
+            font: 'inherit',
+            fontSize: '12px',
+            resize: 'vertical',
+          },
+        });
+      } else if (field.type === 'string') {
+        control = h('input', {
+          id,
+          type: 'text',
+          'data-testid': testid,
+          value: value === undefined || value === null ? '' : String(value),
+          onChange: (e) => onChange(e.target.value),
+          style: {
+            width: '100%',
+            boxSizing: 'border-box',
+            padding: '4px 8px',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l3)',
+            background: 'transparent',
+            color: 'inherit',
+            font: 'inherit',
+            fontSize: '12px',
+          },
+        });
+      } else {
+        // 不支持的类型：只读展示，提示去高级 JSON 改
+        control = h(
+          'div',
+          { style: { ...S.hint, fontSize: '11px' } },
+          `（这个字段类型暂不在表单里编辑，值：${JSON.stringify(value)?.slice(0, 60)}）`,
+        );
       }
 
-      if (form) {
-        let node = null;
-        try {
-          if (typeof form.render === 'function') node = form.render();
-          else if (form.formComponent) node = h(form.formComponent, { form });
-          else if (typeof form === 'function') node = h(form, {});
-        } catch (e) {
-          console.warn('[qq-bridge] 渲染 DSH 配置表单失败：', e);
-        }
-        if (node) return h('div', { style: S.wrap }, node);
+      const isInline = field.type === 'boolean' || field.type === 'number' || field.type === 'enum';
+      return h(
+        'div',
+        {
+          key: field.path,
+          style: {
+            display: 'flex',
+            flexDirection: isInline ? 'row' : 'column',
+            alignItems: isInline ? 'center' : 'stretch',
+            gap: isInline ? '10px' : '4px',
+            padding: '6px 0',
+          },
+        },
+        h(
+          'div',
+          { style: { flex: isInline ? '0 0 200px' : 'none' } },
+          label,
+          field.volatile
+            ? h('span', { style: { ...S.badge, marginLeft: '6px' } }, '热改')
+            : null,
+        ),
+        h('div', { style: { flex: isInline ? '1 1 auto' : 'none' } }, control, metaLine),
+      );
+    }
+
+    /** 完整配置表单 */
+    function QQBridgeConfigForm() {
+      const { loading, data, error } = useConfigData();
+      const draftState = react.useState({});
+      const draft = draftState[0];
+      const setDraft = draftState[1];
+      const showAllState = react.useState(false);
+      const showAll = showAllState[0];
+      const setShowAll = showAllState[1];
+      const statusState = react.useState('');
+      const status = statusState[0];
+      const setStatus = statusState[1];
+      const busyState = react.useState(false);
+      const busy = busyState[0];
+      const setBusy = busyState[1];
+
+      if (loading) return h('div', { style: S.hint }, '读取配置中…');
+      if (error) {
+        return h(
+          'div',
+          { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } },
+          `读取配置失败：${error}`,
+        );
       }
+
+      const groups = data?.groups ?? [];
+      const pre = data?.preflight;
+      // 默认只显示必配项（enabled / accounts / runtime），其余折叠
+      const ESSENTIAL = ['enabled', 'accounts', 'runtime'];
+      const visible = showAll ? groups : groups.filter((g) => ESSENTIAL.includes(g.id));
+
+      const valueOf = (field) => (field.path in draft ? draft[field.path] : field.value);
+      const setValue = (path, v) => setDraft({ ...draft, [path]: v });
+      const changedCount = Object.keys(draft).length;
+
+      const save = () => {
+        if (!changedCount) return;
+        setBusy(true);
+        // 扁平路径 → 嵌套 patch
+        const patch = {};
+        for (const [path, v] of Object.entries(draft)) {
+          const keys = path.split('.');
+          let node = patch;
+          for (let i = 0; i < keys.length - 1; i++) {
+            node[keys[i]] = node[keys[i]] ?? {};
+            node = node[keys[i]];
+          }
+          node[keys[keys.length - 1]] = v;
+        }
+        fetch('/qq-bridge/config', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ patch, revision: data?.revision }),
+        })
+          .then((r) => r.json())
+          .then((j) => {
+            setBusy(false);
+            if (j.ok) {
+              setStatus(`已保存 ${changedCount} 项${j.revision !== undefined ? `（revision ${j.revision}）` : ''}`);
+              setDraft({});
+            } else {
+              setStatus(`保存失败：${j.error}`);
+            }
+          })
+          .catch((e) => {
+            setBusy(false);
+            setStatus(`保存失败：${e?.message ?? e}`);
+          });
+      };
 
       return h(
         'div',
-        { style: S.wrap },
+        { style: { ...S.wrap, gap: '14px' } },
+
+        // 顶部：预检结果
+        pre
+          ? h(
+              'div',
+              {
+                'data-testid': 'config-preflight',
+                style: {
+                  padding: '8px 10px',
+                  borderRadius: 'var(--dsw-radius-sm, 8px)',
+                  border: '1px solid var(--dsw-alias-border-l3)',
+                  background: 'var(--dsw-alias-bg-layer-1)',
+                  fontSize: '12px',
+                  lineHeight: '1.6',
+                },
+              },
+              h(
+                'div',
+                { style: { fontWeight: 600, marginBottom: '4px' } },
+                pre.blocked
+                  ? '✗ 有错误级问题，插件当前不会工作'
+                  : pre.summary?.warn
+                    ? `⚠ ${pre.summary.warn} 个提醒`
+                    : '✅ 配置检查通过',
+              ),
+              (pre.issues ?? []).slice(0, 6).map((i, idx) =>
+                h(
+                  'div',
+                  { key: idx, style: { color: i.level === 'error' ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)' } },
+                  `${i.level === 'error' ? '✗' : i.level === 'warn' ? '⚠' : 'ℹ'} ${i.path}：${i.what}`,
+                ),
+              ),
+            )
+          : null,
+
+        // 配置写在 patch 文件里时，界面改不动（DSH 硬约束：patch 优先级最高）。
+        // 提前说清楚，别让用户改了半天点保存才失败。
+        data?.patchPath
+          ? h(
+              'div',
+              {
+                'data-testid': 'config-patch-notice',
+                style: {
+                  padding: '8px 10px',
+                  borderRadius: 'var(--dsw-radius-sm, 8px)',
+                  border: '1px solid var(--dsw-alias-border-l3)',
+                  fontSize: '12px',
+                  lineHeight: '1.6',
+                  color: 'var(--dsw-alias-label-secondary)',
+                },
+              },
+              h('div', { style: { fontWeight: 600, marginBottom: '2px' } }, '配置写在 patch 文件里'),
+              h(
+                'div',
+                null,
+                'DSH 里 patch 的优先级最高，界面保存会被拒绝。要改请编辑下面这个文件，然后重启 DSH：',
+              ),
+              h(
+                'div',
+                { style: { ...S.hint, fontFamily: 'monospace', wordBreak: 'break-all', marginTop: '2px' } },
+                String(data.patchPath),
+              ),
+            )
+          : null,
+
+        // 结构提示
         h(
           'div',
           { style: S.hint },
-          '当前宿主没有把配置表单传进来（form 为空）。可以先用下面的入口检查连接状态。',
+          showAll
+            ? `显示全部 ${groups.length} 组配置`
+            : `只显示 ${visible.length} 个必配项 —— 其余 ${Math.max(0, groups.length - visible.length)} 组在「显示全部」里`,
         ),
+
+        // 分组
+        ...visible.map((g) =>
+          h(
+            'div',
+            {
+              key: g.id,
+              'data-testid': `group-${g.id}`,
+              style: {
+                border: '1px solid var(--dsw-alias-border-l3)',
+                borderRadius: 'var(--dsw-radius-sm, 8px)',
+                padding: '10px 12px',
+              },
+            },
+            h(
+              'div',
+              { style: { fontSize: '12px', fontWeight: 600, marginBottom: '6px', color: 'var(--dsw-alias-label-secondary)' } },
+              g.title || g.id,
+              g.volatile ? h('span', { style: { ...S.badge, marginLeft: '6px' } }, '保存即生效') : null,
+            ),
+            g.fields.map((f) => renderField(f, valueOf(f), (v) => setValue(f.path, v))),
+          ),
+        ),
+
+        // 底部动作
         h(
           'div',
-          { style: S.row },
+          { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          h(
+            'button',
+            {
+              type: 'button',
+              'data-testid': 'btn-save',
+              style: changedCount && !busy ? S.button : { ...S.button, opacity: 0.45, cursor: 'not-allowed' },
+              disabled: !changedCount || busy,
+              onClick: save,
+            },
+            busy ? '保存中…' : changedCount ? `保存 ${changedCount} 项改动` : '没有改动',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              'data-testid': 'btn-toggle-all',
+              style: S.ghost,
+              onClick: () => setShowAll(!showAll),
+            },
+            showAll ? '只看必配项' : '显示全部',
+          ),
           h(
             'button',
             {
               type: 'button',
               'data-testid': 'link-health',
-              style: S.button,
+              style: S.ghost,
               onClick: () => {
                 try {
                   window.open('/qq-bridge/health', '_blank', 'noopener');
@@ -188,29 +568,19 @@ window.__ModuleLoader__.load({
                 }
               },
             },
-            '查看健康',
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              'data-testid': 'btn-status-console',
-              style: S.button,
-              onClick: () => {
-                fetch('/qq-bridge/status')
-                  .then((r) => r.json())
-                  .then((j) => console.info('[qq-bridge] status', j))
-                  .catch(() => {});
-              },
-            },
-            '打印状态到控制台',
+            '健康页',
           ),
         ),
-        h(
-          'div',
-          { style: S.hint },
-          '账号 token 请用 httpTokenRef / wsTokenRef 指向凭证变量，别在配置里写明文。',
-        ),
+
+        status
+          ? h(
+              'div',
+              { 'data-testid': 'save-status', style: { ...S.hint, color: 'var(--dsw-alias-label-secondary)' } },
+              status,
+            )
+          : null,
+
+        h('div', { style: S.hint }, '标「热改」的字段保存后立即生效；其余需重启 DSH。'),
       );
     }
 

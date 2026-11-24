@@ -14,10 +14,48 @@
 // 是因为它要把 DSH **从外面**反代出去；我们在里面，不需要。
 
 /**
+ * 读一个 JSON 请求体，带大小上限。
+ *
+ * 为什么要上限：这是挂在 DSH 自己的 Web 服务上的路由，
+ * 不设上限就等于给本机任何进程（以及浏览器里的任何页面）一个内存炸弹。
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {number} [maxBytes=256*1024]
+ * @returns {Promise<object>}
+ */
+function readJsonBody(req, maxBytes = 256 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    /** @type {Buffer[]} */
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error(`请求体太大（超过 ${Math.round(maxBytes / 1024)}KB）`));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new Error('请求体不是合法 JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+/**
  * @param {{register: Function}} webServer   ctx.webServer
  * @param {object} deps
  * @param {() => object} deps.health         返回健康快照
  * @param {() => object} deps.status         返回运行状态
+ * @param {() => object} [deps.readConfig]   返回配置表单（schema 展开后的字段）
+ * @param {(body: object) => Promise<object>} [deps.writeConfig]  保存配置
  * @param {(msg: string) => void} deps.log
  * @returns {Array<() => void>} 清理函数列表
  */
@@ -35,26 +73,64 @@ export function mountRoutes(webServer, deps) {
   const routes = [
     {
       path: '/qq-bridge/health',
-      build: () => ({ ok: true, ...deps.health() }),
+      handle: async () => ({ ok: true, ...deps.health() }),
     },
     {
       path: '/qq-bridge/status',
-      build: () => ({ ok: true, ...deps.status() }),
+      handle: async () => ({ ok: true, ...deps.status() }),
     },
   ];
+
+  // 配置读写（007 REQ-6）。
+  //
+  // 为什么走 HTTP 而不是 Host `@Remote`：
+  //   `@deepseek-ai/dsh-typert-protocol` 在本环境**全局不可用**
+  //   （profile 与本地的 @deepseek-ai 下只有 cosmokit + schemastery），
+  //   所以 Client 拿不到 rpc 通道。DSH 自己的 webServer 已经有一套鉴权
+  //   （cookie / peer / principal），复用它最稳，也不额外开端口。
+  if (typeof deps.readConfig === 'function') {
+    routes.push({
+      path: '/qq-bridge/config',
+      handle: async (req) => {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        if (method === 'GET' || method === 'HEAD') {
+          return deps.readConfig();
+        }
+        if (method !== 'POST') {
+          return { ok: false, error: '只支持 GET（读）和 POST（写）' };
+        }
+        if (typeof deps.writeConfig !== 'function') {
+          return { ok: false, error: '本插件没有开放配置写入' };
+        }
+        // 只接受 JSON，避免表单式的跨站提交
+        const ctype = String(req.headers?.['content-type'] ?? '');
+        if (!ctype.includes('application/json')) {
+          return { ok: false, error: 'POST 的 content-type 必须是 application/json' };
+        }
+        try {
+          const body = await readJsonBody(req);
+          return await deps.writeConfig(body);
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
 
   for (const r of routes) {
     try {
       const dispose = webServer.register({
         kind: 'exact',
         path: r.path,
-        handler: (_req, res) => {
-          try {
-            json(res, 200, r.build());
-          } catch (e) {
-            deps.log?.(`[web] ${r.path} 失败：${e?.message ?? e}`);
-            json(res, 500, { ok: false, error: 'internal' });
-          }
+        handler: (req, res) => {
+          // handle 可能是 async；统一 catch，绝不让异常逃出路由
+          Promise.resolve()
+            .then(() => r.handle(req))
+            .then((body) => json(res, 200, body))
+            .catch((e) => {
+              deps.log?.(`[web] ${r.path} 失败：${e?.message ?? e}`);
+              json(res, 500, { ok: false, error: 'internal' });
+            });
         },
       });
       disposers.push(dispose);

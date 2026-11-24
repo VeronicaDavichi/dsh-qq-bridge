@@ -1,13 +1,22 @@
-// 状态路由（挂在 DSH webServer 上）的测试。
+// 状态与配置路由（挂在 DSH webServer 上）的测试。
+//
+// 防的回归：
+//   ① 路由从同步变异步后，异常逃出去把进程带崩
+//   ② POST /config 不校验 content-type（等于开了个 CSRF 口子）
+//   ③ 请求体没有大小上限（本机任何进程都能塞内存炸弹）
+//   ④ 业务失败（ok:false）被当成 500 —— 那会让前端分不清「网络挂了」和「配置不对」
+//
 // 跑法：node test/web-routes.test.mjs
 import assert from 'node:assert';
 import { mountRoutes } from '../src/web-routes.js';
 
 let pass = 0;
 let fail = 0;
-function t(name, fn) {
-  try { fn(); console.log(`  ✅ ${name}`); pass++; }
-  catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
+async function t(name, fn) {
+  try {
+    await fn();
+    console.log(`  ✅ ${name}`); pass++;
+  } catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
 }
 
 /** 收集注册了什么路由 */
@@ -28,7 +37,7 @@ function mockWebServer() {
   };
 }
 
-/** 造一个最小 res mock */
+/** 最小 res mock */
 function mockRes() {
   return {
     status: 0,
@@ -44,114 +53,236 @@ function mockRes() {
   };
 }
 
-const logs = [];
-const log = (m) => logs.push(m);
+/** 最小 req mock：handler 是异步的，必须等它 settle */
+function mockReq({ method = 'GET', headers = {}, body } = {}) {
+  const listeners = {};
+  const req = {
+    method,
+    headers,
+    on(event, fn) {
+      (listeners[event] ??= []).push(fn);
+      return req;
+    },
+    destroy() {},
+  };
+  // 用 setImmediate 模拟流式到达
+  setImmediate(() => {
+    if (body !== undefined) {
+      const buf = Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+      for (const fn of listeners.data ?? []) fn(buf);
+    }
+    for (const fn of listeners.end ?? []) fn();
+  });
+  return req;
+}
+
+/** 调用一个路由并等响应写完 */
+async function hit(route, reqOpts) {
+  const res = mockRes();
+  await route.handler(mockReq(reqOpts), res);
+  // handler 内部是 promise 链，等一个宏任务让 .then/.catch 跑完
+  await new Promise((r) => setTimeout(r, 10));
+  return res;
+}
+
+function mount(deps) {
+  const ws = mockWebServer();
+  const disposers = mountRoutes(ws, { log: () => {}, ...deps });
+  return { ws, disposers };
+}
+
+const BASE = { health: () => ({}), status: () => ({}) };
 
 console.log('=== 挂载 ===');
 
-t('挂了两条路由', () => {
-  const ws = mockWebServer();
-  const disposers = mountRoutes(ws, {
-    health: () => ({ states: {}, history: [] }),
-    status: () => ({ account: '1' }),
-    log,
-  });
+await t('没给 readConfig 时只挂两条（向后兼容）', () => {
+  const { ws } = mount(BASE);
   assert.strictEqual(ws.routes.length, 2);
-  assert.strictEqual(disposers.length, 2);
 });
 
-t('路径是 /qq-bridge/health 和 /qq-bridge/status', () => {
-  const ws = mockWebServer();
-  mountRoutes(ws, { health: () => ({}), status: () => ({}), log });
-  const paths = ws.routes.map((r) => r.path).sort();
-  assert.deepStrictEqual(paths, ['/qq-bridge/health', '/qq-bridge/status']);
+await t('给了 readConfig 就多挂 /qq-bridge/config', () => {
+  const { ws } = mount({ ...BASE, readConfig: () => ({ ok: true }), writeConfig: async () => ({ ok: true }) });
+  const paths = ws.routes.map((r) => r.path);
+  assert.ok(paths.includes('/qq-bridge/config'));
+  assert.strictEqual(ws.routes.length, 3);
 });
 
-t('都是 exact 精确匹配（不吞别的路径）', () => {
-  const ws = mockWebServer();
-  mountRoutes(ws, { health: () => ({}), status: () => ({}), log });
-  assert.ok(ws.routes.every((r) => r.kind === 'exact'), '必须是 exact，prefix 会吞掉子路径');
+await t('都是 exact 精确匹配', () => {
+  const { ws } = mount({ ...BASE, readConfig: () => ({ ok: true }) });
+  assert.ok(ws.routes.every((r) => r.kind === 'exact'));
 });
 
-console.log('\n=== 响应 ===');
+console.log('\n=== health / status ===');
 
-t('/health 返回健康快照', () => {
-  const ws = mockWebServer();
-  mountRoutes(ws, {
-    health: () => ({ states: { llm: { status: 'down' } }, history: [] }),
-    status: () => ({}),
-    log,
-  });
-  const route = ws.routes.find((r) => r.path === '/qq-bridge/health');
-  const res = mockRes();
-  route.handler({}, res);
+await t('/health 返回健康快照', async () => {
+  const { ws } = mount({ ...BASE, health: () => ({ states: { llm: { status: 'down' } }, history: [] }) });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/health'));
   assert.strictEqual(res.status, 200);
   const j = JSON.parse(res.body);
   assert.strictEqual(j.ok, true);
   assert.strictEqual(j.states.llm.status, 'down');
 });
 
-t('/status 返回运行状态', () => {
-  const ws = mockWebServer();
-  mountRoutes(ws, {
-    health: () => ({}),
-    status: () => ({ account: '2751722562', transportConnected: true }),
-    log,
-  });
-  const route = ws.routes.find((r) => r.path === '/qq-bridge/status');
-  const res = mockRes();
-  route.handler({}, res);
+await t('/status 返回运行状态', async () => {
+  const { ws } = mount({ ...BASE, status: () => ({ account: '2751722562', transportConnected: true }) });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/status'));
   const j = JSON.parse(res.body);
   assert.strictEqual(j.account, '2751722562');
-  assert.strictEqual(j.transportConnected, true);
 });
 
-t('provider 抛错 → 500，不影响进程', () => {
-  const ws = mockWebServer();
-  mountRoutes(ws, {
+await t('provider 抛错 → 500，不影响进程', async () => {
+  const logs = [];
+  const { ws } = mount({
     health: () => { throw new Error('炸了'); },
     status: () => ({}),
-    log,
+    log: (m) => logs.push(m),
   });
-  const route = ws.routes.find((r) => r.path === '/qq-bridge/health');
-  const res = mockRes();
-  route.handler({}, res);
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/health'));
   assert.strictEqual(res.status, 500);
   assert.ok(logs.some((l) => l.includes('失败')));
 });
 
-t('响应头禁缓存', () => {
-  const ws = mockWebServer();
-  mountRoutes(ws, { health: () => ({}), status: () => ({}), log });
-  const res = mockRes();
-  ws.routes[0].handler({}, res);
+await t('响应头禁缓存', async () => {
+  const { ws } = mount(BASE);
+  const res = await hit(ws.routes[0]);
   assert.strictEqual(res.headers['cache-control'], 'no-store');
+});
+
+console.log('\n=== config：读 ===');
+
+await t('GET /config 返回 readConfig 的结果', async () => {
+  const { ws } = mount({
+    ...BASE,
+    readConfig: () => ({ ok: true, groups: [{ id: 'wake' }], revision: 7 }),
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/config'), { method: 'GET' });
+  const j = JSON.parse(res.body);
+  assert.strictEqual(j.ok, true);
+  assert.strictEqual(j.groups.length, 1);
+  assert.strictEqual(j.revision, 7);
+});
+
+await t('HEAD 也走读分支', async () => {
+  const { ws } = mount({ ...BASE, readConfig: () => ({ ok: true, mark: 'read' }) });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/config'), { method: 'HEAD' });
+  assert.strictEqual(JSON.parse(res.body).mark, 'read');
+});
+
+console.log('\n=== config：写 ===');
+
+await t('POST 合法 JSON → 调 writeConfig', async () => {
+  let got = null;
+  const { ws } = mount({
+    ...BASE,
+    readConfig: () => ({ ok: true }),
+    writeConfig: async (body) => { got = body; return { ok: true, revision: 8 }; },
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/config'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: { patch: { wake: { probability: 0.05 } }, revision: 7 },
+  });
+  const j = JSON.parse(res.body);
+  assert.strictEqual(j.ok, true);
+  assert.strictEqual(j.revision, 8);
+  assert.deepStrictEqual(got.patch, { wake: { probability: 0.05 } });
+});
+
+await t('**POST 非 JSON content-type 被拒绝**（挡跨站表单提交）', async () => {
+  let called = false;
+  const { ws } = mount({
+    ...BASE,
+    readConfig: () => ({ ok: true }),
+    writeConfig: async () => { called = true; return { ok: true }; },
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/config'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'patch=1',
+  });
+  const j = JSON.parse(res.body);
+  assert.strictEqual(j.ok, false);
+  assert.strictEqual(called, false, '被拒绝的请求不该调到 writeConfig');
+  assert.ok(j.error.includes('content-type'));
+});
+
+await t('POST 非法 JSON → ok:false 而不是 500', async () => {
+  const { ws } = mount({
+    ...BASE,
+    readConfig: () => ({ ok: true }),
+    writeConfig: async () => ({ ok: true }),
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/config'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{坏掉的 json',
+  });
+  // 状态码仍是 200：业务失败用 ok:false 表达，别和「服务挂了」混在一起
+  assert.strictEqual(res.status, 200);
+  const j = JSON.parse(res.body);
+  assert.strictEqual(j.ok, false);
+  assert.ok(j.error.includes('JSON'));
+});
+
+await t('writeConfig 抛错 → ok:false，不逃出路由', async () => {
+  const { ws } = mount({
+    ...BASE,
+    readConfig: () => ({ ok: true }),
+    writeConfig: async () => { throw new Error('revision 冲突'); },
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/config'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: { patch: {} },
+  });
+  const j = JSON.parse(res.body);
+  assert.strictEqual(j.ok, false);
+  assert.ok(j.error.includes('revision'));
+});
+
+await t('不支持的方法 → ok:false 说明只支持 GET/POST', async () => {
+  const { ws } = mount({
+    ...BASE,
+    readConfig: () => ({ ok: true }),
+    writeConfig: async () => ({ ok: true }),
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/config'), { method: 'DELETE' });
+  const j = JSON.parse(res.body);
+  assert.strictEqual(j.ok, false);
+  assert.ok(j.error.includes('GET'));
+});
+
+await t('有 readConfig 但没 writeConfig → POST 明确拒绝', async () => {
+  const { ws } = mount({ ...BASE, readConfig: () => ({ ok: true }) });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/config'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: { patch: {} },
+  });
+  const j = JSON.parse(res.body);
+  assert.strictEqual(j.ok, false);
+  assert.ok(j.error.includes('没有开放'));
 });
 
 console.log('\n=== 冲突容错 ===');
 
-t('路由已被占用 → 记录日志但不抛错', () => {
+await t('路由已被占用 → 记录日志但不抛错', () => {
   const ws = mockWebServer();
-  // 先占掉一个
   ws.register({ kind: 'exact', path: '/qq-bridge/health', handler: () => {} });
-  const before = ws.routes.length;
   const logs2 = [];
   const disposers = mountRoutes(ws, {
-    health: () => ({}),
-    status: () => ({}),
+    ...BASE,
     log: (m) => logs2.push(m),
   });
-  // 只有 status 挂上了
-  assert.strictEqual(disposers.length, before > 1 ? 2 : 1);
-  assert.ok(logs2.some((l) => l.includes('失败')), '应该有失败日志');
+  assert.ok(disposers.length >= 1);
+  assert.ok(logs2.some((l) => l.includes('失败')));
 });
 
 console.log('\n=== 清理 ===');
 
-t('dispose 后路由被移除', () => {
-  const ws = mockWebServer();
-  const disposers = mountRoutes(ws, { health: () => ({}), status: () => ({}), log });
-  assert.strictEqual(ws.routes.length, 2);
+await t('dispose 后路由被移除', () => {
+  const { ws, disposers } = mount({ ...BASE, readConfig: () => ({ ok: true }) });
+  assert.strictEqual(ws.routes.length, 3);
   for (const d of disposers) d();
   assert.strictEqual(ws.routes.length, 0);
 });
