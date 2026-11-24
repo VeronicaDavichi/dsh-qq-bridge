@@ -59,6 +59,7 @@ const SELECT_PATHS = new Map([
   ['llm.model', 'models'],
   ['sticker.visionProvider', 'providers'],
   ['sticker.visionModel', 'models'],
+  ['sticker.lexiconGroup', 'lexiconGroups'],
 ]);
 
 /**
@@ -200,6 +201,12 @@ function choicesFor(field, choices, configValues) {
 
   if (field.selectFrom === 'providers') {
     const list = choices.providers ?? [];
+    return list.length ? list : null;
+  }
+
+  // 分类组别：静态列表，来自 src/sticker-lexicon.js
+  if (field.selectFrom === 'lexiconGroups') {
+    const list = choices.lexiconGroups ?? [];
     return list.length ? list : null;
   }
 

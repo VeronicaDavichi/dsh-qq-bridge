@@ -689,7 +689,18 @@ export const Config = z.object({
           '⚠️ 选了不支持图片的模型，「重建描述」按钮就不会出现（选了就是不重构）。',
         ),
       ),
-  }).description('表情系统（含独立的表情标注模型）').extra('volatile', true),
+    lexiconGroup: z.string()
+      .default('abstract')
+      .description(
+        say(
+          '分类组别：用哪一套分类体系。',
+          'abstract（抽象话：典孝急乐绷麻草）—— 玩梗群用。',
+          '共 5 套可选：abstract / emotion（日常情绪）/ work（职场摸鱼）/' +
+            'gaming（游戏开黑）/ anime（二次元）。' +
+            '换组别后旧标签会失效，需要点一次「重建分类」重算。',
+        ),
+      ),
+  }).description('表情系统（含独立的表情标注模型与分类组别）').extra('volatile', true),
 });
 
 export default Config;

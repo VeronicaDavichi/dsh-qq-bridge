@@ -31,6 +31,7 @@ import { shouldQuoteReply } from './src/quote.js';
 import { quickDecide } from './src/quick.js';
 import { preflight, logPreflight } from './src/preflight.js';
 import { buildForm } from './src/config-form.js';
+import { listLexiconGroups } from './src/sticker-lexicon.js';
 import { stickerCategoriesFor } from './src/stickers.js';
 import { mountRoutes } from './src/web-routes.js';
 import path from 'node:path';
@@ -827,7 +828,12 @@ export function apply(ctx, rawConfig) {
    */
   const buildChoices = async () => {
     const llm = ctx.get('llm');
-    if (!llm) return { providers: [], modelsByProvider: {}, models: [] };
+    // 分类组别是静态的，不依赖服务，先放进来
+    const lexiconGroups = listLexiconGroups().map((g) => ({
+      value: g.value,
+      label: `${g.label}（${g.tags.join('/')}）`,
+    }));
+    if (!llm) return { providers: [], modelsByProvider: {}, models: [], lexiconGroups };
     try {
       const provs = llm.listProviders?.() ?? [];
       const providers = provs.map((p) => ({ value: p.id, label: p.name || p.id }));
@@ -854,9 +860,9 @@ export function apply(ctx, rawConfig) {
           /* 某个 provider 拿不到模型列表不该拖垮整个配置页 */
         }
       }
-      return { providers, modelsByProvider, models };
+      return { providers, modelsByProvider, models, lexiconGroups };
     } catch {
-      return { providers: [], modelsByProvider: {}, models: [] };
+      return { providers: [], modelsByProvider: {}, models: [], lexiconGroups };
     }
   };
 

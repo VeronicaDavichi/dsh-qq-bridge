@@ -36,9 +36,9 @@ t('**用活的 Config 能解析出 12 组**（按 JSON Schema 解析会是 0 组
   assert.strictEqual(GROUPS.length, 12, `实际 ${GROUPS.length} 组：${GROUPS.map((g) => g.id)}`);
 });
 
-t('**字段总数 44**（46 个叶子字段里隐藏了 2 个：agentPreset / thresholdTokensOverride）', () => {
+t('**字段总数 45**（47 个叶子字段里隐藏了 2 个：agentPreset / thresholdTokensOverride）', () => {
   const total = GROUPS.reduce((n, g) => n + g.fields.length, 0);
-  assert.strictEqual(total, 44, `实际 ${total} 个字段`);
+  assert.strictEqual(total, 45, `实际 ${total} 个字段`);
 });
 
 t('必配两组都在（accounts / runtime；enabled 已隐藏）', () => {

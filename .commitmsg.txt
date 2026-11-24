@@ -1,84 +1,76 @@
-feat(007): 表情维护核心 —— 库 / 词典 / 视觉探测 / 重建描述
+feat(007): 表情分类改多组别 —— 每人收藏习惯不同
 
-四个新模块，95 个测试。任务 6/28 → 8/28。
+主人 2026-11-24：分类要做成几个组别，每组拥有自己的分类，
+毕竟每个人收藏表情的习惯不一样。
 
-## src/sticker-db.js（SQLite 表情库，Task 5.2）
+## 问题
 
-表结构：id / account / emoji_id / res_id / url / md5 / qq_desc / note /
-note_source / tags / updated_at
+原来只有一套词表（典孝急乐绷麻草 + 装死），套所有人。
+但收藏习惯因人而异：
+  有人全是抽象话梗图 → 典孝急乐才对
+  有人全是情绪表情包 → 开心/生气/无语才对
+  有人只在工作群用   → 摸鱼/加班/收到才对
+强迫别人用不认识的分类，等于分类白做。
 
-三条关键规则：
-1. syncStickers **只更新 QQ 侧字段**（qq_desc / url / md5），绝不动
-   note / note_source / tags —— 那是本地积累的认知
-2. `complete` 语义：部分快照不删任何东西；空数组 + complete:true 会清空
-   （所以调用方拿不到合法数据时必须传 complete:false）
-3. setStickerNote 内建 manual 保护：source≠manual 时遇到 manual 直接返回 false
+## 五套内置组别
 
-Test: 24 passed
+  abstract  抽象话    典/孝/急/乐/绷/麻/草/装死
+  emotion   日常情绪  开心/生气/无语/难过/惊讶/害羞/加油
+  work      职场摸鱼  摸鱼/加班/开会/背锅/收到/装死/躺平
+  gaming    游戏开黑  赢了/输了/队友/对面/嘲讽/躺平
+  anime     二次元    awsl/贴贴/破防/怒/尴尬/潜水
 
-## src/sticker-lexicon.js（本地词典，Task 5.4 核心）
+每套有自己的分类名和关键词。配置 `sticker.lexiconGroup` 选一套（下拉）。
 
-八类词表：典/孝/急/乐/绷/麻/草 + **装死**。
-「装死」单独列出来是因为 005 实测：16 张真实表情里它占 37.5%，
-七字体系装不下。
+换组别后旧标签会失效 —— 需要点一次「重建分类」重算，这是预期行为
+（写在字段说明里了）。
 
-纯函数、确定性（同样 note 永远同样 tags）、最多 3 个 tag。
+## 分类候选 = 组别定义 ∩ 库里有图
 
-Test: 15 passed
+stickerCategoriesFor 现在按两层：
+  组别决定「叫什么、什么顺序」——组别里有的分类排前面
+  库决定「有没有货」——一张图都没有的分类不出现
 
-## src/vision.js（视觉能力探测，Task 5.5）
+组别外的标签（换了组别但还没重建分类）排在后面，
+保证「不丢能力」——总比什么都不给强。
 
-**同时查两个条件**：
-  model.inputModalities 含 'image'
-  && ctx.get('attachments') 可用
-理由：DSH 内部（dsh-llm-deepseek lib/index.js:1490）两个都查，
-缺一就抛 UNSUPPORTED_CONTENT。只查一个的话，用户点了「重建描述」
-才会在发图时炸。
+真机验证同一句话在五套下的分类：
+  有人装死又好笑，真的很无语
+    abstract → 乐 / 麻 / 装死
+    emotion  → 开心 / 无语
+    work     → 装死
+    gaming   → （无）
+    anime    → （无）
 
-五种 code：ok / no-vision / no-attachments / llm-unavailable / probe-failed
+## 改动
 
-设计要点：
-- **永不抛错** —— 探测失败只是「这个功能现在不能用」，不该让配置页整页失败
-- 留空 provider/model 判为 probe-failed（跟 DSH 默认走 = 能力未知），
-  不能当成「有视觉」
-- 手动覆盖 force：自定义 provider（hongwang 等）未必填 inputModalities，
-  直接判死会冤枉能看图的模型
+- src/sticker-lexicon.js 重构：LEXICON_GROUPS（5 套）+ getLexiconGroup +
+  listLexiconGroups + tagsOfGroup；deriveTagsFromNote 支持传组别 id
+  （也兼容旧的「传数组词表」调用）
+- 未知组别 id / 空值回退 abstract，不抛错
+- src/stickers.js：分类候选改为「组别顺序优先 + 兜底 leftovers」
+- src/config.js：加 sticker.lexiconGroup（默认 abstract）
+- src/config-form.js：SELECT_PATHS 加 lexiconGroups
+- index.js：buildChoices 带上 lexiconGroups（静态数据，不依赖服务）
 
-Test: 19 passed
+## 测试
 
-## src/sticker-describe.js（重建描述，Task 5.6）
+test/sticker-lexicon.test.mjs 15 → 24 passed
+新增断言里最重要的一条：
+  「同一句话在不同组别下得到不同分类」
+  —— 如果这条不成立，组别机制就白做了
 
-流程：URL 校验 → 下载 → attachments.saveImage → llm.stream(带 image)
-→ setStickerNote('auto')
+还有一条防"词表自洽"的：
+  每套组别的每个分类，用它的第一个关键词造的 note 必须能命中自己
+  —— 防手写词表时漏掉某个分类
 
-**SSRF 防护**（必须）：
-拒绝 127/10/172.16-31/192.168/169.254/::1/fd00::/fe80:: / localhost、
-非 http(s) 协议、URL 带账号密码。
-理由：表情 url 来自 QQ，理论上可被篡改；不防就等于给了别人一个
-「让机器人访问内网」的入口。
+全量 631 → 640 passed / 0 failed
 
-其它：
-- 超时用 Promise.race，不指望底层尊重 AbortSignal（quick.js 踩过同样的坑）
-- 单张失败不拖垮整批（一张图下载不动不该让 16 张全废）
-- manual 条目根本不在处理列表里（stickersRedescribable 就过滤掉了）
-- cleanSceneNote 清洗模型输出：去「场景描述：」前缀、外层引号、
-  只取第一行、去 markdown 强调、截 120 字
-- 模型说不出话时 skipped 而不是写空字符串（别冲掉已有的）
+## 真机
 
-Test: 37 passed
-
-## 顺带修的测试工具 bug
-
-sticker-describe.test.mjs 的 withDb() 一开始是同步函数，但回调是 async ——
-不等它跑完就 close()，11 条测试全报「database is not open」。
-加 await 后全绿。注释记了原因。
-
-## 还差（已在 tasks.md 记录）
-
-1. 路由胶水：POST /qq-bridge/sticker/sync|retag|redesc
-2. 真实 adapter：下载（fetch）、saveImage（attachments）、调模型（llm.stream）
-3. Task 5.7 UI（表情维护控件区 + 「重建描述」条件显示）
-
-⚠️ **视觉调用未真机验证**：37 个测试全是 mock，真实「下载表情图 →
-attachments → llm.stream 带 image」这一链还没跑过。
-需要真实 QQ 收藏表情 + 视觉模型才能验。
+GET /qq-bridge/config → sticker 组 5 个字段
+sticker.lexiconGroup [select] 当前 abstract
+候选 5 项，label 带分类预览：
+  抽象话（典/孝/急/乐/绷/麻/草/装死）
+  日常情绪（开心/生气/无语/难过/惊讶/害羞/加油）
+  ...

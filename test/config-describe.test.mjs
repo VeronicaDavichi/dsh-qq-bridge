@@ -50,8 +50,8 @@ const PATHS = ALL.map((f) => f.path);
 
 console.log('=== 结构完整性 ===');
 
-t('字段数与预期一致（46 个叶子字段）', () => {
-  assert.strictEqual(ALL.length, 46);
+t('字段数与预期一致（47 个叶子字段 —— 2026-11-24 加了 sticker.lexiconGroup）', () => {
+  assert.strictEqual(ALL.length, 47);
 });
 
 t('**send 组里没有重复定义**（2026-11-24 bug：maxSendPerHour 被覆盖成死配置）', () => {
