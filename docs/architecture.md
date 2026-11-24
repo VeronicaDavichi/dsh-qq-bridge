@@ -82,4 +82,34 @@ QQ ◄─WS─► SnowLuma ──WS(3001) 收──►  ┌───────
 1. `assistant/message` **永远不能** `surfaceOp: replace` → 聊天记录只能走 `user/message`
 2. `system/message` 必须是第一个 surface 事件 → 首轮不能注入隐藏层
 3. `tools.restrict()` 只能在 `agent.ctx` 上调用
-4. `sessionTitle` / `workspaceRegistry` / `webServer` 在 `apply()` 时可能未就绪 → 延迟获取
+4. `sessionTitle` / `workspaceRegistry` / `webServer` / `agentPresets` / `credentials`
+   在 `apply()` 时可能未就绪 → 延迟获取或 `ctx.inject`
+5. `systemPrompt` 是**全局单例服务** → preset 里再起一个会冲突；
+   正确做法是 `agent.ctx.systemPrompt.section({ complete: true })` 按 scope shadow
+
+## 已实测技术底座（2026-11-23 ~ 11-24）
+
+| 项 | 结果 |
+|---|---|
+| `node:sqlite` + `sqlite-vec` 0.1.9 | ✅ `loadExtension`（需 `{allowExtension:true}`）；`vec0.dll` KNN 可用 |
+| bge-m3 / FTS5 | bge-m3 1024 维 ✅；FTS5 `unicode61` ✅、`trigram` ❌ 未编译 |
+| append-origin 与 replace 副本分离 | ✅ `replacement copies stay model-only` |
+| `assistant/message` replace | ❌ 硬约束：`sourceEventSeqs` 类型是 `never` |
+| `ctx.tools.execute()` 跑 MCP | ✅ 不写 Session 事件；错误在结果里不抛异常 |
+| `agentPresets.select` / `register` / `list` | ✅ 前者仅「首轮前」可换；中者可运行时注册并返回 disposer；后者含 `broken` 字段可回读自检 |
+| `tools.restrict` | ✅ **必须 `agent.ctx`**；`allow:[]` 合法扣到 0 工具 |
+| `credentials.resolve(ref)` | ✅ CredentialRef 回落环境变量；**不跨操作缓存** |
+| `systemPrompt.section` | ✅ 按 scope shadow；`complete:true` 成为唯一 section；`suppressRuntimeContext()` 可去噪音 |
+| `requestContext().contextWindow` / 延迟 | ✅ 实测 1,000,000；上下文涨 6.8 倍延迟仍 464~945ms |
+| `ctx.inject([...], cb)` | ✅ 绕过 apply 期未就绪（已踩 3 次：sessionTitle / webServer / agentPresets+credentials） |
+
+## 已知风险
+
+| 项 | 影响 | 缓解 |
+|---|---|---|
+| 注入内容带跑模型风格 | 群里出戏（实测：塞 5 段网文后回复从 17 字变 284 字） | 提示词加框定；限制注入内容的风格强度 |
+| assistant 回复不可删除会累积 | 数百轮后膨胀 | 靠上下文压缩；`/fork` 重建兜底 |
+| 动态 preset 热重载抖动 / WS 泄漏 | 闪断 / 重复收消息 | 账号变更整批重建；`ctx.effect` 严格清理 |
+| SnowLuma 已 EOL 删库 | 上游永久失修 | 保持 transport 薄接口（006），可换官方 QQ Bot |
+| 已有 session 不跟随新 preset | 改人设后旧会话不变 | 属 DSH 契约；需要生效就重建会话 |
+| 人设与代码规则打架 | 人设允许极简回复、代码却当空输出替换成兜底 | **人设允许的行为代码必须允许**（2026-11-24 踩过 4 版） |

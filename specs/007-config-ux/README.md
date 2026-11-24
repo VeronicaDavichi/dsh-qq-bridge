@@ -28,12 +28,8 @@ tags:
 }
 ```
 
-**小白面对这个：**
-
-1. 不知道 `0.05` 是什么意思（是 5% 还是 0.05%？）
-2. 不知道改哪个能解决"太吵"
-3. 改错一个逗号/字段名，整个插件起不来
-4. 没有推荐值、没有说明、没有边界提示
+**小白面对这个**：① 不知道 `0.05` 是 5% 还是 0.05% ② 不知道改哪个能解决「太吵」
+③ 改错一个逗号整个插件起不来 ④ 没有推荐值、没有说明、没有边界提示。
 
 **这不是配置，是考试。**
 
@@ -220,6 +216,48 @@ volatile fields require a fixed object path without an enclosing volatile field
 - [ ] 滑块替代原始数字（安静/正常/活跃）
 - [ ] 高级面板（原生 JSON）
 - [ ] 配置 diff 预览（改之前看到会变成什么）
+
+### P0.5 — 页面落地（从 001 拆来）
+
+> 这四条原本在 001 的 Task 6.3~6.5。拆过来的原因：配置页的核心难点是
+> 「人话化 + 向导 + 控件」，属于本文档的体验设计范畴，留在 001 会把架构和体验混在一起。
+> **验收标准仍以 [001 REQ-7](../001-dsh-qq-bridge-plugin/requirements.md#req-7-两级配置页与重启) 为准。**
+
+- [ ] **Task 0.5.1**: 全局配置页（`settings.section`）
+  - Host 导出 `Config`；Client 注册 `settings.section`，读 `settings.describe()` 渲染表单
+  - 所有字段已有中文 `.description()`，可直接驱动表单
+  - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（断言表单出现插件区块与关键字段）
+  - Refs: REQ-7
+
+- [ ] **Task 0.5.2**: 会话配置页（`conversation.view`）
+  - `id: qq-bridge-config`，`order: 20`（在「轨迹」之后）
+  - `session_config` 表 + 三层覆盖（全局 → 账号 → 会话）+ Host `@Remote` + Client 组件
+  - 非 QQ 会话**不渲染**
+  - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（断言 QQ 会话有该标签、普通会话没有）
+  - Refs: REQ-7
+
+- [ ] **Task 0.5.3**: 重启按钮（Remote action）
+  - `qqBridge.restart()`：断开并重建所有 SnowLuma 连接 + 重载表情库
+  - **不重启 DSH 进程**（这是与「改配置要重启 DSH」的关键区别）
+  - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（点击后 `status.connected` 由 false 变 true）
+  - Refs: REQ-7
+
+- [ ] **Task 0.5.4**: 配置页 E2E
+  - `e2e/qq-bridge-config.spec.ts`
+  - 场景：打开设置页 → 表单出现 → 改 `wake.probability` → 保存 → 重载后值保留
+  - 场景：QQ 会话有「配置」标签、普通会话没有
+  - 场景：点「重启桥接」→ `/qq-bridge/status` 的 `connected` 变 true
+  - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿
+  - Refs: REQ-7
+
+**交互控件清单（配置页）**：
+
+| 控件 | data-testid | 触发行为 | 副作用（可观察） |
+|------|-------------|---------|----------------|
+| 重启桥接 | `btn-restart` | 调 `qqBridge.restart()` | `connected` false→true；按钮短暂 disabled |
+| 保存配置 | `btn-save` | 提交 `settings.describe()` 表单值 | 出现「已保存」提示；volatile 字段立即生效 |
+| 查看健康 | `link-health` | 跳 `/qq-bridge/health` | 新标签页打开 JSON |
+| 会话级开关 | `sw-sticker-enabled` | 覆盖表情总开关 | 下一轮即按新值判定 |
 
 ## Test
 

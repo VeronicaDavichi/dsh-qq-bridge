@@ -84,11 +84,54 @@
   - Test: 实测 `request/header` 的 `tools: 无`（零工具确认）
   - Refs: REQ-1, REQ-6
 
-- [ ] **Task 2.5**: 输出包装（分条 + 兜底话术）
-  - 按句读/换行切 1~N 条（受 `send.burstMax` 约束）
-  - 空输出 / 只有标点 ⇒ 兜底话术（当前是整段一次发出，未做分条）
-  - Test: 新增 `test/output.test.mjs`，断言分条数与兜底触发
+- [x] **Task 2.5**: 输出包装（清洗 + 分条 + 兜底话术）
+  - `src/output.js`：`cleanReply` / `splitReply` / `pickFallback` / `buildOutgoing` / `isBlankReply`
+  - **顺序是「切句 → 并短片段 → 硬切超长 → 最后套 burstMax」**。
+    反过来会超限（实测：700 字先合并成 2 条、再硬切成 4 条，违反 burstMax）
+  - 清洗：去 markdown（`**` `` ` `` `~~` 表格行 `---` 行首 `-#>` 与有序 `1.`）、
+    去「我回复：」前缀、去整段外层引号
+  - 切句：**只按句末标点 + 换行**。不切逗号（会切碎一句话）、
+    **不切单个英文句号**（`192.168.0.1` / `v1.5.0` 会被切断）
+  - ⚠️ **任何标点都是有效回复**（姐姐 2026-11-24 定：句号也是情绪）。
+    `isBlankReply()` 只把「空/纯空白」当空；`？` `。` `……` 全部原样发出去。
+    连改四版才对：只有标点=空 → 长度>2=空 → 「有意义的标点」→ **只有空才算空**
+  - 只有 `[SILENT]` / `（不回复）` 才走兜底（唤醒即必说，不能装死）
+  - 配置 `send: { burstMax, minGapMs, maxChars, fallback }`，每条之间按 `minGapMs` 间隔发送
+  - Test: `test/output.test.mjs` **52 passed**
+    （含契约测试「各种输入 × burstMax 1..4 条数永不超限」）
   - Refs: REQ-1
+
+- [x] **Task 2.6**: 复读机制（2026-11-24 新增）
+  - `src/repeat.js`：`shouldOfferRepeat` / `isRepeatable` / `buildRepeatHint` / `planRepeat` / `looksLikeRepeat` / `looksLikeSelfRepeat` / `ownTextsFrom`
+  - 分工：**代码掷骰子给机会，模型判断逆天与否**；复读内容只取触发句
+  - 不可复读的情形：纯媒体占位 / 短于 2 字 / 长于 60 字 / bot 自己说的
+  - 提示走隐藏层（UI 不可见），首轮无 `system` 头时并进可见文本
+  - **提示写法改了三版**：v1「想复读就…不想复读就…」给模型台阶 → 从不复读；
+    v2「【复读轮】…你就是复读机…」→ 一次通过但太冲；
+    **v3 = v1 的礼貌 + v2 的硬约束**（不留退路 / 禁止加引号解释改字 / 原文放最后一行）
+  - **复读不引用**：真人群里的跟风复读是干巴巴甩一句，带引用框就变味了
+  - **复读判定要比对整段增量**：模型会复读两轮前那句（实测 `你搁这开机呢`），只看触发句会漏判
+  - **绝不复读自己**：`ownTextsFrom()` 在 `runTurn` **之前**拍快照（turn 之后最后一条 assistant
+    就是本轮回复，会导致「永远等于自己」把正常回复全干掉）；命中则丢弃本条不发
+  - 配置 `repeat: { enabled, rate, followEcho, echoWindow, echoMinCount }`（默认关、0.15）
+  - Test: `test/repeat.test.mjs` **43 passed**
+  - 实测证据（`rate=1` 时）：`本轮给复读机会（rate=1）` → `判定为复读，不引用` → `已回复 1 条 / 9 字`
+  - Refs: REQ-8
+
+- [x] **Task 2.7**: 三层判定（2026-11-24 新增）
+  - `src/repeat.js` 加 `detectGroupEcho`：最近几条出现 ≥2 次同一句 ⇒ 在复读
+  - `src/quick.js`：`buildQuickSystem` / `buildQuickInput` / `parseQuickVerdict` / `quickDecide`
+  - `src/stickers.js`：`stickerCategoriesFor(accountQQ, deps)` —— 分类只来自**实际有图**的表情
+  - `index.js` 的 `tryFastPath()`：短路时不建 agent、不写 session、0 token
+  - **绝不卡住**：abort + 超时 Promise 赛跑，超时/出错一律落回完整回复
+  - Test: `test/quick.test.mjs` **33 passed**
+  - Refs: REQ-9
+
+- [ ] **Task 2.8**: 表情的「发图」部分（P1，等 005）
+  - 现在 `stickerCategoriesFor` 返回空数组，快问快答只会判 复读/回复
+  - 等 005 的表情库落地后，注入 `listStickers(qq)` 即可，**不用改快问快答的代码**
+  - Test: 库里有图 → 分类出现在选项里 → 选中后真的发出那张图
+  - Refs: REQ-9, REQ-5
 
 ## Phase 3: 压缩与故障（P1，压缩已完成）
 
@@ -195,33 +238,12 @@
   - Test: `test/server.test.mjs` 12 passed
   - Refs: REQ-7
 
-- [ ] **Task 6.3**: 全局配置页（`settings.section`）
-  - Host 导出 `Config`；Client 注册 `settings.section`，读 `settings.describe()` 渲染
-  - 所有字段已有中文 `.description()`，可直接驱动表单
-  - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（断言表单出现插件区块与关键字段）
-  - Refs: REQ-7
-
-- [ ] **Task 6.4**: 会话配置页（`conversation.view`）
-  - `id: qq-bridge-config`，`order: 20`（在「轨迹」之后）
-  - `session_config` 表 + 三层覆盖（全局 → 账号 → 会话）+ Host `@Remote` + Client 组件
-  - 非 QQ 会话不渲染
-  - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（断言 QQ 会话有该标签、普通会话没有）
-  - Refs: REQ-7
-
-- [ ] **Task 6.5**: 重启按钮（Remote action）
-  - `qqBridge.restart()`：断开并重建所有 SnowLuma 连接 + 重载表情库
-  - **不重启 DSH 进程**
-  - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（点击后 `status.connected` 由 false 变 true）
-  - Refs: REQ-7
-
-### REQ-7 交互控件清单（配置页）
-
-| 控件 | data-testid | 触发行为 | 副作用（可观察） |
-|------|-------------|---------|----------------|
-| 重启桥接 | `btn-restart` | 调 `qqBridge.restart()` | `connected` false→true；按钮短暂 disabled |
-| 保存配置 | `btn-save` | 提交 `settings.describe()` 表单值 | 出现「已保存」提示；volatile 字段立即生效 |
-| 查看健康 | `link-health` | 跳 `/qq-bridge/health` | 新标签页打开 JSON |
-| 会话级开关 | `sw-sticker-enabled` | 覆盖表情总开关 | 下一轮即按新值判定 |
+- [ ] **任务已拆到 007**：全局配置页（`settings.section`）· 会话配置页（`conversation.view`）·
+  重启按钮（Remote action）· 配置页 E2E —— 全部移到
+  [007-config-ux/tasks](../007-config-ux/README.md#p05--页面落地从-001-拆来)。
+  原因：配置页的核心难点是「人话化 + 向导 + 控件」，属于 007 的体验设计范畴，
+  留在 001 会把「架构」和「配置体验」混在一起。
+  Refs: REQ-7（验收标准仍以 001 的 REQ-7 为准）
 
 ## Phase 7: E2E 与回归
 
@@ -253,6 +275,6 @@
 - [x] 单轮 LLM 步数 = 1、工具数 = 0
 - [x] 上下文超阈值时压缩生效
 - [x] 表情数据不进入常驻提示词（尚未实现表情系统，暂无风险）
-- [ ] 配置页可用（Task 6.3 ~ 6.5）
+- [ ] 配置页可用（已拆到 [007](../007-config-ux/README.md#p05--页面落地从-001-拆来)）
 - [ ] E2E 跑绿（Task 0.1 / 7.1 / 7.2）
 - [ ] Code Review 通过

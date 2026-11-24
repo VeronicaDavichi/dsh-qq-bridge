@@ -18,6 +18,9 @@ const KINDS = {
   memory: { label: '记忆服务', impact: '没有记忆，但聊天不受影响', notify: false },
   db: { label: '数据库', impact: '表情与会话配置失效，文字聊天正常', notify: true },
   embedding: { label: '向量服务', impact: '表情不再自动发送', notify: true },
+  // 2026-11-24 加：preset 激活失败 ⇒ 模型用的是 DSH 默认编程助手人设，
+  // 群里会一本正经地讲 markdown。属于「不报错但明显不对」的静默故障，必须能被看见。
+  preset: { label: '人设 preset', impact: '模型用 DSH 默认编程助手人设，说话完全不像群友', notify: true },
 };
 
 export class FaultReporter {

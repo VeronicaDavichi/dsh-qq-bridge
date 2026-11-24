@@ -219,6 +219,49 @@ tags:
 **Priority**: P3
 **Dependencies**: REQ-6
 
+### REQ-8: 复读（跟风重复别人的话）
+
+**User Story**: 作为群友，我想在有人说了特别逆天的话时，机器人能像真人一样直接复读那句话，
+而不是每次都被迫「认真回复」。
+
+**Acceptance Criteria**:
+1. GIVEN `repeat.enabled=false` WHEN 收到任意消息 THEN 系统 SHALL NOT 给复读机会
+2. GIVEN `repeat.enabled=true` WHEN 唤醒判定通过 THEN 系统 SHALL 按 `repeat.rate` 掷骰子决定是否给出复读提示
+3. GIVEN 决定给出提示 WHEN 构造提示 THEN 提示内容 SHALL 只包含**触发句**原文，SHALL NOT 包含别人的接话或 bot 自己说过的话
+4. GIVEN 触发句是纯图片/表情占位、短于 2 字、或长于 60 字 WHEN 判定 THEN 系统 SHALL NOT 给出复读提示
+5. GIVEN 给出复读提示 WHEN session 已有 system 头 THEN 提示 SHALL 走隐藏层（UI 不可见）；GIVEN 首轮无 system 头 THEN 提示 SHALL 并入可见文本
+6. GIVEN 给出了复读提示 WHEN 模型输出 THEN 系统 SHALL 原样发送（不额外加工），且不强制模型必须复读
+7. GIVEN `repeat.rate=0` WHEN 运行 1000 轮 THEN 复读提示次数 SHALL 为 0
+8. GIVEN 模型输出与**自己前几轮说过的话**相同 WHEN 发送前检查 THEN 系统 SHALL **丢弃本条不发**
+   （复读自己是卡带不是跟风；这是「唤醒即必说」的唯一例外）
+9. GIVEN 模型输出与**本轮增量里任何一条别人的消息**相同 WHEN 构造引用 THEN 系统 SHALL NOT 带引用
+   （判定必须比对全部增量，不能只看触发句 —— 实测模型会复读两轮前那句）
+
+**Priority**: P1
+**Dependencies**: REQ-1, REQ-3
+
+**设计分工**（姐姐 2026-11-24 拍板）：**代码掷骰子给机会，模型判断逆天与否。**
+不用「代码直接复读」的方案，因为「过于逆天」是内容判断，概率替代不了。
+
+### REQ-9: 三层判定（跟读规则 → 快问快答 → 完整回复）
+
+**User Story**: 作为主人，我希望「群里在复读」「该发个表情」这类简单动作**别走完整 LLM turn**，
+因为那要带上全部历史和人设，又慢又贵。简单的判断应该几毫秒到几百毫秒就做完。
+
+**Acceptance Criteria**:
+1. GIVEN 本轮增量的最近几条里出现**两次以上同一句话**（且不是机器人自己说的）
+   WHEN 判定 THEN 系统 SHALL 立即复读那句话，且 SHALL NOT 创建 agent / 写 session / 调用完整 LLM
+2. GIVEN 群里没有在复读 WHEN 判定 THEN 系统 SHALL 发起一次快问快答（`maxTokens=1`、`temperature=0`）
+3. GIVEN 快问快答返回「在复读」 WHEN 处理 THEN 系统 SHALL 用代码发出复读内容，SHALL NOT 让模型转述
+4. GIVEN 快问快答返回「表情分类 N」 WHEN 处理 THEN 系统 SHALL 采用该分类，
+   且该分类 SHALL 来自**该账号表情库里实际有图的分类**（SHALL NOT 凭空虚列预设分类）
+5. GIVEN 该账号表情库为空 / 读不到 WHEN 构造快问快答提示词 THEN 选项里 SHALL NOT 出现任何表情分类
+6. GIVEN 快问快答超时或抛错 WHEN 处理 THEN 系统 SHALL 落回完整回复，SHALL NOT 卡住本轮
+7. GIVEN 不同账号有不同表情库 WHEN 构造选项 THEN 各账号的候选分类 SHALL 按各自库生成
+
+**Priority**: P1
+**Dependencies**: REQ-1, REQ-3, REQ-8
+
 ## Non-Functional Requirements
 
 - WHEN 上下文从 1.4k 涨到 9.8k token THEN 单轮延迟 SHALL 保持在 1.5 秒内（实测 464~945ms）

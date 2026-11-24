@@ -9,7 +9,7 @@
 import { Config } from './src/config.js';
 import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake } from './src/wake.js';
-import { buildVisibleMessage } from './src/hidden.js';
+import { buildVisibleMessage, hasSystemHead, injectHiddenContext } from './src/hidden.js';
 import { sessionKeyOf, encodeSessionId, isAllowedFor } from './src/accounts.js';
 import { FaultReporter } from './src/faults.js';
 import { TitleManager, groupTitle } from './src/title.js';
@@ -17,7 +17,19 @@ import { ensureAccountWorkspace } from './src/workspace.js';
 import { maybeCompact } from './src/compact.js';
 import { BridgeServer } from './src/server.js';
 import { makeTokenResolvers } from './src/secrets.js';
+import { buildOutgoing } from './src/output.js';
 import { registerAccountPresets, accountPresetId } from './src/preset.js';
+import { installPersona, DEFAULT_PERSONA } from './src/persona.js';
+import {
+  planRepeat,
+  looksLikeRepeat,
+  looksLikeSelfRepeat,
+  ownTextsFrom,
+  detectGroupEcho,
+} from './src/repeat.js';
+import { shouldQuoteReply } from './src/quote.js';
+import { quickDecide } from './src/quick.js';
+import { stickerCategoriesFor } from './src/stickers.js';
 import { mountRoutes } from './src/web-routes.js';
 import path from 'node:path';
 
@@ -216,6 +228,32 @@ export function apply(ctx, rawConfig) {
   ctx.on('agent/created', async ({ agent }) => {
     const id = String(agent.id ?? '');
     if (!id.startsWith('qqb-') && !id.startsWith('qqtest-')) return; // 只看 QQ 会话
+
+    // ① 注入 QQ 人设（2026-11-24 重做：走 systemPrompt.section + complete=true）
+    //    必须在 restrict 之前/之后都行，但必须在第一个 turn 之前 ——
+    //    agent/created 是 serial + awaited 的，正好满足。
+    const bot = bots.find((b) => id.startsWith(`${config.runtime?.sessionPrefix ?? 'qqb-'}${b.account.qq}-`)) ?? bots[0];
+    if (bot) {
+      try {
+        const r = installPersona(agent.ctx, bot.account, config, DEFAULT_PERSONA, log);
+        if (r.installed) {
+          ctx.effect(() => () => {
+            for (const d of r.disposers) {
+              try {
+                d();
+              } catch {
+                /* 已释放 */
+              }
+            }
+          });
+        } else {
+          log(`[agent] ⚠️ ${id} 人设未装上（${r.reason}），模型会用编程助手口气`);
+        }
+      } catch (e) {
+        log(`[agent] ⚠️ ${id} 注入人设异常：${e?.message ?? e}`);
+      }
+    }
+
     try {
       const allow = config.tools?.enabled ? config.tools.allow ?? [] : [];
       const dispose = agent.ctx.tools.restrict({ allow });
@@ -282,9 +320,26 @@ export function apply(ctx, rawConfig) {
 
     st.busy = true;
     try {
+      // ── 三层判定（2026-11-24）：从快到慢，命中就短路，省掉整个 LLM turn ──
+      // ① 群里已经在复读（纯规则、0 成本）→ 代码直接跟读
+      // ② 快问快答（maxTokens=1 的 LLM 调用）→ 复读 / 表情包 / 正常回
+      // ③ 什么都没命中 → 走完整回复
+      const fresh = takeIncrement(key, msg);
+
+      const fast = await tryFastPath(bot, msg, fresh, key, st);
+      if (fast.handled) {
+        log(`[${key}] 快路径：${fast.why}`);
+        return;
+      }
+
       const agent = await getOrCreateAgent(bot, key);
       const session = ctx.sessions.get(agent.id);
       if (!session) throw new Error('拿不到 session');
+
+      // 拍一张「本轮开始前，我自己说过什么」的快照。
+      // ⚠️ 必须在 runTurn 之前拍：turn 结束后 deriveMessages() 的最后一条 assistant
+      // 就是本轮回复本身，那时再取会「永远等于自己」。
+      const ownBefore = ownTextsFrom(session.deriveMessages());
 
       // 首次见到这个群 → 取群名 → 会话标题「群名（群号）」
       const tm = getTitles();
@@ -311,15 +366,30 @@ export function apply(ctx, rawConfig) {
       //   可见层 = 聊天记录（人看的，屏幕上就该看到这些）
       //   「该不该说话」由 ① system prompt 的 QQ 人设 ② 代码的唤醒判定 共同决定，
       //   不再往 user 层塞提示词 —— 那会污染屏幕，而且首轮根本藏不住。
-      // 增量：上一轮触发句之后 → 本轮触发句（含中间那些没唤醒的消息）
-      const fresh = takeIncrement(key, msg);
+      // 增量已经在上面（快路径判定要用）算过了
       // 可见层：私聊=原文；群聊=增量消息（最后一条用空行分隔）
       const triggerText = buildVisibleMessage(msg, fresh, 10);
+
+      // 复读（2026-11-24）：代码掷骰子决定「给不给机会」，模型判断「是不是真逆天」。
+      // 提示优先走**隐藏层**（模型看得到、UI 看不到）；首轮没有 system 头时只能并进可见文本。
+      const repeatPlan = planRepeat(config, msg, account.qq);
+      const layered = hasSystemHead(session);
+      if (repeatPlan.offer) {
+        log(`[${key}] 本轮给复读机会（rate=${config.repeat?.rate}）`);
+        if (layered) {
+          injectHiddenContext(session, repeatPlan.hint);
+        } else {
+          // 首轮：没有 system 头不能注入隐藏层（会把 session 搞 corrupt）
+          log(`[${key}] 首轮，复读提示并进可见文本`);
+        }
+      }
+      const finalText =
+        repeatPlan.offer && !layered ? `${triggerText}\n\n${repeatPlan.hint}` : triggerText;
 
       const message = {
         id: `qq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         role: 'user',
-        content: [{ type: 'text', text: triggerText }],
+        content: [{ type: 'text', text: finalText }],
         source: { kind: 'user' },
       };
 
@@ -338,22 +408,66 @@ export function apply(ctx, rawConfig) {
       }
 
       const reply = readLastAssistant(ctx, agent, log);
-      if (!reply) {
-        log(`[${key}] 没有产出回复`);
+
+      // 输出包装（Task 2.5）：清洗 → 分条 → 空输出兜底。
+      // 唤醒即必说：就算模型没吐有效内容，也要发兜底话术，不能装死。
+      const { parts, usedFallback } = buildOutgoing(reply, config);
+      if (usedFallback) log(`[${key}] 输出为空/无效，改用兜底话术`);
+
+      // 「绝不复读自己」（2026-11-24 姐姐定的规矩）：
+      // 模型能看见自己前几轮的回复，有可能把自己的话又念一遍 —— 那不是跟风，是卡带。
+      // 一旦发现直接把这条回复**干掉**（不发），由代码兜住。
+      if (looksLikeSelfRepeat(parts.join(''), ownBefore)) {
+        log(`[${key}] ⛔ 复读了自己（「${parts.join('').slice(0, 20)}」），本条直接丢弃`);
         return;
       }
+
       // 演练模式：走完整个流程但不动真格 —— 用于和旧桥接并存时验证
       if (config.runtime?.dryRun) {
-        log(`[${key}] [dryRun] 本应发送：${reply.slice(0, 60)}${reply.length > 60 ? '…' : ''}`);
+        log(`[${key}] [dryRun] 本应发 ${parts.length} 条：${parts.map((p) => p.slice(0, 40)).join(' | ')}`);
         st.lastSpokeAt = Date.now();
         return;
       }
 
-      await transport.sendText(msg.scope, msg.targetId, reply);
+      // 引用策略（2026-11-24）：
+      //   群聊被 @ / 引用 → 引用（让人看清在回谁）
+      //   群聊突然插话聊大家在聊的 → **不引用**（那是参与话题，不是回复某人）
+      //   私聊 / 复读 / 表情包 → 不引用
+      //
+      // ⚠️ 复读判定必须比对**本轮增量里所有消息**，不能只看触发句 ——
+      // 实测模型会复读两轮前的那句（你搁这开机呢），只看触发句就漏判了。
+      const isRepeatEcho = looksLikeRepeat(
+        parts.join(''),
+        msg,
+        fresh.map((m) => m.text),
+      );
+      const quoteDecision = shouldQuoteReply({
+        scope: msg.scope,
+        reason,
+        isRepeat: isRepeatEcho,
+        messageId: msg.messageId,
+        mode: config.send?.quoteMode,
+      });
+      const quote = quoteDecision.quote;
+      if (isRepeatEcho) log(`[${key}] 判定为复读，不引用`);
+      else if (quote) log(`[${key}] 引用回复 ${msg.messageId}（${quoteDecision.why}）`);
+      else log(`[${key}] 不引用（${quoteDecision.why}）`);
+
+      const gap = Math.max(0, Number(config.send?.minGapMs ?? 300));
+      for (const [i, part] of parts.entries()) {
+        if (i > 0 && gap > 0) await sleep(gap);
+        // 只在第一条上带引用，后续分条自然接在后面
+        await transport.sendText(msg.scope, msg.targetId, part, {
+          replyTo: quote && i === 0 ? msg.messageId : undefined,
+        });
+      }
       st.lastSpokeAt = Date.now();
       faults.recover('llm'); // 能发出回复 ⇒ LLM 通路正常
       getTitles()?.setWarn(session, false);
-      log(`[${key}] 已回复 ${reply.length} 字`);
+      log(
+        `[${key}] 已回复 ${parts.length} 条 / ${parts.reduce((n, p) => n + p.length, 0)} 字` +
+          `${usedFallback ? '（兜底）' : ''}`,
+      );
 
       // 每轮结束后检查是否需要压缩（001 机制 4）
       // 放在发送之后：压缩失败也不能影响这一轮的回复
@@ -389,7 +503,93 @@ export function apply(ctx, rawConfig) {
     }
   }
 
+  /**
+   * 三层判定的前两层（2026-11-24）。
+   *
+   * 命中就**完全跳过 LLM turn**（不建 agent、不写 session、不花 token），
+   * 直接把一句代码决定的话发出去。返回 { handled: true } 表示这轮已经处理完。
+   *
+   * @param {{account: object, transport: SnowLumaTransport}} bot
+   * @param {object} msg
+   * @param {Array} fresh  本轮增量
+   * @param {string} key
+   * @param {object} st
+   * @returns {Promise<{handled: boolean, why?: string}>}
+   */
+  async function tryFastPath(bot, msg, fresh, key, st) {
+    const { account, transport } = bot;
+
+    // ── ① 群里已经在复读 → 立即跟读（纯规则，0 成本）────────────
+    // 姐姐的原话：「如果大家在复读，就立即复读」。
+    // 这是最真实的一条路径：群友已经在刷同一句，跟上就是了，不需要任何判断。
+    if (config.repeat?.enabled && config.repeat?.followEcho !== false) {
+      const echo = detectGroupEcho(fresh, {
+        window: config.repeat?.echoWindow,
+        minCount: config.repeat?.echoMinCount,
+        selfQQ: account.qq,
+      });
+      if (echo.echoing) {
+        // 复读永远不引用（跟风就该干巴巴甩一句）
+        await transport.sendText(msg.scope, msg.targetId, echo.text);
+        st.lastSpokeAt = Date.now();
+        faults.recover('llm');
+        return { handled: true, why: `跟读「${echo.text.slice(0, 20)}」×${echo.count}` };
+      }
+    }
+
+    // ── ② 快问快答：1 个 token 判断走哪条路 ────────────────────
+    if (config.quick?.enabled) {
+      const llm = ctx.get('llm');
+      if (!llm || typeof llm.stream !== 'function') {
+        log('[quick] llm 服务不可用，跳过快问快答');
+      } else {
+        // 分类只能来自**该账号实际有的表情**（分类下没图就不该被拉起来）。
+        // 表情系统还是 P1，库是空的 ⇒ 这里拿到 []，提示词里不会出现表情选项。
+        const cats = await stickerCategoriesFor(account.qq);
+        if (cats.length === 0) {
+          log('[quick] 该账号没有可用表情分类（表情系统未实现 / P1），本轮只判 复读/回复');
+        }
+
+        const q = await quickDecide({
+          stream: (o) => llm.stream(o),
+          provider: config.llm?.provider,
+          model: config.llm?.model,
+          messages: fresh,
+          categories: cats,
+          maxTokens: config.quick?.maxTokens,
+          timeoutMs: config.quick?.timeoutMs,
+          window: config.quick?.window,
+        });
+        log(
+          `[quick] ${q.verdict ?? '未知'}${q.category ? `/${q.category}` : ''}` +
+            `（${q.ms}ms，原始「${q.raw.replace(/\s+/g, ' ').trim().slice(0, 12)}」` +
+            `${q.error ? `，${q.error}` : ''}）`,
+        );
+
+        if (q.verdict === 'repetition') {
+          // 快问快答说「在复读」，但规则没抓到重复 —— 那就跟读触发句
+          const text = String(msg.text ?? '').trim();
+          if (text) {
+            await transport.sendText(msg.scope, msg.targetId, text);
+            st.lastSpokeAt = Date.now();
+            faults.recover('llm');
+            return { handled: true, why: '快问快答判为复读' };
+          }
+        }
+
+        if (q.verdict === 'sticker') {
+          // 分类已经选出来了。表情的**发图**部分还没实现（P1 / 005），
+          // 所以现在只把分类记进日志，然后落回正常回复 —— 不假装发了表情。
+          log(`[quick] 选中表情分类「${q.category}」，但表情系统未实现（P1），本轮改为正常回复`);
+        }
+      }
+    }
+
+    return { handled: false };
+  }
+
   async function getOrCreateAgent(bot, key) {
+    const { account } = bot;
     const sessionId = encodeSessionId(key, config.runtime?.sessionPrefix);
     const live = ctx.agents.get(sessionId);
     if (live) {
@@ -482,7 +682,7 @@ export function apply(ctx, rawConfig) {
   ctx.inject(['agentPresets'], (scoped) => {
     scoped.effect(() => {
       let disposers = [];
-      presetReady = registerAccountPresets(scoped.agentPresets, bots, config, log)
+      presetReady = registerAccountPresets(scoped.agentPresets, bots, config, log, faults)
         .then((r) => {
           for (const id of r.registered) registeredPresets.add(id);
           disposers = r.disposers ?? [];
@@ -594,6 +794,23 @@ export function apply(ctx, rawConfig) {
       `全局群 ${JSON.stringify(globalGroups)}，` +
       `紧急联络人 ${emergencyOn}，模式 ${config.runtime?.dryRun ? '演练' : '实际发送'}`,
   );
+
+  // 给测试用的内部句柄。
+  // 为什么返回而不是藏起来：曾因为 `getOrCreateAgent` 里漏解构 `account`
+  // 导致整条消息链路抛 ReferenceError，而单元测试完全测不到 ——
+  // 有了这个句柄，test/plugin-boot.test.mjs 能直接把创建 agent 的路径跑一遍。
+  return {
+    bots,
+    faults,
+    state,
+    internals: {
+      handleInbound,
+      getOrCreateAgent,
+      getAccountWorkspace,
+      takeIncrement,
+      registeredPresets,
+    },
+  };
 }
 
 /**

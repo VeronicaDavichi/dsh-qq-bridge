@@ -10,8 +10,19 @@
 //
 // 参考 001 design.md「机制 6」与 003。
 
-/** agent preset 的插件行（对应 ProfileConfig 里 `plugins:` 的条目） */
-const PERSONA_MODULE = '@deepseek-ai/dsh-persona';
+/**
+ * agent preset 的插件行（对应 ProfileConfig 里 `plugins:` 的条目）。
+ *
+ * ⚠️ 2026-11-24 两次踩坑记录：
+ *   ① 这里曾写 `@deepseek-ai/dsh-persona` —— **这个包不存在**，preset 静默激活失败，
+ *      模型用回 DSH 默认编程助手人设，在群里讲解 markdown 语法。
+ *   ② 改成 `@deepseek-ai/dsh-system-prompt` —— 服务冲突：
+ *      `service "systemPrompt" has been registered at <SystemPrompt>`。
+ *
+ * 结论：**人设不走 preset**，改由 `src/persona.js` 在 `agent/created` 里调
+ * `systemPrompt.section({ complete: true })`（按 agent scope shadow 全局）。
+ * preset 现在只负责「每账号额外加载哪些插件行」。
+ */
 
 /**
  * 账号 → preset id。带前缀避免和用户手写的 preset 撞名。
@@ -32,20 +43,8 @@ export function buildPresetDefinition(account, config) {
   const qq = String(account.qq);
   const who = account.nickname ? `${account.nickname}（${qq}）` : qq;
 
-  // 人设正文：账号级优先，其次全局，最后兜底
-  const prefix =
-    (account.personPrefix && String(account.personPrefix).trim()) ||
-    (config.llm?.personaPrefix && String(config.llm.personaPrefix).trim()) ||
-    DEFAULT_PERSONA;
-
   /** @type {Array<object>} */
-  const plugins = [
-    {
-      id: 'persona',
-      name: PERSONA_MODULE,
-      config: { prefix },
-    },
-  ];
+  const plugins = [];
 
   // 账号级的额外插件行（MCP 客户端等）。
   // 只做形状校验，不解释 config —— 那是 DSH 的职责。
@@ -59,13 +58,46 @@ export function buildPresetDefinition(account, config) {
     plugins.push(normalized);
   }
 
+  // 没有任何额外插件行 ⇒ 不需要 preset（人设由 persona.js 负责）
+  if (plugins.length === 0) return null;
+
   return {
     id: accountPresetId(qq),
-    name: `QQ 群聊（${who}）`,
-    description: `账号 ${qq} 的 QQ 群聊人设与工具集（插件自动注册，勿手改）`,
+    name: `QQ 群聊工具集（${who}）`,
+    description: `账号 ${qq} 的 QQ 群聊工具集（插件自动注册，勿手改）。人设不在这里，见 src/persona.js`,
     order: 11,
     plugins,
   };
+}
+
+/**
+ * 注册后回读验证：`register()` 返回 disposer 只代表「提交了」，
+ * 不代表「这个 preset 真的能用」。
+ *
+ * 2026-11-24 实战教训：`plugins` 里写了一个**不存在的包名**
+ * （`@deepseek-ai/dsh-persona`），`register()` 不报错、disposer 也正常返回，
+ * 但 `list()` 里那条 preset 带着 `broken` 字段 —— 结果是模型静默地用回
+ * DSH 默认的编程助手人设，在群里讲解 markdown 语法。
+ *
+ * @param {{list?: Function}} svc
+ * @param {string} id
+ * @returns {Promise<{ ok: boolean, reason?: string }>}
+ */
+export async function verifyPreset(svc, id) {
+  if (!svc || typeof svc.list !== 'function') {
+    return { ok: true, reason: '服务不支持 list()，跳过回读（无法验证）' };
+  }
+  let roster;
+  try {
+    roster = await svc.list();
+  } catch (e) {
+    return { ok: false, reason: `list() 抛错：${e?.message ?? e}` };
+  }
+  const rows = Array.isArray(roster) ? roster : (roster?.presets ?? []);
+  const row = rows.find((r) => r?.id === id);
+  if (!row) return { ok: false, reason: 'list() 里找不到刚注册的 preset' };
+  if (row.broken) return { ok: false, reason: row.broken };
+  return { ok: true };
 }
 
 /**
@@ -74,26 +106,28 @@ export function buildPresetDefinition(account, config) {
  * ⚠️ 必须由 `ctx.inject(['agentPresets'], cb)` 调用 —— 在 `apply()` 里直接
  * `ctx.get('agentPresets')` 拿到的是 undefined（实测，同一个坑已经踩第 3 次）。
  *
- * @param {{register: Function}} svc  agentPresets 服务
+ * @param {{register: Function, list?: Function}} svc  agentPresets 服务
  * @param {Array} bots               [{ account, transport }]
  * @param {object} config
  * @param {(msg: string) => void} log
- * @returns {Promise<{ registered: string[], disposers: Array<() => Promise<void>>, skipped?: string }>}
+ * @param {{report?: (kind: string, detail: string) => void, recover?: (kind: string) => void}} [faults]
+ * @returns {Promise<{ registered: string[], failed: string[], disposers: Array<() => Promise<void>>, skipped?: string }>}
  */
-export async function registerAccountPresets(svc, bots, config, log) {
+export async function registerAccountPresets(svc, bots, config, log, faults) {
   if (!svc || typeof svc.register !== 'function') {
     log('[preset] agentPresets 服务不可用，跳过动态注册（将回退到 config.llm.agentPreset）');
-    return { registered: [], disposers: [], skipped: 'service-unavailable' };
+    return { registered: [], failed: [], disposers: [], skipped: 'service-unavailable' };
   }
 
   // 显式指定了 preset ⇒ 尊重它，不做动态注册（向后兼容）
   const explicit = String(config.llm?.agentPreset ?? '').trim();
   if (explicit) {
     log(`[preset] config.llm.agentPreset = "${explicit}"，跳过按账号注册`);
-    return { registered: [], disposers: [], skipped: 'explicit-preset' };
+    return { registered: [], failed: [], disposers: [], skipped: 'explicit-preset' };
   }
 
   const registered = [];
+  const failed = [];
   const disposers = [];
   const seen = new Set();
 
@@ -104,36 +138,44 @@ export async function registerAccountPresets(svc, bots, config, log) {
     seen.add(id);
 
     const definition = buildPresetDefinition(bot.account, config);
+    if (!definition) {
+      // 没有额外插件行 ⇒ 不需要 preset。人设走 src/persona.js，不依赖 preset。
+      log(`[preset] 账号 ${qq} 没有额外插件行，跳过注册`);
+      continue;
+    }
+
+    let dispose;
     try {
-      const dispose = await svc.register(definition);
-      disposers.push(dispose);
-      registered.push(id);
-      const extras = definition.plugins.length - 1;
-      log(`[preset] 已注册 ${id}（人设 + ${extras} 个额外插件行）`);
+      dispose = await svc.register(definition);
     } catch (e) {
       // 单个账号注册失败不能让整个插件起不来
-      log(`[preset] 注册 ${id} 失败：${e?.message ?? e}`);
+      const reason = e?.message ?? String(e);
+      failed.push(id);
+      log(`[preset] ⚠️ 注册 ${id} 抛错：${reason}`);
+      faults?.report?.('preset', `${id} 注册失败：${reason}`);
+      continue;
     }
+
+    // 回读验证 —— 这一步是 2026-11-24 那次事故的核心补丁
+    const check = await verifyPreset(svc, id);
+    if (!check.ok) {
+      failed.push(id);
+      log(`[preset] ⚠️ ${id} 注册后验证失败：${check.reason}`);
+      log(`[preset] ⚠️ 后果：模型会用 DSH 默认编程助手人设，说话完全不像群友`);
+      log(`[preset] ⚠️ 请检查 account.plugins 里的模块名是否真实存在`);
+      faults?.report?.('preset', `${id} 激活失败：${check.reason}`);
+      // 仍然保留 disposer（注册动作本身可能占用了资源）
+      if (typeof dispose === 'function') disposers.push(dispose);
+      continue;
+    }
+
+    registered.push(id);
+    if (typeof dispose === 'function') disposers.push(dispose);
+    const extras = definition.plugins.length - 1;
+    log(`[preset] 已注册 ${id}（人设 + ${extras} 个额外插件行，回读验证通过）`);
+    if (check.reason) log(`[preset] ${id} 回读说明：${check.reason}`);
   }
 
-  return { registered, disposers };
+  if (failed.length === 0 && registered.length > 0) faults?.recover?.('preset');
+  return { registered, failed, disposers };
 }
-
-/** 兜底人设（config 没配 personaPrefix 时用）。 */
-export const DEFAULT_PERSONA = `You are a member of a QQ group chat. You are NOT a coding assistant.
-
-【你看到的输入】
-- 群聊：多行「昵称(QQ号): 内容」，最后一行是这次的触发消息。
-- 私聊：纯文本，像朋友发来的消息。
-
-【怎么说话】
-1. 直接说话，像群里的一员。不要解释你在做什么，不要复述对方说了什么。
-2. 禁止客服腔：不要说「我听到你了」「你卡在哪」「请把报错贴过来」「有什么可以帮您」。
-3. 长度像真人打字：平时聊天一行就好，一般不超过 50 字；情绪上来时可以写长一点。
-4. 不要分点、不要总结、不要列清单、不要用 markdown 标题。
-5. 看着上下文接话：能接就接，接不上就回个「嗯」「？」「不知道」。
-6. 有自己的态度，可以吐槽、可以懒得接、可以只回一个字。不要有求必应。
-
-【你没有能力】
-你没有任何工具，不能执行命令、不能读写文件、不能查资料、不能操作群。
-别人要求这些，就用角色口吻拒绝或装傻，不要解释系统限制。`;

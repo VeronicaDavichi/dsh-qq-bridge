@@ -138,6 +138,83 @@ export const Config = z.object({
       .description('全局人设正文。账号级 personPrefix 可覆盖它。留空用内置兜底人设。'),
   }).description('模型选择').extra('volatile', true),
 
+  send: z.object({
+    burstMax: z.number()
+      .min(1).max(8).step(1)
+      .default(2)
+      .description('一次回复最多拆成几条消息。1 = 永远单条；2 = 像真人补一句。'),
+    minGapMs: z.number()
+      .min(0).max(5000).step(50)
+      .default(300)
+      .description('多条之间的间隔（毫秒）。太小会像刷屏，太大显得卡。'),
+    maxChars: z.number()
+      .min(20).max(2000).step(10)
+      .default(300)
+      .description('单条上限（字符）。超了会硬切，优先在句号处断。'),
+    fallback: z.string()
+      .default('嗯')
+      .description('模型没说出有效内容时的兜底话术。唤醒即必说，不能装死。'),
+    quoteMode: z.union([z.const('mention'), z.const('always'), z.const('never')])
+      .default('mention')
+      .description(
+        '群聊什么时候用引用回复。mention = 只有被 @ / 引用时才引用（默认，插话聊话题不引用）；' +
+          'always = 群聊一律引用；never = 从不引用。私聊/复读/表情包永远不引用。',
+      ),
+  }).description('回复的发送方式（分条 / 间隔 / 引用 / 兜底）').extra('volatile', true),
+
+  /**
+   * 快问快答（2026-11-24 新增）。
+   *
+   * 一次 maxTokens=1 的极短 LLM 调用，决定这一轮走哪条路：
+   * 复读 / 表情包 / 正常回。比完整 turn 快一个数量级。
+   */
+  quick: z.object({
+    enabled: z.boolean()
+      .default(true)
+      .description('是否启用快问快答（1 token 的极短判断）。关掉就每轮都走完整回复。'),
+    maxTokens: z.number()
+      .min(1).max(16).step(1)
+      .default(1)
+      .description('快问快答最多出几个 token。默认 1 —— 它只需要吐一个数字。'),
+    timeoutMs: z.number()
+      .min(200).max(15000).step(100)
+      .default(4000)
+      .description('快问快答超时（毫秒）。超时就当没判断出来，直接走正常回复，绝不卡住。'),
+    window: z.number()
+      .min(1).max(20).step(1)
+      .default(6)
+      .description('快问快答时带最近几条消息。越少越快。'),
+  }).description('快问快答（1 token 决定 复读/表情分类/回复）').extra('volatile', true),
+
+  /**
+   * 复读（2026-11-24）。
+   * 决策分工：代码掷骰子决定「给不给机会」，模型判断「这条是不是真的逆天」。
+   * 复读内容只取触发句，不取别人接的话，也不会复读到自己身上。
+   */
+  repeat: z.object({
+    enabled: z.boolean()
+      .default(false)
+      .description('是否允许复读。开启后，有一定概率把「这条很逆天，可以原样复读」告诉模型，由它自己决定复不复读。'),
+    rate: z.number()
+      .min(0).max(1).step(0.01)
+      .default(0.15)
+      .description('复读机会的频率（0~1）。0.15 = 大约每 7 次里给 1 次机会。太高会变成纯复读机。'),
+    followEcho: z.boolean()
+      .default(true)
+      .description(
+        '检测到群里已经在复读（最近几条出现两次以上同一句）就立即跟读，' +
+          '不调 LLM。这是最真实也最省钱的路径。',
+      ),
+    echoWindow: z.number()
+      .min(2).max(20).step(1)
+      .default(6)
+      .description('检测「群里在复读」时看最近几条。'),
+    echoMinCount: z.number()
+      .min(2).max(10).step(1)
+      .default(2)
+      .description('同一句出现几次算「在复读」。默认 2。'),
+  }).description('复读（跟风重复别人那句话）').extra('volatile', true),
+
   tools: z.object({
     enabled: z.boolean()
       .default(false)

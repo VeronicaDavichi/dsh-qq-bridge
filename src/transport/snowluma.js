@@ -248,11 +248,30 @@ export class SnowLumaTransport {
   }
 
   /** @param {'group'|'private'} scope */
-  async sendText(scope, targetId, text) {
+  /**
+   * 发文本。
+   *
+   * @param {'group'|'private'} scope
+   * @param {string|number} targetId
+   * @param {string} text
+   * @param {object} [opts]
+   * @param {string|number} [opts.replyTo]  要引用的 message_id（OneBot v11）。
+   *   **只有群聊支持**：私聊引用没有意义，而且部分客户端渲染成奇怪的块。
+   *   传了但 scope 是 private ⇒ 自动忽略，不报错。
+   */
+  async sendText(scope, targetId, text, opts = {}) {
     const action = scope === 'group' ? 'send_group_msg' : 'send_private_msg';
+    /** @type {Array<object>} */
+    const segments = [];
+    const replyTo = opts.replyTo == null ? '' : String(opts.replyTo).trim();
+    if (replyTo && scope === 'group') {
+      segments.push({ type: 'reply', data: { id: replyTo } });
+    }
+    segments.push({ type: 'text', data: { text } });
+
     const params = scope === 'group'
-      ? { group_id: Number(targetId), message: [{ type: 'text', data: { text } }] }
-      : { user_id: Number(targetId), message: [{ type: 'text', data: { text } }] };
+      ? { group_id: Number(targetId), message: segments }
+      : { user_id: Number(targetId), message: segments };
     return this._call(action, params);
   }
 
