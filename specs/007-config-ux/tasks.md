@@ -14,28 +14,61 @@
 
 ## Phase 1: 字段人话化与降级（P0）
 
-- [ ] **Task 1.1** [REQ-1] 给所有 Config 字段补齐「人话四件套」
-  - 逐字段检查 `src/config.js`：中文标题已有，补「推荐值 + 影响提示」到 `.description()`
-  - 概率类统一写成百分比人话（`1%` 而不是 `0.01`）
-  - 危险字段补边界说明：`runtime.groupAllow`（留空 = 不接管任何群）、
-    `repeat.rate`（1.0 = 纯复读机）、`llm.agentPreset`（留空 = 自动注册）
-  - Test: `npm test` 全绿；新增 `test/config-describe.test.mjs` 断言每个字段的
-    `.description()` 非空且不含裸小数（用 `schemastery` 反射遍历所有字段）
+- [x] **Task 1.1** [REQ-1] 给所有 Config 字段补齐「人话四件套」
+  - 实现方式：`say(what, recommend, impact)` 统一拼成三行式，47 个叶子字段全部覆盖
+  - 概率类统一写成百分比人话（`0.01（即 1%）`），不再只给裸小数
+  - 危险字段补边界：`enabled` / `accounts` / `runtime.groupAllow` / `runtime.ownerQQ` /
+    `repeat.rate` / `sticker.visionModel` 都带 ⚠️ 或明确边界
+  - **顺手修掉两个真 bug**（逐字段检查时发现）：
+    ① **`send` 键重复定义** —— 第 119 行用 `Send` 常量、第 141 行又用内联对象，
+      后者把前者整个覆盖，`maxSendPerHour` 一直是死配置（已删除该字段）
+    ② **`llm.provider` 空串直传** —— 默认改成 `''`（跟 DSH 设置走）后，
+       快问快答那处没做 `|| undefined`，会让 `llm.stream` 找不到 adapter
+  - 新增 `sticker` 配置组（含 `visionProvider` / `visionModel`，为 REQ-10 铺路）
+  - Test: `test/config-describe.test.mjs` **28 passed**
+  - **测试有效性经黑盒验证**：注入违规后确实变红（第一次写成了 async 回调，
+    同步 `t()` 抓不到 → 假绿；已给 `t()` 加 thenable 检测防再犯）
   - Refs: REQ-1
 
-- [ ] **Task 1.2** [REQ-3] 配置非法时的降级
-  - 类型错 → 退回默认 + 标记字段路径；必填缺失 → 标记「未配置」；未知字段 → 保留
-  - 降级信息进日志 + `/qq-bridge/health`（**绝不发进 QQ 群**）
-  - Test: 新增 `test/config-degrade.test.mjs`：喂非法值不抛错、默认值生效、
-    降级项出现在 health 快照里
+- [x] **Task 1.2** [REQ-3] 配置非法时的降级
+  - 新增 `src/preflight.js`：纯函数 `preflight(config)` → `{ issues, blocked, summary }`
+  - **分工写清楚了**：类型错由 DSH 的 schemastery 拦在插件之前（实测它**抛错**，
+    不会静默回退）；这里只管「合法但不完整」—— schemastery 管不了的那类
+  - 9 类检查，每类都带「发生了什么 + 怎么修」：
+    ① 没有账号 ② 账号没填 QQ ③ **两个 tokenRef 填成同值**（SnowLuma 经典坑，代码主动检测）
+    ④ 两个明文 token 同值 ⑤ 一个 token 都没有 ⑥ 只配 HTTP（发得出收不到）
+    ⑦ 只配 WS（收得到发不出）⑧ **永不唤醒组合**（@ 关 + 概率 0 + 无关键词）
+    ⑨ burstMax 大 + 间隔小（像刷屏）
+  - 另有 3 条提示级：明文 token 泄露风险 / 强制指定 provider / 表情开着但没配标注模型
+  - `blocked: true` 时 apply() 提前退出，**不崩**
+  - 结果进 `/qq-bridge/health` 的 `config` 段（**只进日志和 HTTP，绝不发进 QQ 群**）
+  - Test: `test/preflight.test.mjs` **28 passed**
+  - **测试有效性经黑盒验证**：关掉「tokenRef 同值」检测后 2 条变红
+  - 真实运行验证：
+    - 日志 `[preflight] ℹ llm.provider：插件会强制用 hongwang / deepseek-flash，不跟 DSH 设置页走`
+    - 真实 HTTP 返回 `config: { issues: [...], blocked: false, summary: {error:0,warn:0,info:1} }`
   - Refs: REQ-3
 
-- [ ] **Task 1.3** [REQ-4] 错误消息三件套
-  - 新建 `src/errors.js`：`humanize(error)` 把技术错误映射成
-    `{ what, why, fix }` 三段
-  - 覆盖四条已知错误：`ECONNREFUSED` / `401` / `unknown entry id` / `SQLITE_CORRUPT`
-  - 未命中的错误走兜底文案（保留原始 message，方便排查）
-  - Test: `test/errors.test.mjs`：四条映射逐条断言三段都非空；未知错误走兜底且含原文
+- [x] **Task 1.3** [REQ-4] 错误消息三件套
+  - 新增 `src/errors.js`：`humanize(error)` → `{ what, why, fix, raw, code }`
+  - 10 条已知错误规则（顺序有意义，具体优先）：
+    `ECONNREFUSED` / `401` / `403` / `unknown entry id` / `SQLITE_CORRUPT` /
+    `code=1006` / `ETIMEDOUT` / `ENOTFOUND` / `LlmError 401` / `preset 失败`
+  - **401 的解释是关键**：不写「token 错了」，写「两个 token 填成了同一个」
+    —— 那才是本项目最高频的真实原因
+  - 兜底不猜原因，但把原文原样交出（方便贴给会看日志的人）
+  - **永不抛错**：normalize 覆盖 Error / 字符串 / `{error:}` / null / 数字 / 循环引用
+  - 接入 `faults.js`：`report(kind, detail, error?)` 第三参数可选；
+    命中已知错误时算 `hint` 存进快照，并在日志/通知里补「为什么 + 怎么修」
+  - `transport.lastCloseCode` 记录 WS 关闭码，让 detail 带上 `code=1006`
+    （纯文字「未连接」humanize 认不出来，用户就拿不到修复建议）
+  - Test: `test/errors.test.mjs` **27 passed**
+  - **测试有效性经黑盒验证**：抹掉 401 的真因 + 把 fix 改成「请联系管理员」后 5 条变红
+  - 真实运行验证（日志）：
+    ```
+    [fault] SnowLuma 连接 故障：2751722562 的 WS 未连接（code=1006），重连中
+    [fault] SnowLuma 连接 提示：WebSocket 握手失败 —— ① 先查 wsTokenRef 指向的值是不是 WS 那个 token
+    ```
   - Refs: REQ-4
 
 ## Phase 2: 插件详情页配置区 + 侧栏状态（P0）
@@ -249,15 +282,17 @@
 
 ## Phase 8: E2E 汇总
 
-- [ ] **Task 8.1** [REQ-6, REQ-7, REQ-8, REQ-9] `e2e/qq-bridge-config.spec.ts`
+- [ ] **Task 8.1** [REQ-1, REQ-2, REQ-6, REQ-7, REQ-8, REQ-9] `e2e/qq-bridge-config.spec.ts`
   - 场景：插件详情页出现配置区 → 改 `wake.probability` → 保存 → 重载后值保留
+  - 场景：**每个可见字段都有非空说明文字**（REQ-1 人话四件套）
+  - 场景：概率字段是滑块不是裸数字；拖动后底层值实时变化；布尔字段是开关（REQ-2）
   - 场景：**设置面板左侧导航里没有「QQ 桥接」**（REQ-9 的负向断言）
-  - 场景：侧栏 🐟 点开浮层 → 按 Esc 关闭 → 再点开 → 点遮罩关闭
-  - 场景：浮层里**没有** `input` / `select` / `textarea`（只读断言）
-  - 场景：QQ 会话有「配置」标签、普通会话没有
-  - 场景：点「重启桥接」→ `/qq-bridge/status` 的 `connected` 变 true
-  - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（≥6 passed）
-  - Refs: REQ-6, REQ-7, REQ-8, REQ-9
+  - 场景：侧栏 🐟 点开浮层 → 按 Esc 关闭 → 再点开 → 点遮罩关闭（REQ-9）
+  - 场景：浮层里**没有** `input` / `select` / `textarea`（只读断言，REQ-9）
+  - 场景：QQ 会话有「配置」标签、普通会话没有（REQ-7）
+  - 场景：点「重启桥接」→ `/qq-bridge/status` 的 `connected` 变 true（REQ-8）
+  - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（≥8 passed）
+  - Refs: REQ-1, REQ-2, REQ-6, REQ-7, REQ-8, REQ-9
 
 - [ ] **Task 8.2** [REQ-5] `e2e/qq-bridge-wizard.spec.ts`
   - 场景：未配置状态 → 打开配置页自动进入向导 → 走完 5 步 → 生成可用的配置

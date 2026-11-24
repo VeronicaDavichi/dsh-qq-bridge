@@ -47,6 +47,9 @@ tags:
 |------|---------|---------------|
 | docs/db-schema/README.md | 数据归属三分（DSH / 插件 SQLite / 凭据） | REQ-7 的 `session_config` 表设计 |
 | docs/standards/data.md | SQLite 约定、Unix ms 存时间、**刻意不落盘的运行态** | design.md 数据模型 |
+| docs/sticker-review/manifest.json | **16 条真实表情**（含 43 字节空白图 `02.gif`）；字段 `n/i/desc/localNote/ok/file/bytes/ct` | REQ-10「重建描述」的实测基准；`note_source` 迁移的样本 |
+| docs/sticker-review/*.gif,*.png,*.jpg | 16 张表情原图 + `grid.png`/`grid-verdict.png` 标注网格 | 视觉模型批量识别的输入样本；验证「空白图不是坏图」 |
+| docs/sticker-review/make_grid.py · make_verdict.py | 生成对照网格的脚本 | 视觉能力探测成功后复现标注效果 |
 
 ### 0.3 API 契约
 
@@ -63,11 +66,19 @@ tags:
 | docs/standards/integration.md | `volatile` 必须 `unwrap()` 且不能嵌套；服务就绪时序用 `ctx.inject` | REQ-1/2/3 的实现地基 |
 | docs/standards/operations.md | 故障五级 + 排查五步 + 发布清单 | REQ-4 错误消息分级 |
 
-### 0.5 参考资料（空项如实标注）
+### 0.5 实测记录（probe-logs）
+
+| 文件 | 内容要点 | 本 Spec 使用方式 |
+|------|---------|---------------|
+| docs/probe-logs/probe-tools*.log | 宿主工具数量实测（全局 212 / QQ 会话 205） | REQ-6「不手写字段列表」的依据 |
+| docs/probe-logs/probe-empty.log · probe-result*.log | 空会话 / 系统提示注入的探测结果 | REQ-9 浮层只读渲染的时序参考 |
+
+### 0.6 参考资料（空项如实标注）
 
 | 文件 | 内容要点 | 本 Spec 使用方式 |
 |------|---------|---------------|
 | docs/references/README.md | 外部依赖表（SnowLuma / OneBot / DSH 源码） | 向导第①步「自动发现」的依据 |
+| docs/sticker-scene-labels.md | 16 张表情的场景标注（七类 `典孝急乐绷麻草`） | REQ-10「重建分类」的词典基准 |
 | （无）UI 原型 / 设计稿 | —— | **不适用视觉对照规则** |
 
 ## Requirements

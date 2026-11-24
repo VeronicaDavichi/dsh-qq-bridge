@@ -1,54 +1,66 @@
-spec(007): 表情标注模型改为用户独立选择
+feat(007): Phase 1 完成 —— 字段人话化 / 配置降级 / 错误三件套
 
-按主人 2026-11-24 的要求：跑表情初始化的模型让用户自己选，
-选到没有视觉能力的就不重构。
+3/28 任务。测试 402 → 485 用例（+83），全绿。
 
-## 为什么单独选
+## Task 1.1 字段「人话四件套」(REQ-1)
 
-表情标注和聊天是两件事：
-  聊天   要快、要便宜、要有人味 → 可能是 text-only 小模型
-  表情   要能看图、量大、一次性 → 可以单独挑个视觉模型
+新增 say(what, recommend, impact) 统一拼三行式，47 个叶子字段全覆盖：
+  一句话说明 / 推荐：xxx / 影响：xxx
 
-新增配置（sticker 组）：
-  visionProvider  留空 = 继承 llm.provider
-  visionModel     留空 = 继承 llm.model
+顺手修掉两个真 bug：
+  ① send 键重复定义 —— 第 119 行用 Send 常量、第 141 行又用内联对象，
+     后者把前者整个覆盖，maxSendPerHour 一直是死配置（已删除该字段）
+  ② llm.provider 空串直传 —— 默认改成 ''（跟 DSH 设置走）后，
+     快问快答那处没做 || undefined，会让 llm.stream 找不到 adapter
 
-留空就回退，保持「不配也能跑」。
+新增 sticker 配置组（含 visionProvider / visionModel，为 REQ-10 铺路）。
+概率类统一写成「0.01（即 1%）」，不再只给裸小数。
 
-## UI 让用户选的时候就知道结果
+## Task 1.2 配置降级 (REQ-3)
 
-这不是隐藏的技术细节，而是「选了没视觉的模型 = 你决定不重构」这个决策本身：
+新增 src/preflight.js：纯函数，管「合法但不完整」的配置。
+分工写清：类型错由 DSH 的 schemastery 拦在插件之前（实测它抛错、不静默回退），
+这里只管 schemastery 管不了的组合问题。
 
-  表情标注模型  [ DeepSeek-V4.1-Flash · 支持图片 ▾ ]
-                  ├ DeepSeek-V4.1-Flash · 支持图片
-                  ├ DeepSeek-V4-Pro     · 不支持图片
-                  └ （留空 = 用聊天模型）
+9 类检查，每类带「发生了什么 + 怎么修」：
+  没有账号 / 账号没填 QQ / 两个 tokenRef 填成同值（SnowLuma 经典坑，代码主动检测）/
+  两个明文 token 同值 / 一个 token 都没有 / 只配 HTTP（发得出收不到）/
+  只配 WS（收得到发不出）/ 永不唤醒组合 / burstMax 大 + 间隔小
 
-选项后缀来自 llm.listModels() 的 inputModalities。
-选到「不支持图片」的，下面就不出现重建按钮 —— 用户自己的决定，不需要再报错。
+blocked 时 apply() 提前退出不崩。结果进 /qq-bridge/health 的 config 段
+（只进日志和 HTTP，绝不发进 QQ 群）。
 
-模型列表拉取失败时退化成可手填的输入框，不锁死。
+## Task 1.3 错误三件套 (REQ-4)
 
-## 探测仍是两条硬条件
+新增 src/errors.js：humanize(error) → { what, why, fix, raw, code }
+10 条规则，其中 401 的解释是关键：不写「token 错了」，写「两个 token 填成了同一个」
+—— 那才是本项目最高频的真实原因。
 
-canSee（配置指定的模型 inputModalities 含 image）
-  && Boolean(ctx.get('attachments'))（有地方存图）
-缺一 dsh-llm-deepseek 就抛 UNSUPPORTED_CONTENT（lib/index.js:1490）。
+永不抛错：覆盖 Error / 字符串 / {error:} / null / 数字 / 循环引用。
+接入 faults.js：report(kind, detail, error?) 第三参数可选，
+命中已知错误时算 hint 存进快照，日志/通知里补「为什么 + 怎么修」。
+transport.lastCloseCode 记录关闭码，让 detail 带上 code=1006
+（纯文字「未连接」humanize 认不出来）。
 
-四种状态四种 UI：
-  ready                    显示按钮 + 二次确认勾选
-  模型无视觉               隐藏 + 灰字「当前模型不支持图片」
-  有视觉但无附件服务       隐藏 + 灰字「图片存储不可用」
-  探测失败                 隐藏 + 手动覆盖开关（默认关）
+## 三次黑盒验证（防假绿）
 
-## 文档变化
+三个新测试文件都做了「注入违规 → 确认变红 → 恢复」的验证：
+  config-describe: 注入裸传 provider → 1 条变红
+  preflight:       关掉 tokenRef 同值检测 → 2 条变红
+  errors:          抹掉 401 真因 + fix 改废话 → 5 条变红
 
-requirements.md 331 → 346（REQ-10 从 12 条扩到 16 条，新增 4 条关于模型选择）
-design.md       302 → 339（视觉探测那节重写，加「⓪ 先选专门的表情标注模型」）
-tasks.md        267 → 295（Phase 5 从 6 个任务扩到 7 个，
-                          新增 Task 5.1 建 sticker 配置组）
+过程中抓到一个测试框架级隐患：config-describe 的 t() 不 await 异步回调，
+一条 async 断言全程没执行却仍显示 28 pass。已给该文件的 t() 加 thenable 检测。
 
-Task 5.5 probeVision 现在签名改成接收整个 config，内部处理留空回退；
-新增 listVisionModels() 给前端下拉用（每项带 canSeeImage）。
+## 真机验证
 
-E2E 场景改为：选不支持图片的模型 → 重建按钮**不存在**（不是 disabled，是不渲染）。
+preflight 日志：
+  [preflight] ℹ llm.provider：插件会强制用 hongwang / deepseek-flash，不跟 DSH 设置页走
+  [preflight] 配置检查通过
+
+health HTTP 返回 config 段：
+  config: { issues: [...], blocked: false, summary: {error:0,warn:0,info:1} }
+
+错误人话化（真机日志）：
+  [fault] SnowLuma 连接 故障：2751722562 的 WS 未连接（code=1006），重连中
+  [fault] SnowLuma 连接 提示：WebSocket 握手失败 —— ① 先查 wsTokenRef 指向的值是不是 WS 那个 token

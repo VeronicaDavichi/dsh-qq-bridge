@@ -7,6 +7,10 @@
 //
 // 「Agent 内报错」的落点：插件日志 + 健康快照。**不写 session 事件**
 // （会进模型上下文、涨 token、可能被复述出去）。
+//
+// 2026-11-24（007 REQ-4）：detail 是给写代码的人看的，`hint` 是给用户看的三件套。
+// 两者都保留 —— 排查的人需要原始信息，用户需要人话。
+import { humanize } from './errors.js';
 
 /**
  * 故障种类注册表。
@@ -59,8 +63,14 @@ export class FaultReporter {
     return KINDS[kind] ?? { label: kind, impact: '', notify: false };
   }
 
-  /** 记一次故障。只在「从 ok 变 down」时通知，避免刷屏。 */
-  report(kind, detail) {
+  /**
+   * 记一次故障。只在「从 ok 变 down」时通知，避免刷屏。
+   *
+   * @param {string} kind
+   * @param {string} detail  技术细节（给排查的人看）
+   * @param {unknown} [error] 原始错误对象；给了就额外算一份人话三件套（给用户看）
+   */
+  report(kind, detail, error) {
     const spec = this.spec(kind);
     const st = this.states.get(kind) ?? { status: 'ok', since: 0, detail: '', lastNotifyAt: 0 };
     const wasOk = st.status === 'ok';
@@ -68,9 +78,16 @@ export class FaultReporter {
     st.status = 'down';
     if (wasOk || !st.since) st.since = Date.now();
     st.detail = String(detail ?? '');
+    // 有原始错误时给人话；没有就把 detail 本身交给 humanize 试一下
+    // （很多调用点传的 detail 已经是 `401 Unauthorized` 这种原文）
+    st.hint = humanize(error ?? st.detail);
     this.states.set(kind, st);
 
     this.log(`[fault] ${spec.label} 故障：${st.detail}`);
+    if (st.hint.code !== 'unknown') {
+      // 命中了已知错误才额外打一条人话，避免日志被「没见过」刷满
+      this.log(`[fault] ${spec.label} 提示：${st.hint.what} —— ${st.hint.fix.split('\n')[0]}`);
+    }
     this._pushHistory('down', kind, st.detail);
 
     if (wasOk && spec.notify && this.notifyKinds.has(kind)) {
@@ -102,11 +119,13 @@ export class FaultReporter {
     if (this.history.length > 10) this.history.length = 10;
   }
 
-  /** 健康快照：给未来的配置页 / 诊断命令用 */
+  /** 健康快照：给配置页 / 诊断命令用 */
   snapshot() {
     const states = {};
     for (const [k, v] of this.states) {
       states[k] = { status: v.status, detail: v.detail, since: v.since };
+      // 只在真的要给人看的时候带上（未知错误不必，免得快照臃肿）
+      if (v.hint && v.hint.code !== 'unknown') states[k].hint = v.hint;
     }
     return { states, history: [...this.history] };
   }
@@ -142,12 +161,18 @@ export class FaultReporter {
     if (!this._canNotify()) return;
     if (this._throttled(kind)) return;
 
-    const text = [
+    const lines = [
       `[dsh-qq-bridge] ${spec.label} 故障`,
       `影响：${spec.impact}`,
       `详情：${st.detail || '（无）'}`,
-      `时间：${new Date().toLocaleString()}`,
-    ].join('\n');
+    ];
+    // 命中已知错误时补上人话 —— 收到通知的人多半不是开发者
+    if (st.hint && st.hint.code !== 'unknown') {
+      lines.push(`为什么：${st.hint.why}`);
+      lines.push(`怎么修：${st.hint.fix}`);
+    }
+    lines.push(`时间：${new Date().toLocaleString()}`);
+    const text = lines.join('\n');
 
     try {
       await this.transport.sendText('private', this.contactQQ, text);

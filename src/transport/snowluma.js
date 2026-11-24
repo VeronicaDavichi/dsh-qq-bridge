@@ -41,6 +41,8 @@ export class SnowLumaTransport {
     this._handlers = new Set();
     this._onStatus = null;
     this._healthTimer = null;
+    /** 最近一次 WS 关闭码（0 = 还没关过）。上层用它给人话提示（007 REQ-4）。 */
+    this.lastCloseCode = 0;
   }
 
   get connected() {
@@ -189,6 +191,8 @@ export class SnowLumaTransport {
 
     ws.addEventListener('close', (ev) => {
       if (this._closed) return;
+      // 记下关闭码：上层上报故障时要靠它给出人话提示（1006 = token 或端口问题）
+      this.lastCloseCode = ev?.code ?? 0;
       this.log(`[transport] WS 断开（code=${ev?.code}），${Math.round(this._reconnectDelay / 1000)}s 后重连`);
       this._status();
       this._scheduleReconnect();

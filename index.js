@@ -29,6 +29,7 @@ import {
 } from './src/repeat.js';
 import { shouldQuoteReply } from './src/quote.js';
 import { quickDecide } from './src/quick.js';
+import { preflight, logPreflight } from './src/preflight.js';
 import { stickerCategoriesFor } from './src/stickers.js';
 import { mountRoutes } from './src/web-routes.js';
 import path from 'node:path';
@@ -71,6 +72,16 @@ export function apply(ctx, rawConfig) {
     return;
   }
 
+  // 配置预检（007 REQ-3）：抓「合法但不完整」的配置。
+  // 类型错由 DSH 的 schemastery 拦在插件之前，这里管的是
+  // 「字段类型都对，但组合起来就是跑不起来 / 不是你要的」。
+  const pre = preflight(config);
+  logPreflight(pre, log);
+  if (pre.blocked) {
+    log('[preflight] 有错误级问题，按当前配置无法工作，退出（配置页/健康页可见详情）');
+    return;
+  }
+
   const accountList = (config.accounts ?? []).filter((a) => a?.qq);
   if (accountList.length === 0) {
     log('没有配置账号（accounts[].qq 全为空），退出');
@@ -109,7 +120,14 @@ export function apply(ctx, rawConfig) {
     // 连接状态变化 → 故障/恢复（多账号时任一不健康就报）
     transport.onStatus(({ connected, good }) => {
       if (!connected) {
-        faults.report('snowluma', `${account.qq} 的 WS 未连接，重连中`);
+        // 带上关闭码：1006 = 握手被拒（多半是 token 或端口），
+        // 纯文字「未连接」humanize 认不出来，用户就得不到修复建议。
+        const code = transport.lastCloseCode || 0;
+        faults.report(
+          'snowluma',
+          `${account.qq} 的 WS 未连接（code=${code || '未知'}），重连中`,
+          code ? `code=${code}` : undefined,
+        );
         return;
       }
       if (good === false) {
@@ -494,7 +512,8 @@ export function apply(ctx, rawConfig) {
 
       // 只在「疑似 LLM 通路故障」时上报 —— 单条消息发送失败不算系统故障
       if (/turn 超时|llm|model|模型|provider/i.test(detail)) {
-        faults.report('llm', `${key}: ${detail}`);
+        // 第三个参数把原始错误交出去，faults 内部会算人话三件套（007 REQ-4）
+        faults.report('llm', `${key}: ${detail}`, e);
         // 009：会话名加 ⚠️ 前缀（主人扫一眼就能发现这个群出问题）
         if (session) getTitles()?.setWarn(session, true);
       }
@@ -552,8 +571,10 @@ export function apply(ctx, rawConfig) {
 
         const q = await quickDecide({
           stream: (o) => llm.stream(o),
-          provider: config.llm?.provider,
-          model: config.llm?.model,
+          // 与 agentOptions 保持一致：留空要转 undefined，让 DSH 用默认路由。
+          // 传空字符串会让 llm.stream 找不到 adapter（直接抛错）。
+          provider: config.llm?.provider || undefined,
+          model: config.llm?.model || undefined,
           messages: fresh,
           categories: cats,
           maxTokens: config.quick?.maxTokens,
@@ -749,7 +770,9 @@ export function apply(ctx, rawConfig) {
   ctx.inject(['webServer'], (scoped) => {
     scoped.effect(() => {
       const disposers = mountRoutes(scoped.webServer, {
-        health: () => faults.snapshot(),
+        // 健康快照 = 故障视图 + 配置预检（REQ-3：降级信息要能被看到，
+        // 但绝不发进 QQ 群 —— 这里是 HTTP 只读路由，群里看不到）
+        health: () => ({ ...faults.snapshot(), config: pre }),
         status: statusProvider,
         log,
       });
@@ -776,7 +799,10 @@ export function apply(ctx, rawConfig) {
       cookieDays: config.server?.cookieDays ?? 30,
       log,
     });
-    bridgeServer.setProviders({ health: () => faults.snapshot(), status: statusProvider });
+    bridgeServer.setProviders({
+      health: () => ({ ...faults.snapshot(), config: pre }),
+      status: statusProvider,
+    });
     ctx.effect(() => {
       bridgeServer.start().catch((e) => {
         log(`[server] 启动失败（不影响桥接）：${e?.message ?? e}`);
