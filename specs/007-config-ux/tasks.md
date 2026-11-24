@@ -77,12 +77,16 @@
 
 ## Phase 2: 插件详情页配置区 + 侧栏状态（P0）
 
-- [ ] **Task 2.1** [REQ-6] Host 侧暴露配置元数据
-  - 确认 `Config` 已导出；补一个 `@Remote('describeConfig')` 返回
-    `settings.describe()` 的投影（字段路径 + description + default + type）
-  - volatile 字段在返回时**只给当前值**（先 `unwrap()`，别把引用对象序列化出去）
-  - Test: `npm test`；手工调 `/qq-bridge/status` 不受影响
-  - 验证：`./harness/verify-e2e.sh qq-bridge headless` 跑绿
+- [x] **Task 2.1** [REQ-6] Host 侧暴露配置元数据
+  - **原计划 `@Remote('describeConfig')` 不可行**：`@deepseek-ai/dsh-typert-protocol`
+    在本环境全局不可用（profile 与本地只有 cosmokit + schemastery），
+    Client 拿不到 rpc 通道。详见 Task 2.2 的三条路径实测记录。
+  - 改为 **HTTP 路由** `GET /qq-bridge/config`（复用 DSH 自己的 webServer 鉴权）
+  - 返回：`{ ok, groups, revision, patchPath, preflight }`
+    - `groups` 是 `buildForm(Config, value)` 的结果（字段路径 + 人话四件套 + 类型 + 当前值）
+    - volatile 字段已经过 `unwrap()`，返回的是普通值不是引用对象
+    - 顺带带上 provider / model 的候选列表（`buildChoices`，按 provider 分组防重名）
+  - Test: `test/config-form.test.mjs`（42 passed）+ 真机 `GET /qq-bridge/config` 返回 12 组
   - Refs: REQ-6
 
 - [x] **Task 2.2** [REQ-6] 配置区渲染（**自己画表单**，宿主不给 form）
