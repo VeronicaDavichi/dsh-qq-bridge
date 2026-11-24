@@ -30,20 +30,3 @@ export function evaluateWake(msg, cfg, state) {
 
   return null;
 }
-
-/** 白名单：只接管明确允许的群（安全默认） */
-export function isAllowed(msg, cfg) {
-  if (msg.scope === 'private') {
-    const allow = cfg.runtime?.groupAllow ?? [];
-    // 私聊先不做白名单（P0），但主人 QQ 始终允许
-    return msg.senderId === String(cfg.runtime?.ownerQQ ?? '') || allow.includes(msg.targetId) || true;
-  }
-  const allow = cfg.runtime?.groupAllow ?? [];
-  if (allow.length === 0) return false; // 留空 = 一个群都不接管
-  return allow.includes(String(msg.targetId));
-}
-
-/** 会话 key：group:群号 / private:QQ号 */
-export function sessionKey(msg) {
-  return `${msg.scope}:${msg.targetId}`;
-}

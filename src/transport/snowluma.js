@@ -1,7 +1,10 @@
 // 薄 Transport 接口 + SnowLuma 实现（006 的 P0：业务代码不直接碰连接层）。
 //
-// P0 只需要：连上、收消息、发文本。表情/拍一拍等能力先按「SnowLuma 支持」写死，
-// 不搞 capability 分支 —— 等真要迁 QQ Bot API 时再加。
+// ⚠️ SnowLuma 给 HTTP 和 WS **各发一个不同的 token**：
+// - httpToken → POST /send_group_msg 等（发消息）
+// - wsToken   → 连 :3001 的 WebSocket 握手（收消息）
+// 早期版本靠 homeDir 扫 config/onebot_*.json 自动发现 wsToken，
+// 但那个设计极易误解（填错目录就静默失败）。已改成显式配置。
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -19,21 +22,53 @@ import path from 'node:path';
  */
 
 export class SnowLumaTransport {
-  /** @param {{wsUrl:string,httpUrl:string,accessToken:string,homeDir:string,selfId?:string}} opts */
+  /**
+   * @param {object} opts
+   * @param {string} opts.wsUrl
+   * @param {string} opts.httpUrl
+   * @param {string} opts.httpToken   发消息用
+   * @param {string} opts.wsToken     收消息用（WS 握手）
+   * @param {string} [opts.selfId]    机器人自己的 QQ 号（用于识别 @ 自己）
+   */
   constructor(opts, log) {
     this.opts = opts;
     this.log = log;
     this.ws = null;
-    this.selfId = opts.selfId ?? '';
+    this.selfId = String(opts.selfId ?? '');
     this._closed = false;
     this._reconnectDelay = 1000;
     this._reconnectTimer = null;
     this._handlers = new Set();
     this._onStatus = null;
+    this._healthTimer = null;
   }
 
   get connected() {
     return this.ws !== null && this.ws.readyState === 1;
+  }
+
+  /**
+   * 取 WS token。优先用外部注入的异步解析器（Task 4.5：走 ctx.credentials），
+   * 否则回落到配置里的明文字段。
+   */
+  async _wsToken() {
+    if (typeof this.opts.getWsToken === 'function') {
+      const t = await this.opts.getWsToken();
+      return String(t ?? '');
+    }
+    return String(this.opts.wsToken ?? '');
+  }
+
+  /**
+   * 取 HTTP token。**每次调用都重新解析**，不缓存 ——
+   * 这样改了凭证不必重启就能作用于下一次请求（DSH credentials 的契约）。
+   */
+  async _httpToken() {
+    if (typeof this.opts.getHttpToken === 'function') {
+      const t = await this.opts.getHttpToken();
+      return String(t ?? '');
+    }
+    return String(this.opts.httpToken ?? '');
   }
 
   onMessage(handler) {
@@ -45,48 +80,6 @@ export class SnowLumaTransport {
     this._onStatus = handler;
   }
 
-  /**
-   * 从 SnowLuma 的 homeDir/config/onebot_<qq>.json 里读 WS token。
-   *
-   * 这是旧版的教训：`homeDir` 填错目录 ⇒ 扫不到 config ⇒ token 永远拿不到。
-   *
-   * ⚠️ 结构有两种，都要兼容（2026-11-23 实测）：
-   *   新版：{ networks: { wsServers: [{ accessToken }] } }
-   *   旧版：{ wsServers: [{ accessToken }] }
-   * 只读旧结构会拿不到 token ⇒ WS 握手 1006。
-   */
-  static discoverWsToken(homeDir, log) {
-    if (!homeDir) return null;
-    try {
-      const dir = path.join(homeDir, 'config');
-      if (!fs.existsSync(dir)) {
-        log?.(`[transport] homeDir 下没有 config 目录：${dir}`);
-        return null;
-      }
-      for (const name of fs.readdirSync(dir)) {
-        if (!name.startsWith('onebot_') || !name.endsWith('.json')) continue;
-        try {
-          const cfg = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
-          const token =
-            cfg?.networks?.wsServers?.[0]?.accessToken ??
-            cfg?.wsServers?.[0]?.accessToken;
-          if (token) {
-            // 账号优先从文件名解析（onebot_<qq>.json），比配置字段可靠
-            const qq = name.replace(/^onebot_/, '').replace(/\.json$/, '');
-            log?.(`[transport] 从 ${name} 发现 WS token（账号 ${qq}）`);
-            return { token, qq, nickname: cfg?.nickname ?? '' };
-          }
-        } catch {
-          /* 单个文件坏了不影响其它 */
-        }
-      }
-      log?.('[transport] config 目录里没找到可用的 WS token');
-    } catch (e) {
-      log?.(`[transport] 读 homeDir 失败：${e?.message ?? e}`);
-    }
-    return null;
-  }
-
   _status() {
     this._onStatus?.({ connected: this.connected, reconnectDelay: this._reconnectDelay });
   }
@@ -96,17 +89,69 @@ export class SnowLumaTransport {
     await this._connectOnce();
   }
 
+  /**
+   * 账号健康检查。
+   *
+   * ⚠️ 实测的坑（2026-11-24）：OneBot 的 `online` 和 `good` 是两件事。
+   * - `online: true` 只表示登录着、能调 HTTP API
+   * - `good: false` 表示**收不到任何消息**（QQ 客户端 hook 断了）
+   *
+   * 而 SnowLuma 的 hook 是**一次性**的：启动时握手失败就不重试，
+   * 3000/3001 根本不会起来。所以「进程活着 + online=true」完全可能是坏的。
+   *
+   * @returns {Promise<{online: boolean, good: boolean} | null>}
+   */
+  async getStatus() {
+    try {
+      const r = await this._call('get_status', {});
+      const d = r?.data ?? {};
+      return { online: d.online === true, good: d.good === true };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 启动健康轮询：good=false 时上报，恢复时消除 */
+  startHealthMonitor(intervalMs = 60000) {
+    if (this._healthTimer) return;
+    const check = async () => {
+      if (this._closed) return;
+      if (!this.connected) return; // 连接本身断了，由 onStatus 处理
+      const st = await this.getStatus();
+      if (!st) return;
+      this._onStatus?.({
+        connected: true,
+        good: st.good,
+        reason: st.good ? 'healthy' : 'account-not-good',
+      });
+    };
+    this._healthTimer = setInterval(check, intervalMs);
+    this._healthTimer.unref?.();
+  }
+
+  stopHealthMonitor() {
+    if (this._healthTimer) {
+      clearInterval(this._healthTimer);
+      this._healthTimer = null;
+    }
+  }
+
   async _connectOnce() {
     if (this._closed) return;
-
-    // WS token 优先用自动发现的（SnowLuma 里 HTTP/WS 是两个 token，这里要 WS 那个）
-    const discovered = SnowLumaTransport.discoverWsToken(this.opts.homeDir, this.log);
-    const token = discovered?.token || this.opts.accessToken;
-    if (discovered?.qq) this.selfId = String(discovered.qq);
 
     if (typeof WebSocket === 'undefined') {
       this.log('[transport] 当前 Node 没有全局 WebSocket（需要 >= 22）');
       return;
+    }
+
+    const token = await this._wsToken();
+    if (!token) {
+      // 区分「没配」和「配了但暂时取不到」（凭证服务未就绪时的正常现象）
+      if (this.opts.wsConfigured === false) {
+        this.log('[transport] ⚠️ 没配 wsToken —— 握手大概率被拒（1006）。wsToken 在 wsServers[].accessToken 里，别和 httpToken 填混。');
+      } else {
+        this.log('[transport] wsToken 暂时取不到（凭证服务可能未就绪），重连会重试');
+      }
     }
 
     this.log(`[transport] 连接 ${this.opts.wsUrl} …`);
@@ -185,7 +230,9 @@ export class SnowLumaTransport {
   async _call(action, params) {
     const url = `${this.opts.httpUrl.replace(/\/+$/, '')}/${action}`;
     const headers = { 'content-type': 'application/json' };
-    if (this.opts.accessToken) headers.authorization = `Bearer ${this.opts.accessToken}`;
+    // 每次调用重新取 token（credentials 契约：不跨操作缓存）
+    const token = await this._httpToken();
+    if (token) headers.authorization = `Bearer ${token}`;
     const res = await fetch(url, {
       method: 'POST',
       headers,

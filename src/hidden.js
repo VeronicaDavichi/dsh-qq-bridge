@@ -63,16 +63,52 @@ export function injectHiddenContext(session, text) {
   );
 }
 
-/** 隐藏层内容：这次要模型「看到」的聊天记录 */
-export function buildHiddenContext(msg) {
+/**
+ * 可见层内容：屏幕上显示的东西。
+ *
+ * 格式契约（2026-11-24 定稿）：
+ * - **私聊**：只显示原文（`啊啊啊啊`），不要任何前缀
+ * - **群聊**：自上次触发以来的**全部新消息**，最后一条用**空行**与历史分隔
+ *   ```
+ *   张三(123): 你好
+ *   李四(456): 在吗
+ *
+ *   王五(789)：这次的消息
+ *   ```
+ *
+ * 为什么用空行而不是加粗：DSH 的 user message **不渲染 Markdown**，
+ * `**...**` 会显示成字面量星号。空行是唯一不依赖渲染的分隔手段。
+ *
+ * @param {object} msg        当前消息
+ * @param {Array} increment   「上次触发之后 → 现在」的消息，最后一条是当前这条
+ * @param {number} maxLines   最多显示几行（超出只保留最新的）
+ */
+export function buildVisibleMessage(msg, increment = [], maxLines = 10) {
+  // 私聊：干净原文
+  if (msg.scope === 'private') return msg.text;
+
   const who = msg.senderName || msg.senderId;
-  return `【群聊记录】${who}：${msg.text}`;
+
+  // increment 的最后一条就是当前消息 —— 它单独成段，前面用普通行
+  const prior = increment.length > 0 ? increment.slice(0, -1) : [];
+  const shown = prior.slice(-Math.max(1, maxLines - 1));
+
+  const history = shown.map((m) => `${m.name || m.id}(${m.id}): ${m.text}`);
+  const current = `${who}(${msg.senderId})：${msg.text}`;
+
+  return history.length > 0 ? `${history.join('\n')}\n\n${current}` : current;
 }
 
-/** 可见层内容：屏幕上能看到的触发句（短） */
-export function buildTrigger(msg, reason) {
+/**
+ * 隐藏层内容：给模型的**提示词**（屏幕不该看到）。
+ *
+ * 注意分工：
+ * - 可见层 = 对方说了什么（人看的）
+ * - 隐藏层 = 告诉模型该怎么做（只有模型看）
+ */
+export function buildPromptHint(msg, reason) {
   if (reason === 'atMention') return '（有人 @ 了你。直接说话，不要解释。）';
-  if (reason === 'private') return '（私聊消息。直接说话。）';
+  if (reason === 'private') return '（私聊消息。直接说话，不要解释。）';
   if (reason.startsWith('keyword:')) return `（提到了「${reason.slice(8)}」。想接就接。）`;
   return '（群里在聊。想接一句就接，不想接就只回一个「嗯」。）';
 }

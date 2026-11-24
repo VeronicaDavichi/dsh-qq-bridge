@@ -7,26 +7,61 @@ import z from '@deepseek-ai/schemastery';
 
 const VOLATILE = { extra: { volatile: true } };
 
-/** 一个机器人的连接参数。P0 只支持单账号，多账号是 P2。 */
+/**
+ * 一个要接管的机器人账号。
+ *
+ * ⚠️ SnowLuma 给 **HTTP 和 WS 各发一个不同的 token**，别填混：
+ * - `httpToken` 用于发消息（POST /send_group_msg 等）
+ * - `wsToken`   用于收消息（连 :3001 的 WebSocket 握手）
+ *
+ * 早期版本用 `homeDir` 自动扫描 wsToken，但那非常容易被误解
+ * （填错目录 ⇒ 扫不到 ⇒ 握手 1006，且没有明显报错）。改成显式填写。
+ */
 const Account = z.object({
-  qq: z.string(),
-  nickname: z.string(),
+  qq: z.string()
+    .description('要接管的机器人 QQ 号。多个账号就配多条。'),
+
+  nickname: z.string()
+    .default('')
+    .description('昵称，只用于 Workspace 标题。留空会自动从 SnowLuma 读。'),
 
   wsUrl: z.string()
     .default('ws://127.0.0.1:3001')
-    .description('SnowLuma 的 WebSocket 地址。默认 3001 端口。'),
+    .description('SnowLuma 的 WebSocket 地址（收消息）。'),
 
   httpUrl: z.string()
     .default('http://127.0.0.1:3000')
-    .description('SnowLuma 的 HTTP 地址。默认 3000 端口，发消息走这里。'),
+    .description('SnowLuma 的 HTTP 地址（发消息）。'),
 
-  accessToken: z.string()
+  httpToken: z.string()
     .default('')
-    .description('SnowLuma 的【HTTP】accessToken。注意：HTTP 和 WS 是两个不同的 token，别填混。'),
+    .description('【HTTP token】明文写法（不推荐）。留空并改用 httpTokenRef 更安全。'),
 
-  homeDir: z.string()
+  wsToken: z.string()
     .default('')
-    .description('SnowLuma 安装目录（含 config/onebot_<QQ号>.json）。填了就能自动发现 WS token。'),
+    .description('【WS token】明文写法（不推荐）。留空并改用 wsTokenRef 更安全。'),
+
+  httpTokenRef: z.string()
+    .default('')
+    .description('【HTTP token 的变量名】例如 QQ_BRIDGE_HTTP_TOKEN。真值放 DSH 凭证存储或环境变量，配置里不落明文。'),
+  wsTokenRef: z.string()
+    .default('')
+    .description('【WS token 的变量名】例如 QQ_BRIDGE_WS_TOKEN。和 httpTokenRef 不是同一个值。'),
+
+  groups: z.array(z.string())
+    .default([])
+    .description('这个账号接管哪些群。留空则用下方「运行范围」里的全局群名单。'),
+
+  personPrefix: z.string()
+    .default('')
+    .description('该账号的人设正文（覆盖全局 llm.personaPrefix）。留空用全局的。'),
+
+  plugins: z.array(z.any())
+    .default([])
+    .description(
+      '该账号的 preset 额外加载的插件行（决定「加载哪些 MCP」）。' +
+        '形如 [{ id, name, config }]，name 是插件模块名。留空 = 只有人设。',
+    ),
 });
 
 /** 唤醒判定：什么时候该让模型说话。 */
@@ -76,7 +111,7 @@ export const Config = z.object({
 
   accounts: z.array(Account)
     .default([])
-    .description('要接管的机器人账号。P0 只用第一个。')
+    .description('要接管的机器人账号。每个账号一条；不配任何账号 = 插件不工作。')
     .extra('volatile', true),
 
   wake: Wake.description('唤醒判定：什么时候该说话').extra('volatile', true),
@@ -93,6 +128,14 @@ export const Config = z.object({
     reasoningEffort: z.string()
       .default('off')
       .description('推理强度。关掉更快，且本插件不需要推理。'),
+    agentPreset: z.string()
+      .default('')
+      .description(
+        '指定一个固定的 preset id。留空 = 插件按账号自动注册（推荐，这样每账号能有不同工具集）。',
+      ),
+    personaPrefix: z.string()
+      .default('')
+      .description('全局人设正文。账号级 personPrefix 可覆盖它。留空用内置兜底人设。'),
   }).description('模型选择').extra('volatile', true),
 
   tools: z.object({
@@ -114,13 +157,28 @@ export const Config = z.object({
       .description('同类故障多久内只通知一次（毫秒）。默认 5 分钟。'),
   }).description('故障通知').extra('volatile', true),
 
+  context: z.object({
+    thresholdRatio: z.number()
+      .min(0.1).max(0.95)
+      .default(0.75)
+      .description('上下文用到窗口的这个比例时触发压缩。0.75 = 75%。'),
+    targetRatio: z.number()
+      .min(0.05).max(0.9)
+      .default(0.3)
+      .description('压缩后目标比例。0.3 = 30%。压得狠一点可以减少压缩次数（压缩本身要重建缓存，很贵）。'),
+    thresholdTokensOverride: z.number()
+      .min(0)
+      .default(0)
+      .description('【测试用】非 0 时用这个绝对 token 数当触发线，忽略百分比。正常使用保持 0。'),
+  }).description('上下文压缩').extra('volatile', true),
+
   runtime: z.object({
     groupAllow: z.array(z.string())
       .default([])
       .description('允许接管的群号。留空表示不接管任何群（安全默认）。'),
     ownerQQ: z.string()
       .default('')
-      .description('主人 QQ 号。只用于日志标记，不影响权限。'),
+      .description('主人 QQ 号。私聊只认这个号。'),
     dryRun: z.boolean()
       .default(false)
       .description('演练模式：走完整流程但**不真的发消息**，只写日志。用于和旧桥接并存时验证。'),
@@ -131,6 +189,33 @@ export const Config = z.object({
       .default('')
       .description('机器人账号的 Workspace 根目录。留空表示用插件目录下的 workspaces/。每个账号会在其下建一个子目录。'),
   }).description('运行范围').extra('volatile', true),
+
+  /**
+   * 固定端口 + token（学 dsh-reverse-proxy-gateway）。
+   *
+   * 为什么不放 volatile：这两个值决定 server 的监听参数，
+   * 改了必须重启进程才能生效，热改没有意义（gateway 也是这么处理的：
+   * 它的 RESTART_KEYS = ['port', 'listen']）。
+   */
+  server: z.object({
+    enabled: z.boolean()
+      .default(false)
+      .description('是否额外开一个独立 HTTP 服务（对外暴露健康状态）。默认关闭——状态已经挂在 DSH 自己的 Web 服务上（/qq-bridge/health），不需要额外端口和 token。只有真要给外部监控单独留入口时才开。'),
+    listen: z.string()
+      .default('127.0.0.1')
+      .description('监听地址。127.0.0.1 只允许本机；0.0.0.0 允许局域网（不推荐，除非你清楚风险）。'),
+    port: z.number()
+      .min(1024).max(65535).step(1)
+      .default(3100)
+      .description('固定监听端口。设成固定值后，每次启动地址不变，方便收藏或给别的服务调。'),
+    accessToken: z.string()
+      .default('')
+      .description('固定访问 token：访问 http://<listen>:<port>/?token=该值 免密访问。留空则不启用（只允许本机无 token 访问）。'),
+    cookieDays: z.number()
+      .min(1).max(3650).step(1)
+      .default(30)
+      .description('token 换来的 cookie 有效天数。'),
+  }).description('固定端口与访问令牌（改了需重启）'),
 });
 
 export default Config;

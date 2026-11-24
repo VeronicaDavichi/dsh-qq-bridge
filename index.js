@@ -8,11 +8,17 @@
 // P0 范围：单账号 + 单群 + 纯文字。表情/记忆/双层隐藏消息是后续阶段。
 import { Config } from './src/config.js';
 import { SnowLumaTransport } from './src/transport/snowluma.js';
-import { evaluateWake, isAllowed, sessionKey } from './src/wake.js';
-import { injectHiddenContext, buildHiddenContext, buildTrigger, hasSystemHead } from './src/hidden.js';
+import { evaluateWake } from './src/wake.js';
+import { buildVisibleMessage } from './src/hidden.js';
+import { sessionKeyOf, encodeSessionId, isAllowedFor } from './src/accounts.js';
 import { FaultReporter } from './src/faults.js';
 import { TitleManager, groupTitle } from './src/title.js';
 import { ensureAccountWorkspace } from './src/workspace.js';
+import { maybeCompact } from './src/compact.js';
+import { BridgeServer } from './src/server.js';
+import { makeTokenResolvers } from './src/secrets.js';
+import { registerAccountPresets, accountPresetId } from './src/preset.js';
+import { mountRoutes } from './src/web-routes.js';
 import path from 'node:path';
 
 export const name = 'dsh-qq-bridge';
@@ -53,35 +59,62 @@ export function apply(ctx, rawConfig) {
     return;
   }
 
-  const account = config.accounts?.[0];
-  if (!account?.qq) {
-    log('没有配置账号（accounts[0].qq 为空），退出');
+  const accountList = (config.accounts ?? []).filter((a) => a?.qq);
+  if (accountList.length === 0) {
+    log('没有配置账号（accounts[].qq 全为空），退出');
     return;
   }
 
-  const transport = new SnowLumaTransport(
-    {
-      wsUrl: account.wsUrl,
-      httpUrl: account.httpUrl,
-      accessToken: account.accessToken,
-      homeDir: account.homeDir,
-    },
-    log,
-  );
+  /** 每个账号一套 { account, transport } */
+  const bots = [];
 
-  // 故障上报（008）。SnowLuma 断开时通道不可用，所以它只会记录不会通知。
+  // 故障上报（008）：多账号共享一份健康视图，通知时取一个连着的通道。
+  // SnowLuma 全断时发不出去，所以它只会记录不会通知。
   const faults = new FaultReporter({
-    transport,
+    transport: () => bots.find((b) => b.transport.connected)?.transport ?? null,
     log,
     contactQQ: config.emergency?.contactQQ ?? '',
     cooldownMs: config.emergency?.cooldownMs ?? 300000,
   });
 
-  // 连接状态变化 → 故障/恢复
-  transport.onStatus(({ connected }) => {
-    if (connected) faults.recover('snowluma');
-    else faults.report('snowluma', 'WS 未连接，重连中');
-  });
+  for (const account of accountList) {
+    const secrets = makeTokenResolvers(ctx, account, log);
+
+    const transport = new SnowLumaTransport(
+      {
+        wsUrl: account.wsUrl,
+        httpUrl: account.httpUrl,
+        // 两个 token 都走异步解析器：配置里只放「变量名」，真值在 credentials / 环境变量
+        getHttpToken: secrets.getHttpToken,
+        getWsToken: secrets.getWsToken,
+        wsConfigured: secrets.wsConfigured,
+        selfId: account.qq,
+      },
+      // 日志加账号前缀，多账号时能分清是谁
+      (...a) => log(`[${account.qq}]`, ...a),
+    );
+
+    // 连接状态变化 → 故障/恢复（多账号时任一不健康就报）
+    transport.onStatus(({ connected, good }) => {
+      if (!connected) {
+        faults.report('snowluma', `${account.qq} 的 WS 未连接，重连中`);
+        return;
+      }
+      if (good === false) {
+        faults.report(
+          'snowluma',
+          `${account.qq} 账号状态不健康（good=false）：能调 API 但收不到消息。` +
+            '通常是 QQ 客户端 hook 失效，需要重启 QQ 再重启 SnowLuma。',
+        );
+        return;
+      }
+      // 所有账号都健康才算恢复
+      const allHealthy = bots.every((b) => !b.transport.connected || b.transport._lastGood !== false);
+      if (allHealthy) faults.recover('snowluma');
+    });
+
+    bots.push({ account, transport, secrets });
+  }
 
   // 会话标题管理（001 机制 6 + 009）：基础名「群名（群号）」+ 故障时 ⚠️ 前缀
   // ⚠️ 不能在 apply 时取服务：那时 sessionTitle 还没就绪（实测拿到 undefined）。
@@ -100,13 +133,58 @@ export function apply(ctx, rawConfig) {
   const groupNames = new Map();
 
   /**
-   * 账号的 Workspace（001 机制 6）：标题 `QQ:昵称（QQ号）`。
+   * 每个会话的「自上次触发以来的新消息」队列（001 的增量设计）。
+   *
+   * 语义不是「最近 N 条」，而是：**上一轮触发句之后 → 本轮触发句** 的全部消息。
+   * 中间那些没触发唤醒的消息（概率没中 / 冷却中）会攒着，下次触发一起给模型看。
+   *
+   * @type {Map<string, {list: Array<{name:string,id:string,text:string}>, shown: number}>}
+   */
+  const pendingMessages = new Map();
+  const MAX_PENDING = 50;
+
+  /**
+   * 取「上次触发之后」的新消息（含当前这条，最后一条就是本次触发句），
+   * 并推进游标。
+   */
+  function takeIncrement(key, msg) {
+    let st = pendingMessages.get(key);
+    if (!st) {
+      st = { list: [], shown: 0 };
+      pendingMessages.set(key, st);
+    }
+
+    st.list.push({
+      name: msg.senderName || msg.senderId,
+      id: msg.senderId,
+      text: msg.text,
+    });
+
+    // 裁剪：保留最近 MAX_PENDING 条，游标同比前移
+    if (st.list.length > MAX_PENDING) {
+      const drop = st.list.length - MAX_PENDING;
+      st.list.splice(0, drop);
+      st.shown = Math.max(0, st.shown - drop);
+    }
+
+    const fresh = st.list.slice(st.shown);
+    st.shown = st.list.length; // 本轮已经「展示」到队尾
+    return fresh;
+  }
+
+  /**
+   * 某账号的 Workspace（001 机制 6）：标题 `QQ:昵称（QQ号）`。
    * agent 创建时传 cwd 到这里，会话才会归到该 workspace 下，而不是「未分组」。
    * 延迟初始化：需要 transport 连着才能拿账号昵称。
+   *
+   * @param {{account: object, transport: SnowLumaTransport}} bot
    */
-  let accountWorkspace; // undefined=未初始化, null=失败, object=就绪
-  async function getAccountWorkspace() {
-    if (accountWorkspace !== undefined) return accountWorkspace;
+  const workspaces = new Map(); // qq → {dir,title,workspace} | null
+  async function getAccountWorkspace(bot) {
+    const { account, transport } = bot;
+    const qq = String(account.qq);
+    if (workspaces.has(qq)) return workspaces.get(qq);
+
     const registry = ctx.get('workspaceRegistry');
     if (!registry) {
       log('[workspace] workspaceRegistry 还没就绪，稍后再试');
@@ -115,19 +193,20 @@ export function apply(ctx, rawConfig) {
 
     const login = await transport.getLoginInfo();
     const rootDir = config.runtime?.workspaceRoot || path.join(process.cwd(), 'workspaces');
-    accountWorkspace = await ensureAccountWorkspace(registry, {
+    const ws = await ensureAccountWorkspace(registry, {
       rootDir,
-      accountQQ: login?.qq || account.qq,
+      accountQQ: login?.qq || qq,
       accountName: login?.name || account.nickname || '',
       log,
     });
-    return accountWorkspace;
+    workspaces.set(qq, ws);
+    return ws;
   }
 
   /** 每个会话的运行态（内存，丢了就丢了 —— 不落盘是刻意的，重启即失忆） */
   const state = new Map();
   const stateOf = (key) => {
-    if (!state.has(key)) state.set(key, { lastSpokeAt: 0, busy: false });
+    if (!state.has(key)) state.set(key, { lastSpokeAt: 0, busy: false, lastCompactedUsage: 0 });
     return state.get(key);
   };
 
@@ -158,16 +237,34 @@ export function apply(ctx, rawConfig) {
     }
   });
 
-  // ── 收消息 ────────────────────────────────────────────────
-  transport.onMessage((msg) => {
-    void handleInbound(msg).catch((e) => log(`处理消息异常：${e?.stack ?? e}`));
-  });
+  // ── 收消息（每个账号独立绑定）─────────────────────────────
+  for (const bot of bots) {
+    bot.transport.onMessage((msg) => {
+      void handleInbound(bot, msg).catch((e) => log(`处理消息异常：${e?.stack ?? e}`));
+    });
+  }
 
-  async function handleInbound(msg) {
+  /**
+   * @param {{account: object, transport: SnowLumaTransport}} bot
+   * @param {object} msg
+   */
+  async function handleInbound(bot, msg) {
+    const { account, transport } = bot;
+    const who = account.qq;
+
+    // 诊断日志：先确认「收到了」，再判断「为什么不处理」
+    log(`[in] ${who} ${msg.scope}:${msg.targetId} from ${msg.senderId} at=${msg.atSelf} "${msg.text.slice(0, 30)}"`);
+
     if (!msg.text) return; // 纯图片/表情先不处理（P0）
-    if (!isAllowed(msg, config)) return;
+    if (!isAllowedFor(account, msg, config)) {
+      log(
+        `[in] ${who} 不在白名单，忽略（账号级：${JSON.stringify(account.groups ?? [])}，` +
+          `全局：${JSON.stringify(config.runtime?.groupAllow ?? [])}）`,
+      );
+      return;
+    }
 
-    const key = sessionKey(msg);
+    const key = sessionKeyOf(account, msg);
     const st = stateOf(key);
 
     // 同一会话串行，避免两个 turn 打架
@@ -177,11 +274,15 @@ export function apply(ctx, rawConfig) {
     }
 
     const reason = evaluateWake(msg, config, st);
-    if (!reason) return;
+    if (!reason) {
+      log(`[${key}] 未触发唤醒（概率 ${config.wake?.probability}，冷却 ${config.wake?.cooldownMs}ms）`);
+      return;
+    }
+    log(`[${key}] 唤醒原因：${reason}`);
 
     st.busy = true;
     try {
-      const agent = await getOrCreateAgent(key);
+      const agent = await getOrCreateAgent(bot, key);
       const session = ctx.sessions.get(agent.id);
       if (!session) throw new Error('拿不到 session');
 
@@ -197,21 +298,23 @@ export function apply(ctx, rawConfig) {
         tm.setBase(session, groupTitle(name, msg.targetId));
       }
 
-      // ① 隐藏层：**只有 session 已经有 system 头时才注入**。
-      //    在第一轮（system/message 还没写）注入 user/message 会让 session 变 corrupt，
-      //    之后连恢复都失败（SessionFormatError: system/message requires a protected
-      //    first surface head）。第一轮就把记录合并进触发句。
-      const layered = hasSystemHead(session);
-      if (layered) {
-        injectHiddenContext(session, buildHiddenContext(msg));
-      } else {
-        log(`[${key}] 首轮，用单层（不注入隐藏层，避免破坏 session 格式）`);
-      }
-
-      // ② 再推触发消息（这条两边都看得到）
-      const triggerText = layered
-        ? buildTrigger(msg, reason)
-        : `${buildHiddenContext(msg)}\n${buildTrigger(msg, reason)}`;
+      // 两层分工（2026-11-24 修正）：
+      //   可见层 = 对方说的话（屏幕像正常聊天，模型也看到）
+      //   隐藏层 = 给模型的提示词（屏幕看不到，只有模型看到）
+      //
+      // 早期把两者搞反了：屏幕显示「（私聊消息。直接说话。）」，模型看「【群聊记录】…」。
+      //
+      // ⚠️ 隐藏层只能在 session 已有 system 头时注入 —— 首轮塞 user/message
+      //    会让 session corrupt（SessionFormatError: system/message requires
+      //    a protected first surface head）。
+      // 两层分工（2026-11-24 定稿）：
+      //   可见层 = 聊天记录（人看的，屏幕上就该看到这些）
+      //   「该不该说话」由 ① system prompt 的 QQ 人设 ② 代码的唤醒判定 共同决定，
+      //   不再往 user 层塞提示词 —— 那会污染屏幕，而且首轮根本藏不住。
+      // 增量：上一轮触发句之后 → 本轮触发句（含中间那些没唤醒的消息）
+      const fresh = takeIncrement(key, msg);
+      // 可见层：私聊=原文；群聊=增量消息（最后一条用空行分隔）
+      const triggerText = buildVisibleMessage(msg, fresh, 10);
 
       const message = {
         id: `qq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -251,6 +354,25 @@ export function apply(ctx, rawConfig) {
       faults.recover('llm'); // 能发出回复 ⇒ LLM 通路正常
       getTitles()?.setWarn(session, false);
       log(`[${key}] 已回复 ${reply.length} 字`);
+
+      // 每轮结束后检查是否需要压缩（001 机制 4）
+      // 放在发送之后：压缩失败也不能影响这一轮的回复
+      try {
+        const r = maybeCompact(session, {
+          thresholdRatio: config.context?.thresholdRatio,
+          targetRatio: config.context?.targetRatio,
+          thresholdTokensOverride: config.context?.thresholdTokensOverride,
+          lastCompactedUsage: st.lastCompactedUsage ?? 0,
+          log,
+        });
+        if (r) {
+          // 记住这次压的 usage：同一 usage 不重复压（否则会把摘要再压一遍）
+          st.lastCompactedUsage = r.before;
+          log(`[${key}] 压缩：${r.before} → 约 ${r.after} tok（压了 ${r.compressed} 条，目标 ${r.target}）`);
+        }
+      } catch (e) {
+        log(`[${key}] 压缩失败（不影响回复）：${e?.message ?? e}`);
+      }
     } catch (e) {
       // 不当众出丑（008）：错误只进日志，不发到 QQ
       const detail = String(e?.message ?? e);
@@ -267,12 +389,12 @@ export function apply(ctx, rawConfig) {
     }
   }
 
-  async function getOrCreateAgent(key) {
+  async function getOrCreateAgent(bot, key) {
     const sessionId = encodeSessionId(key, config.runtime?.sessionPrefix);
     const live = ctx.agents.get(sessionId);
     if (live) {
       // 活着的 agent 也补一次 attach —— 覆盖「workspace 后建」和「上次没 attach 成功」
-      const wsLive = await getAccountWorkspace();
+      const wsLive = await getAccountWorkspace(bot);
       if (wsLive?.workspace && typeof wsLive.workspace.attachSession === 'function') {
         try {
           await wsLive.workspace.attachSession(live.id);
@@ -290,20 +412,45 @@ export function apply(ctx, rawConfig) {
     };
 
     // cwd 决定 session 归到哪个 Workspace；拿不到就退回「未分组」
-    const ws = await getAccountWorkspace();
-    const meta = ws?.dir ? { cwd: ws.dir } : {};
+    const ws = await getAccountWorkspace(bot);
+
+    // preset 决定人设与「加载哪些 MCP」：
+    //   1. config.llm.agentPreset 显式指定 → 全账号共用它（向后兼容）
+    //   2. 否则用该账号动态注册的 preset（每账号工具集不同）
+    //   3. 都没成功 → 不传 agentPreset，用 DSH 默认（会像编程助手，但至少能跑）
+    if (presetReady) {
+      try {
+        await presetReady;
+      } catch {
+        /* 已在内部记日志 */
+      }
+    }
+    const explicitPreset = String(config.llm?.agentPreset ?? '').trim();
+    const ownPreset = accountPresetId(account.qq);
+    const presetId = explicitPreset || (registeredPresets.has(ownPreset) ? ownPreset : '');
+
+    const meta = {
+      ...(ws?.dir ? { cwd: ws.dir } : {}),
+      ...(presetId ? { agentPreset: presetId } : {}),
+    };
+    if (!presetId) log(`[${key}] ⚠️ 没有可用 preset，将用 DSH 默认人设`);
 
     // 先尝试 create；如果 session 已存在（上一次运行留下 / 别的实例建过），
     // 改用 resume 接管，而不是直接失败。
     let handle;
     try {
       handle = await ctx.agents.create({ sessionId, agentOptions, meta });
-      log(`[${key}] 新建 agent ${sessionId}${ws ? ` @ ${ws.title}` : ''}`);
+      log(
+        `[${key}] 新建 agent ${sessionId}` +
+          `${ws ? ` @ ${ws.title}` : ''}` +
+          `${presetId ? `，preset=${presetId}` : '，无 preset'}`,
+      );
     } catch (e) {
       const msg = String(e?.message ?? e);
       if (!msg.includes('already exists')) throw e;
       handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions });
-      log(`[${key}] 接管已有 agent ${sessionId}`);
+      // 已存在的 session 保持它原来的 preset（DSH 契约：preset 在首轮前固定）
+      log(`[${key}] 接管已有 agent ${sessionId}（沿用原 preset，新 preset 只对新会话生效）`);
     }
 
     // ⚠️ ctx.effect(callback) 会**执行** callback，callback 的返回值才是清理函数。
@@ -324,13 +471,50 @@ export function apply(ctx, rawConfig) {
     return handle.agent;
   }
 
-  // ── 生命周期 ──────────────────────────────────────────────
-  ctx.effect(() => {
-    transport.connect().catch((e) => log(`连接失败：${e?.message ?? e}`));
-    return () => {
-      void transport.disconnect();
-    };
+  // ── 每账号 preset 注册（Task 4.4）─────────────────────────
+  // 必须在任何 agent 创建之前完成：`agentPresets.select()` 只在 session 首次 turn 前有效。
+  // ⚠️ 用 ctx.inject 等 service 就绪 —— `apply()` 里 `ctx.get('agentPresets')` 是 undefined。
+  /** 已成功注册的 preset id */
+  const registeredPresets = new Set();
+  /** 注册完成信号（永不 reject） */
+  let presetReady = null;
+
+  ctx.inject(['agentPresets'], (scoped) => {
+    scoped.effect(() => {
+      let disposers = [];
+      presetReady = registerAccountPresets(scoped.agentPresets, bots, config, log)
+        .then((r) => {
+          for (const id of r.registered) registeredPresets.add(id);
+          disposers = r.disposers ?? [];
+          if (r.skipped) log(`[preset] 动态注册跳过：${r.skipped}`);
+        })
+        .catch((e) => {
+          log(`[preset] 注册异常（不影响桥接）：${e?.message ?? e}`);
+        });
+      return () => {
+        for (const d of disposers) {
+          try {
+            void d();
+          } catch {
+            /* 已经释放 */
+          }
+        }
+      };
+    });
   });
+
+  // ── 生命周期（每个账号独立连接）──────────────────────────────
+  for (const bot of bots) {
+    const { account, transport } = bot;
+    ctx.effect(() => {
+      transport.startHealthMonitor(60000);
+      transport.connect().catch((e) => log(`[${account.qq}] 连接失败：${e?.message ?? e}`));
+      return () => {
+        transport.stopHealthMonitor();
+        void transport.disconnect();
+      };
+    });
+  }
 
   // 健康快照挂到插件 ctx 上，未来的配置页 / 诊断命令通过它读
   // （008 的「Agent 内报错」可视化落点）
@@ -341,17 +525,75 @@ export function apply(ctx, rawConfig) {
     /* 拿不到就算了，日志里也有 */
   }
 
+  // ── 状态路由：挂到 DSH 自己的 webServer ────────────────────
+  // 不自建端口/token —— 我们是 DSH 内部插件，DSH 已经鉴权了。
+  // 见 src/web-routes.js 顶部的说明。
+  //
+  // ⚠️ 不能在 apply 里直接 ctx.get('webServer')：那时它还没就绪（实测拿到 undefined）。
+  // 用 ctx.inject 注册依赖，Cordis 会在 service 可用时才执行这个回调。
+  const statusProvider = () => ({
+    accounts: bots.map((b) => ({
+      qq: b.account.qq,
+      connected: b.transport.connected,
+      groups: (b.account.groups?.length ? b.account.groups : config.runtime?.groupAllow) ?? [],
+      // 只暴露「凭证从哪来」，绝不含真值
+      tokenMode: b.secrets?.mode ?? 'unknown',
+      preset: registeredPresets.has(accountPresetId(b.account.qq))
+        ? accountPresetId(b.account.qq)
+        : String(config.llm?.agentPreset ?? '').trim() || null,
+    })),
+    dryRun: !!config.runtime?.dryRun,
+    sessions: state.size,
+  });
+
+  ctx.inject(['webServer'], (scoped) => {
+    scoped.effect(() => {
+      const disposers = mountRoutes(scoped.webServer, {
+        health: () => faults.snapshot(),
+        status: statusProvider,
+        log,
+      });
+      return () => {
+        for (const d of disposers) {
+          try {
+            d();
+          } catch {
+            /* 已经释放 */
+          }
+        }
+      };
+    });
+  });
+
+  // ── 可选：独立端口（只有真的需要外部监控时才开）───────────────
+  // 默认关。开了它就是「像 gateway 那样对外暴露一份」，要自己管 token。
+  let bridgeServer = null;
+  if (config.server?.enabled) {
+    bridgeServer = new BridgeServer({
+      listen: config.server?.listen ?? '127.0.0.1',
+      port: config.server?.port ?? 3101,
+      accessToken: config.server?.accessToken ?? '',
+      cookieDays: config.server?.cookieDays ?? 30,
+      log,
+    });
+    bridgeServer.setProviders({ health: () => faults.snapshot(), status: statusProvider });
+    ctx.effect(() => {
+      bridgeServer.start().catch((e) => {
+        log(`[server] 启动失败（不影响桥接）：${e?.message ?? e}`);
+      });
+      return () => {
+        void bridgeServer.stop();
+      };
+    });
+  }
+
   const emergencyOn = config.emergency?.contactQQ ? `已配置（${config.emergency.contactQQ}）` : '未配置';
+  const globalGroups = config.runtime?.groupAllow ?? [];
   log(
-    `已启动：账号 ${account.qq}，允许群 ${JSON.stringify(config.runtime?.groupAllow ?? [])}，` +
+    `已启动：${bots.length} 个账号（${bots.map((b) => `${b.account.qq}/${b.secrets?.mode ?? '?'}`).join(', ')}），` +
+      `全局群 ${JSON.stringify(globalGroups)}，` +
       `紧急联络人 ${emergencyOn}，模式 ${config.runtime?.dryRun ? '演练' : '实际发送'}`,
   );
-}
-
-/** group:123 → qqb-g-123（001 的会话 id 契约，MCP 工具靠它绑定） */
-function encodeSessionId(key, prefix = 'qqb-') {
-  const [scope, id] = key.split(':');
-  return `${prefix}${scope === 'group' ? 'g' : 'p'}-${id}`;
 }
 
 /**
@@ -392,11 +634,16 @@ async function runTurn(ctx, agent, session, message, log) {
     const seq = Number(session.seq);
     const msgs = safeMessages(session);
 
-    const hasAssistant = msgs.some((m) => m?.role === 'assistant');
-    if (hasAssistant && seq === lastSeq) {
+    // ⚠️ 收敛条件必须是「**最后一条消息**是 assistant」，不能是「历史上出现过 assistant」。
+    // 早期写成 some(role==='assistant') ⇒ 上一轮有 assistant 就立刻判定完成，
+    // 于是读到的是**上一轮的回复**，QQ 里显示的回复和 DSH 错位（差一轮）。
+    const last = msgs[msgs.length - 1];
+    const replied = last?.role === 'assistant';
+
+    if (replied && seq === lastSeq) {
       stable += 1;
       if (stable >= 2) {
-        log?.(`[turn] 收敛：seq=${seq} 消息=${msgs.length}`);
+        log?.(`[turn] 收敛：seq=${seq} 消息=${msgs.length} 末条=${last.role}`);
         return { kind: 'completed' };
       }
     } else {
@@ -404,7 +651,7 @@ async function runTurn(ctx, agent, session, message, log) {
     }
     lastSeq = seq;
   }
-  throw new Error('turn 超时（90s 内没等到 assistant 消息）');
+  throw new Error('turn 超时（90s 内没等到本轮 assistant 消息）');
 }
 
 function safeMessages(session) {
@@ -433,16 +680,21 @@ function readLastAssistant(ctx, agent, log) {
     const msgs = session.deriveMessages();
     const roles = msgs.map((m) => m?.role).join(',');
     log?.(`[read] deriveMessages=${msgs.length} roles=[${roles}]`);
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      const m = msgs[i];
-      if (m?.role !== 'assistant') continue;
-      const text = (m.content ?? [])
-        .filter((b) => b?.type === 'text')
-        .map((b) => b.text)
-        .join('')
-        .trim();
-      if (text) return text;
+
+    // 只认「最后一条就是 assistant」。否则说明本轮还没落地，
+    // 这时宁可返回空（不发消息），也不要读到上一轮的回复发出去（会错位一轮）。
+    const last = msgs[msgs.length - 1];
+    if (last?.role !== 'assistant') {
+      log?.(`[read] 末条是 ${last?.role ?? '空'}，本轮回复尚未落地，放弃发送`);
+      return '';
     }
+
+    const text = (last.content ?? [])
+      .filter((b) => b?.type === 'text')
+      .map((b) => b.text)
+      .join('')
+      .trim();
+    return text;
   } catch (e) {
     log?.(`[read] 读取失败：${e?.message ?? e}`);
   }

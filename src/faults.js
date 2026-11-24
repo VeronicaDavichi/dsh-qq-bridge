@@ -23,14 +23,15 @@ const KINDS = {
 export class FaultReporter {
   /**
    * @param {object} opts
-   * @param {{sendText: Function, connected: boolean}} opts.transport
+   * @param {{sendText: Function, connected: boolean} | (() => {sendText: Function, connected: boolean} | null)} opts.transport
+   *        单个 transport，或「返回一个当前可用的 transport」的取值函数（多账号时用后者）
    * @param {(msg: string) => void} opts.log
    * @param {string} [opts.contactQQ]        紧急联络人
    * @param {string[]} [opts.notifyKinds]    哪几类要通知（默认 llm/db/embedding）
    * @param {number} [opts.cooldownMs]       同类故障通知间隔
    */
   constructor(opts) {
-    this.transport = opts.transport;
+    this._transportSource = typeof opts.transport === 'function' ? opts.transport : () => opts.transport;
     this.log = opts.log;
     this.contactQQ = opts.contactQQ ?? '';
     this.notifyKinds = new Set(opts.notifyKinds ?? ['llm', 'db', 'embedding']);
@@ -40,6 +41,15 @@ export class FaultReporter {
     this.states = new Map();
     /** 最近 10 条故障，给健康面板用 */
     this.history = [];
+  }
+
+  /** 当前用于通知的 transport（多账号时取第一个连着的） */
+  get transport() {
+    try {
+      return this._transportSource();
+    } catch {
+      return null;
+    }
   }
 
   spec(kind) {

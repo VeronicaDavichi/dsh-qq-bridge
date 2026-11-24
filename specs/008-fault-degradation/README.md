@@ -148,6 +148,51 @@ const text = zlib.zstdDecompressSync(fs.readFileSync(path)).toString('utf8');
 **教训**：查「没有回复」时，**先看 session 里有什么**，别猜时序。
 鱼鱼当时先怀疑 `whenIdle` 秒回、再怀疑 `session/event` scope 过滤，都是治标。
 
+### ⚠️ 实战案例二：`online` 不等于 `good`
+
+2026-11-24 实战踩到：账号「在线」，但群里发消息**一条都收不到**。
+
+**OneBot 的两个字段是两件事**：
+
+```json
+{ "online": true, "good": false }
+```
+
+| 字段 | 含义 |
+|---|---|
+| `online: true` | 登录着，能调 HTTP API（查群信息、发消息） |
+| **`good: false`** | **收不到任何消息** —— QQ 客户端的 hook 通道断了 |
+
+**SnowLuma 是 Hook 模式**：它注入 QQ 客户端（`[Hook] initial connection started: PID=xxx`），
+拿到消息流。而这个握手**只在启动时尝试一次**：
+
+```
+11:34:03 DEBUG [Hook] initial connection started: PID=25448 timeoutMs=60000
+11:35:03 ERROR [Hook] initial connection timed out: PID=25448
+          → 之后没有任何重试，3000/3001 根本不会起来
+```
+
+**所以「进程活着 + WebUI 显示已在线」完全可能是坏的。**
+
+**桥接的正确做法**：每 60s 调 `get_status`，`good !== true` 就上报：
+
+```js
+if (good === false) {
+  faults.report('snowluma',
+    '账号状态不健康（good=false）：能调 API 但收不到消息。' +
+    '通常是 QQ 客户端 hook 失效，需要重启 QQ 再重启 SnowLuma。');
+}
+```
+
+**修复顺序（不能反）**：
+
+```
+① 停 SnowLuma
+② 退出 QQ 客户端
+③ 重新登录 QQ（等完全登录）
+④ 再启动 SnowLuma   ← 它只在这时尝试 hook
+```
+
 ### 紧急联络人
 
 ```jsonc

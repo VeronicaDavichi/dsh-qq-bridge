@@ -1,7 +1,7 @@
 // 双层隐藏消息的调用序列测试（不需要真跑 DSH）。
 // 跑法：node test/hidden-context.test.mjs
 import assert from 'node:assert';
-import { injectHiddenContext, hasSystemHead } from '../src/hidden.js';
+import { injectHiddenContext, hasSystemHead, buildVisibleMessage, buildPromptHint } from '../src/hidden.js';
 
 let pass = 0;
 let fail = 0;
