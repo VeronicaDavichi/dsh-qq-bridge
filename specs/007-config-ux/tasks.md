@@ -194,7 +194,7 @@
   - Test: 留空时等于聊天模型；填了就用填的
   - Refs: REQ-10, 005
 
-- [ ] **Task 5.2** [REQ-10] 给 005 补 `note_source` 字段
+- [x] **Task 5.2** [REQ-10] 给 005 补 `note_source` 字段
   - `sticker` 表加 `note_source TEXT DEFAULT 'auto'`（`'auto'` | `'manual'`）
   - 迁移脚本：已有行按「有 note 且非本次生成」保守判为 `manual`（宁可不覆盖）
   - 人工标注入口写 `manual`；视觉模型生成写 `auto`
@@ -215,7 +215,7 @@
   - Test: 改词表后重算结果变化；note 保持不变；耗时 < 1s
   - Refs: REQ-10
 
-- [ ] **Task 5.5** [REQ-10] 视觉能力探测（`src/vision.js`）
+- [x] **Task 5.5** [REQ-10] 视觉能力探测（`src/vision.js`）
   - `async resolveVisionTarget(config)` → `{ provider, model }`（处理留空回退）
   - `async probeVision(ctx, config)` → `{ canSee, hasAttachments, ready, reason, target }`
   - 用**配置指定的**模型调 `llm.resolveModelInfo()` 读 `inputModalities`，
@@ -354,3 +354,43 @@
 - [ ] `./harness/verify-e2e.sh qq-bridge headless` 全绿
 - [ ] 手工验证清单逐项打勾
 - [ ] Code Review 通过
+
+### Phase 5 实现记录（2026-11-24，进行中）
+
+**已完成核心（4 个新模块，95 个测试）**：
+
+- src/sticker-db.js —— SQLite 表情库（Task 5.2 的 note_source 在这里）
+  - 表：id / account / emoji_id / res_id / url / md5 / qq_desc / note / note_source / tags
+  - syncStickers 只更新 QQ 侧字段（qq_desc/url/md5），**绝不动 note/note_source/tags**
+  - complete 语义：部分快照不删；空数组+complete 会清空（所以调用方必须确认数据合法）
+  - setStickerNote 内建 manual 保护：source≠manual 时遇到 manual 直接拒绝
+  - Test: 24 passed
+
+- src/sticker-lexicon.js —— 本地词典（重建分类的核心）
+  - 八类词表：典/孝/急/乐/绷/麻/草 + **装死**（实测占 37.5%，七字体系装不下）
+  - 纯函数、确定性、最多 3 个 tag
+  - Test: 15 passed
+
+- src/vision.js —— 视觉能力探测（Task 5.5）
+  - probeVision 同时查 **模型能力 + attachments**（DSH 内部两个都查，缺一就抛 UNSUPPORTED_CONTENT）
+  - 八种 code：ok / no-vision / no-attachments / llm-unavailable / probe-failed
+  - **永不抛错**：探测失败只是「这个功能现在不能用」
+  - 留空 provider/model 判为 probe-failed（不能当成有视觉）
+  - 手动覆盖 orce：自定义 provider 未必填 inputModalities，不冤枉能看图的模型
+  - Test: 19 passed
+
+- src/sticker-describe.js —— 重建描述（Task 5.6）
+  - 流程：URL 校验 → 下载 → saveImage → 调视觉模型 → setStickerNote('auto')
+  - **SSRF 防护**：拒绝内网/本机/私有网段、非 http(s) 协议、URL 带账号密码
+  - 超时用 Promise.race，不指望底层尊重 AbortSignal
+  - 单张失败不拖垮整批；manual 条目根本不在处理列表里
+  - cleanSceneNote 清洗模型输出（去前缀/引号/分行/markdown 强调）
+  - Test: 37 passed
+
+**还差（3 项）**：
+1. 路由胶水：把三个动作接到 HTTP（POST /qq-bridge/sticker/sync|retag|redesc）
+2. 真实 adapter：下载（fetch）、saveImage（attachments 服务）、调模型（llm.stream）
+3. Task 5.7 UI（表情维护控件区 + 「重建描述」条件显示）
+
+**⚠️ 未真机验证**：视觉调用（下载真实表情图 → attachments → llm.stream 带 image）
+还没跑过，需要真实 QQ 表情 + 视觉模型。上面的 37 个测试全是 mock。

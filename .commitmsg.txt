@@ -1,0 +1,84 @@
+feat(007): 表情维护核心 —— 库 / 词典 / 视觉探测 / 重建描述
+
+四个新模块，95 个测试。任务 6/28 → 8/28。
+
+## src/sticker-db.js（SQLite 表情库，Task 5.2）
+
+表结构：id / account / emoji_id / res_id / url / md5 / qq_desc / note /
+note_source / tags / updated_at
+
+三条关键规则：
+1. syncStickers **只更新 QQ 侧字段**（qq_desc / url / md5），绝不动
+   note / note_source / tags —— 那是本地积累的认知
+2. `complete` 语义：部分快照不删任何东西；空数组 + complete:true 会清空
+   （所以调用方拿不到合法数据时必须传 complete:false）
+3. setStickerNote 内建 manual 保护：source≠manual 时遇到 manual 直接返回 false
+
+Test: 24 passed
+
+## src/sticker-lexicon.js（本地词典，Task 5.4 核心）
+
+八类词表：典/孝/急/乐/绷/麻/草 + **装死**。
+「装死」单独列出来是因为 005 实测：16 张真实表情里它占 37.5%，
+七字体系装不下。
+
+纯函数、确定性（同样 note 永远同样 tags）、最多 3 个 tag。
+
+Test: 15 passed
+
+## src/vision.js（视觉能力探测，Task 5.5）
+
+**同时查两个条件**：
+  model.inputModalities 含 'image'
+  && ctx.get('attachments') 可用
+理由：DSH 内部（dsh-llm-deepseek lib/index.js:1490）两个都查，
+缺一就抛 UNSUPPORTED_CONTENT。只查一个的话，用户点了「重建描述」
+才会在发图时炸。
+
+五种 code：ok / no-vision / no-attachments / llm-unavailable / probe-failed
+
+设计要点：
+- **永不抛错** —— 探测失败只是「这个功能现在不能用」，不该让配置页整页失败
+- 留空 provider/model 判为 probe-failed（跟 DSH 默认走 = 能力未知），
+  不能当成「有视觉」
+- 手动覆盖 force：自定义 provider（hongwang 等）未必填 inputModalities，
+  直接判死会冤枉能看图的模型
+
+Test: 19 passed
+
+## src/sticker-describe.js（重建描述，Task 5.6）
+
+流程：URL 校验 → 下载 → attachments.saveImage → llm.stream(带 image)
+→ setStickerNote('auto')
+
+**SSRF 防护**（必须）：
+拒绝 127/10/172.16-31/192.168/169.254/::1/fd00::/fe80:: / localhost、
+非 http(s) 协议、URL 带账号密码。
+理由：表情 url 来自 QQ，理论上可被篡改；不防就等于给了别人一个
+「让机器人访问内网」的入口。
+
+其它：
+- 超时用 Promise.race，不指望底层尊重 AbortSignal（quick.js 踩过同样的坑）
+- 单张失败不拖垮整批（一张图下载不动不该让 16 张全废）
+- manual 条目根本不在处理列表里（stickersRedescribable 就过滤掉了）
+- cleanSceneNote 清洗模型输出：去「场景描述：」前缀、外层引号、
+  只取第一行、去 markdown 强调、截 120 字
+- 模型说不出话时 skipped 而不是写空字符串（别冲掉已有的）
+
+Test: 37 passed
+
+## 顺带修的测试工具 bug
+
+sticker-describe.test.mjs 的 withDb() 一开始是同步函数，但回调是 async ——
+不等它跑完就 close()，11 条测试全报「database is not open」。
+加 await 后全绿。注释记了原因。
+
+## 还差（已在 tasks.md 记录）
+
+1. 路由胶水：POST /qq-bridge/sticker/sync|retag|redesc
+2. 真实 adapter：下载（fetch）、saveImage（attachments）、调模型（llm.stream）
+3. Task 5.7 UI（表情维护控件区 + 「重建描述」条件显示）
+
+⚠️ **视觉调用未真机验证**：37 个测试全是 mock，真实「下载表情图 →
+attachments → llm.stream 带 image」这一链还没跑过。
+需要真实 QQ 收藏表情 + 视觉模型才能验。
