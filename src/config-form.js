@@ -23,14 +23,15 @@
 /**
  * 表单里**不显示**的字段。
  *
- * - `enabled`：装了插件就是为了用，不需要一个「总开关」占位置（2026-11-24 主人要求）。
- *   字段仍然保留，代码逻辑也仍然尊重它，只是配置页不画。
- * - `runtime.ownerQQ`：已被 `runtime.privateAllow`（多值）取代，留作兼容。
- * - `context.thresholdTokensOverride`：仅测试用，正常用户不该看到。
+ * 注意：这里**不是**「绕开问题的权宜之计」——
+ * `enabled`（插件总开关）和 `runtime.ownerQQ` 已经被**彻底删除**（2026-11-24 主人要求：
+ * 不要「表单隐藏」这种半吊子做法，字段本身就不该存在）。
+ *
+ * 剩下两个是**设计上就不该给普通用户看**的：
+ * - `context.thresholdTokensOverride`：仅测试用，正常用户填了会压缩异常
+ * - `llm.agentPreset`：高级用法，留空才能让每账号有不同工具集
  */
 const HIDDEN_PATHS = new Set([
-  'enabled',
-  'runtime.ownerQQ',
   'context.thresholdTokensOverride',
   'llm.agentPreset',
 ]);

@@ -13,7 +13,7 @@ function t(name, fn) {
 const acc = (qq, groups) => ({ qq, groups });
 const gmsg = (tid) => ({ scope: 'group', targetId: String(tid), senderId: '111' });
 const pmsg = (sid) => ({ scope: 'private', targetId: String(sid), senderId: String(sid) });
-const cfg = (over = {}) => ({ runtime: { ownerQQ: '505456846', groupAllow: [], ...over } });
+const cfg = (over = {}) => ({ runtime: { privateAllow: ['505456846'], groupAllow: [], ...over } });
 
 console.log('=== sessionKeyOf ===');
 
@@ -78,7 +78,7 @@ t('账号级名单为空数组 → 退回全局', () => {
   assert.strictEqual(isAllowedFor(acc('1', []), gmsg(999), c), true);
 });
 
-t('私聊：只有 ownerQQ 能触发', () => {
+t('私聊：只有私聊白名单里的号能触发', () => {
   assert.strictEqual(isAllowedFor(acc('1'), pmsg('505456846'), cfg()), true);
 });
 
@@ -86,8 +86,20 @@ t('私聊：陌生人拒绝', () => {
   assert.strictEqual(isAllowedFor(acc('1'), pmsg('999'), cfg()), false);
 });
 
-t('私聊：没配 ownerQQ 全拒', () => {
-  assert.strictEqual(isAllowedFor(acc('1'), pmsg('505456846'), cfg({ ownerQQ: '' })), false);
+t('私聊：白名单为空时全拒（安全默认）', () => {
+  assert.strictEqual(isAllowedFor(acc('1'), pmsg('505456846'), cfg({ privateAllow: [] })), false);
+});
+
+t('私聊：白名单有多个号时都放行', () => {
+  const c = cfg({ privateAllow: ['505456846', '111'] });
+  assert.strictEqual(isAllowedFor(acc('1'), pmsg('505456846'), c), true);
+  assert.strictEqual(isAllowedFor(acc('1'), pmsg('111'), c), true);
+  assert.strictEqual(isAllowedFor(acc('1'), pmsg('999'), c), false);
+});
+
+t('**ownerQQ 字段已彻底删除**（不做兼容）', () => {
+  // 传了也不会生效：privateAllow 为空就是全拒
+  assert.strictEqual(isAllowedFor(acc('1'), pmsg('505456846'), cfg({ privateAllow: [], ownerQQ: '505456846' })), false);
 });
 
 t('群号数字/字符串都能匹配', () => {

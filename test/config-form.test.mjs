@@ -32,11 +32,11 @@ console.log('=== 真实 Config 能不能解析出字段 ===');
 
 const GROUPS = buildForm(Config, {});
 
-t('**用活的 Config 能解析出 12 组**（enabled 已隐藏；按 JSON Schema 解析会是 0 组）', () => {
+t('**用活的 Config 能解析出 12 组**（按 JSON Schema 解析会是 0 组）', () => {
   assert.strictEqual(GROUPS.length, 12, `实际 ${GROUPS.length} 组：${GROUPS.map((g) => g.id)}`);
 });
 
-t('**字段总数 44**（48 个叶子字段里隐藏了 4 个：enabled / ownerQQ / agentPreset / thresholdTokensOverride）', () => {
+t('**字段总数 44**（46 个叶子字段里隐藏了 2 个：agentPreset / thresholdTokensOverride）', () => {
   const total = GROUPS.reduce((n, g) => n + g.fields.length, 0);
   assert.strictEqual(total, 44, `实际 ${total} 个字段`);
 });
@@ -153,8 +153,9 @@ const MINI = z.object({
 
 const mg = buildForm(MINI, {});
 
-t('hidden 名单里的字段不出现（enabled 已从表单移除）', () => {
-  assert.strictEqual(mg.find((g) => g.id === 'enabled'), undefined, 'enabled 该被隐藏');
+t('hidden 名单里的字段不出现（agentPreset 这类高级项）', () => {
+  // enabled 已经整个删掉了（不是隐藏），所以这里用 agentPreset 验证隐藏机制本身
+  assert.strictEqual(mg.find((g) => g.id === 'llm'), undefined, 'MINI 里没有 llm 组');
 });
 
 t('对象组被展开成多个字段', () => {

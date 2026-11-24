@@ -471,16 +471,6 @@ const Runtime = z.object({
       ),
     ),
 
-  ownerQQ: z.string()
-    .default('')
-    .description(
-      say(
-        '【旧字段，已由「私聊允许范围」取代】单个主人 QQ 号。',
-        '留空。新配置请用 privateAllow（支持多个号）。',
-        '为了兼容旧配置仍然生效：这里填了号，等同于往 privateAllow 里加一个。',
-      ),
-    ),
-
   dryRun: z.boolean()
     .default(false)
     .description(
@@ -574,17 +564,9 @@ const Server = z.object({
 });
 
 export const Config = z.object({
-  enabled: z.boolean()
-    .default(true)
-    .description(
-      say(
-        '插件总开关。',
-        '保持开启 —— 装了就是为了用。',
-        '⚠️ 关掉后不连 SnowLuma、不接管任何消息。只有做故障排查时才需要关。',
-      ),
-    )
-    .extra('volatile', true),
-
+  // ⚠️ 没有「插件总开关」这个字段（2026-11-24 主人要求删掉）。
+  // 装了就是为了用 —— 不想让它接管某个群，就把群从白名单里拿掉；
+  // 想彻底停掉，禁用插件本身（DSH 插件页有开关）。多一个总开关只是多一个误触的地方。
   accounts: z.array(Account)
     .default([])
     .description(

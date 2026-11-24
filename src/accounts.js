@@ -34,20 +34,18 @@ export function encodeSessionId(key, prefix = 'qqb-') {
 }
 
 /**
- * 私聊允许范围（多值）。
+ * 私聊允许范围。
  *
- * `privateAllow` 是新的权威字段；`ownerQQ` 是旧字段，仍然生效（为了兼容旧配置）。
- * 两者合并去重 —— 用户在任一处填了号都算数。
+ * 只有 `privateAllow` 一个来源 —— 旧的 `ownerQQ` 字段已经删除（2026-11-24，
+ * 主人明确「根本没有旧数据」，不做兼容）。
  *
  * @param {object} config
  * @returns {string[]}
  */
 export function privateAllowList(config) {
-  const runtime = config?.runtime ?? {};
-  const fromArray = Array.isArray(runtime.privateAllow) ? runtime.privateAllow : [];
-  const legacy = String(runtime.ownerQQ ?? '').trim();
+  const raw = config?.runtime?.privateAllow;
   const out = [];
-  for (const v of [...fromArray, ...(legacy ? [legacy] : [])]) {
+  for (const v of Array.isArray(raw) ? raw : []) {
     const s = String(v ?? '').trim();
     if (s && !out.includes(s)) out.push(s);
   }

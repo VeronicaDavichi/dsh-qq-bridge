@@ -68,10 +68,8 @@ export function apply(ctx, rawConfig) {
     console.log('[qq-bridge]', ...a);
   };
 
-  if (!config?.enabled) {
-    log('未启用（config.enabled=false），不接管任何消息');
-    return;
-  }
+  // 没有「插件总开关」—— 装了就是接管（2026-11-24 主人要求删掉那个字段）。
+  // 不想接某个群就把群从白名单拿掉；想彻底停就禁用插件本身。
 
   // 配置预检（007 REQ-3）：抓「合法但不完整」的配置。
   // 类型错由 DSH 的 schemastery 拦在插件之前，这里管的是

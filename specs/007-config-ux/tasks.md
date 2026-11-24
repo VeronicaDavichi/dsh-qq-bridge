@@ -17,7 +17,7 @@
 - [x] **Task 1.1** [REQ-1] 给所有 Config 字段补齐「人话四件套」
   - 实现方式：`say(what, recommend, impact)` 统一拼成三行式，47 个叶子字段全部覆盖
   - 概率类统一写成百分比人话（`0.01（即 1%）`），不再只给裸小数
-  - 危险字段补边界：`enabled` / `accounts` / `runtime.groupAllow` / `runtime.ownerQQ` /
+  - 危险字段补边界：`accounts` / `runtime.groupAllow` / `runtime.privateAllow` /
     `repeat.rate` / `sticker.visionModel` 都带 ⚠️ 或明确边界
   - **顺手修掉两个真 bug**（逐字段检查时发现）：
     ① **`send` 键重复定义** —— 第 119 行用 `Send` 常量、第 141 行又用内联对象，
@@ -40,6 +40,10 @@
     ⑦ 只配 WS（收得到发不出）⑧ **永不唤醒组合**（@ 关 + 概率 0 + 无关键词）
     ⑨ burstMax 大 + 间隔小（像刷屏）
   - 另有 3 条提示级：明文 token 泄露风险 / 强制指定 provider / 表情开着但没配标注模型
+  - **2026-11-24 后续**：`enabled`（插件总开关）和 `runtime.ownerQQ` 两个字段
+    **被彻底删除**（主人要求：不要「表单隐藏」这种半吊子做法）。
+    不接某个群就把群从白名单拿掉；想彻底停就禁用插件本身。
+    `ownerQQ` 由 `runtime.privateAllow`（多值）取代，不做旧数据兼容。
   - `blocked: true` 时 apply() 提前退出，**不崩**
   - 结果进 `/qq-bridge/health` 的 `config` 段（**只进日志和 HTTP，绝不发进 QQ 群**）
   - Test: `test/preflight.test.mjs` **28 passed**
@@ -101,7 +105,7 @@
     `value` 和 `revision`。
   - 渲染：布尔→勾选，0~1 数字→**滑块 + 百分比**，其它数字→数字框，
     字符串→文本框，数组→多行（一行一个），union→按默认值类型退化
-  - 默认只显示必配 3 组（enabled/accounts/runtime），「显示全部」才展开 13 组 47 字段
+  - 默认只显示必配 2 组（accounts/runtime），「显示全部」才展开 12 组 44 字段
   - 顶部显示预检结果；改动数实时显示；保存提交**嵌套 patch**
   - **DSH 硬约束**：配置写在 `cordis.patch.yml`（patch 文件）时，
     `settings.update` 会拒绝 —— `Configuration for "qq-bridge" is overridden by a home patch`。

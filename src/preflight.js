@@ -137,10 +137,9 @@ export function preflight(config) {
   }
 
   // ── 4. 私聊白名单：空 = 私聊全拒 ─────────────────────────
-  const privateAllow = [
-    ...(Array.isArray(runtime.privateAllow) ? runtime.privateAllow : []),
-    ...(String(runtime.ownerQQ ?? '').trim() ? [String(runtime.ownerQQ).trim()] : []),
-  ].map((v) => String(v).trim()).filter(Boolean);
+  const privateAllow = (Array.isArray(runtime.privateAllow) ? runtime.privateAllow : [])
+    .map((v) => String(v).trim())
+    .filter(Boolean);
   if (privateAllow.length === 0) {
     add(
       'warn',

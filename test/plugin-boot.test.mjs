@@ -92,7 +92,6 @@ function mockCtx(opts = {}) {
 }
 
 const baseConfig = (over = {}) => ({
-  enabled: true,
   accounts: [
     {
       qq: '2751722562',
@@ -113,15 +112,18 @@ const baseConfig = (over = {}) => ({
   context: { thresholdRatio: 0.75, targetRatio: 0.3, thresholdTokensOverride: 0 },
   emergency: { contactQQ: '505456846', cooldownMs: 300000 },
   server: { enabled: false },
-  runtime: { groupAllow: [], ownerQQ: '505456846', dryRun: true, sessionPrefix: 'test-', workspaceRoot: '' },
+  runtime: { groupAllow: [], privateAllow: ['505456846'], dryRun: true, sessionPrefix: 'test-', workspaceRoot: '' },
   ...over,
 });
 
 console.log('=== apply() 能跑完 ===');
 
-await t('enabled=false → 直接返回，不抛错', async () => {
+await t('**没有「总开关」了：不再有 enabled=false 这条短路**', async () => {
+  // 2026-11-24 删掉了顶层 enabled 字段 —— 装了就是接管。
+  // 传 enabled:false 不再有任何效果，插件照常装配。
   const r = apply(mockCtx(), baseConfig({ enabled: false }));
-  assert.strictEqual(r, undefined);
+  assert.ok(r, '不该因为 enabled 而短路');
+  assert.strictEqual(r.bots.length, 1);
 });
 
 await t('没有账号 → 直接返回', async () => {

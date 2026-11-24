@@ -50,8 +50,8 @@ const PATHS = ALL.map((f) => f.path);
 
 console.log('=== 结构完整性 ===');
 
-t('字段数与预期一致（48 个叶子字段 —— 2026-11-24 加了 privateAllow）', () => {
-  assert.strictEqual(ALL.length, 48);
+t('字段数与预期一致（46 个叶子字段）', () => {
+  assert.strictEqual(ALL.length, 46);
 });
 
 t('**send 组里没有重复定义**（2026-11-24 bug：maxSendPerHour 被覆盖成死配置）', () => {
@@ -125,10 +125,8 @@ t('概率字段的说明里给了具体推荐数值', () => {
 console.log('\n=== 危险 / 高影响字段：必须有边界警告 ===');
 
 const NEEDS_WARNING = [
-  ['enabled', '总开关'],
   ['accounts', '账号列表'],
   ['runtime.groupAllow', '群白名单'],
-  ['runtime.ownerQQ', '主人 QQ'],
   ['repeat.rate', '复读频率'],
   ['sticker.visionModel', '视觉模型'],
 ];
@@ -145,8 +143,8 @@ for (const [path, label] of NEEDS_WARNING) {
 
 console.log('\n=== 默认值合理性 ===');
 
-t('enabled 默认**开启**（装了就是为了用；安全靠群白名单兜）', () => {
-  assert.strictEqual(ALL.find((f) => f.path === 'enabled').meta.default, true);
+t('**没有「插件总开关」字段**（2026-11-24 彻底删除，不是隐藏）', () => {
+  assert.strictEqual(ALL.find((f) => f.path === 'enabled'), undefined);
 });
 
 t('runtime.groupAllow 默认空（不接管任何群）', () => {
@@ -174,8 +172,8 @@ t('llm.provider/model 默认空（跟 DSH 设置走，不打架）', () => {
 
 console.log('\n=== volatile 标记（REQ-6：热改即生效）===');
 
-t('顶层 9 个可热改组都标了 volatile', () => {
-  const groups = ['enabled', 'accounts', 'wake', 'send', 'llm', 'quick', 'repeat', 'tools',
+t('顶层 11 个可热改组都标了 volatile', () => {
+  const groups = ['accounts', 'wake', 'send', 'llm', 'quick', 'repeat', 'tools',
     'emergency', 'context', 'runtime', 'sticker'];
   for (const g of groups) {
     const s = Config.dict[g];
