@@ -7,21 +7,18 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "exports": {
     ".": "./index.js",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./client": "./client/client.js"
   },
   "files": [
     "index.js",
     "src",
+    "client",
     "cordis.patch.yml",
     "locale"
   ],
-  "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    }
-  },
   "scripts": {
-    "test": "node test/wake.test.mjs && node test/hidden-context.test.mjs && node test/faults.test.mjs && node test/title.test.mjs && node test/workspace.test.mjs && node test/compact.test.mjs && node test/transport-health.test.mjs && node test/visible.test.mjs && node test/turn.test.mjs && node test/server.test.mjs && node test/web-routes.test.mjs && node test/accounts.test.mjs && node test/preset.test.mjs && node test/secrets.test.mjs && node test/output.test.mjs && node test/plugin-boot.test.mjs && node test/persona.test.mjs && node test/repeat.test.mjs && node test/quote.test.mjs && node test/quick.test.mjs",
+    "test": "node test/wake.test.mjs && node test/hidden-context.test.mjs && node test/faults.test.mjs && node test/title.test.mjs && node test/workspace.test.mjs && node test/compact.test.mjs && node test/transport-health.test.mjs && node test/visible.test.mjs && node test/turn.test.mjs && node test/server.test.mjs && node test/web-routes.test.mjs && node test/accounts.test.mjs && node test/preset.test.mjs && node test/secrets.test.mjs && node test/output.test.mjs && node test/plugin-boot.test.mjs && node test/persona.test.mjs && node test/repeat.test.mjs && node test/quote.test.mjs && node test/quick.test.mjs && node test/client.test.mjs",
     "e2e": "playwright test",
     "e2e:ui": "playwright test --ui",
     "e2e:install": "playwright install --with-deps chromium"
@@ -31,5 +28,13 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.47.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
   }
 }

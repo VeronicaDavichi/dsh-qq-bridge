@@ -29,13 +29,46 @@
 
 ### 组件与挂载点
 
-| 层 | DSH 机制 | 位置 |
-|---|---|---|
-| 全局配置页 | `settings.section` | DSH 设置页内的插件区块 |
-| 会话配置页 | `conversation.view` | 会话标签栏「轨迹」之后（`order: 20`） |
-| 重启 / 验证 | Host `@Remote` 方法 | 由上面两个页面调用 |
-| 字段元数据 | schemastery `.description()` | 由 `settings.describe()` 驱动表单 |
-| 引导状态 | 检测「是否已配置」 | 未配置 → 展示向导 |
+**2026-11-24 实测修正**：原设计挂 `settings.section`（设置面板左侧导航），
+实测后按主人要求移除 —— 那是「账号与余额 / 通用设置 / 模型」的一级列表，
+插件挤进去像二级设置项。`@agents-anywhere/dsh-bridge-next` 同样只用前两个。
+
+| 层 | DSH Slot | 位置 | 权限 |
+|---|---|---|---|
+| 插件配置区 | `plugins.bundle.config`（key=包名） | 插件详情页「描述与 rows 之间」 | 可写（宿主给 `form`） |
+| 侧栏状态入口 | `sidebar.footer.action`（id 自定义） | 工作区列表下、登录用户上 | **只读**（弹浮层） |
+| 会话配置页 | `conversation.view` | 会话标签栏「轨迹」之后（`order: 20`） | 可写 |
+| 重启 / 验证 | Host `@Remote` 方法 | 由上面几处调用 | 动作 |
+| 字段元数据 | schemastery `.description()` | 由宿主 `form` 驱动 | — |
+
+**关键的「不写表单」**：`plugins.bundle.config` 的 ownerProps 是
+
+```ts
+export interface PluginConfigViewProps {
+  view: 'summary' | 'page'
+  form?: ConfigPageForm     // ← 宿主给的现成配置表单
+}
+```
+
+所以配置区**不用手写字段列表**，渲染 `form` 即可。拿不到 `form` 时退化成入口卡片（不白屏）。
+
+**浏览器半的装载契约**（2026-11-24 踩坑，花了半天）：
+
+```js
+window.__ModuleLoader__.load({
+  id: '<包名>',
+  factory: (require) => {
+    var module = { exports: {} }; var exports = module.exports;
+    const react = require('react');
+    ...
+    exports.apply = apply; exports.inject = inject; exports.name = name;
+    return module.exports;
+  },
+});
+```
+
+**不能写 ESM**（`export function apply`）—— 没有构建链，浏览器半只能被 loader 认领。
+写成 ESM 的现象是：**插件页和设置页都看不见，控制台也不报错**。
 
 ### 字段「人话四件套」
 
@@ -112,6 +145,95 @@
 | 未知字段 | 保留（方便回滚）+ 标黄提示 |
 
 > 旧版教训：`loadConfig()` 里一个字段非法就让整个桥接起不来，日志还只在文件里。
+
+## 视觉能力探测（REQ-10 的地基）
+
+「重建描述」要不要显示，取决于**两件事同时成立**，缺一不可。
+
+### ① 模型能看图 —— 用 DSH 官方字段，别猜
+
+```js
+const info = await llm.resolveModelInfo(provider, model);
+const canSee = (info.inputModalities ?? []).includes('image');
+```
+
+`LlmModelInfo.inputModalities` 取值 `['text']` 或 `['text','image']`。
+
+**实测 `dsh-llm-deepseek` 内置 catalog**（`lib/index.js` 的 `DEFAULT_MODELS`）：
+
+| 模型 | `inputModalities` | 能重建描述 |
+|---|---|---|
+| `deepseek-flash`（V4.1-Flash，**默认**） | `["text","image"]` | ✅ |
+| `deepseek-v4-pro` | 未声明 → 默认 `["text"]` | ❌ |
+
+⚠️ 注意 `v4-pro` 更强却**没有**视觉声明 —— 所以**不能按「模型强弱」推断**，必须读字段。
+
+### ② 有地方存图 —— `attachments` 服务
+
+光有视觉模型不够。DSH 内部检查**两个条件**，缺一就抛 `UNSUPPORTED_CONTENT`：
+
+```js
+// dsh-llm-deepseek/lib/index.js:1490
+if (model?.inputModalities?.includes('image') !== true || attachments === void 0)
+  throw new LlmError('...requires a vision model and attachment service', 'UNSUPPORTED_CONTENT')
+```
+
+所以探测表达式是：
+
+```js
+const ready = canSee && Boolean(ctx.get('attachments'));
+```
+
+发图时用 `attachments.saveImage({ data, mediaType })` 拿 `ImageAttachmentRef`，
+再把 `{ type: 'image', attachment: ref }` 放进 messages。
+
+### 三种状态 → 三种 UI
+
+| 探测结果 | UI |
+|---|---|
+| `ready === true` | 显示「重建描述」+ 二次确认勾选 |
+| `ready === false`（明确无视觉） | **隐藏** + 一行灰字说明原因 |
+| 探测失败（服务未就绪 / 字段未声明） | **隐藏** + 提供「我的模型能看图」手动覆盖（默认关） |
+
+**为什么留手动覆盖**：自定义 provider（`hongwang` / `pi-ai`）未必填 `inputModalities`，
+直接判死会冤枉能看图的模型。强开后若真不支持，捕获 `UNSUPPORTED_CONTENT` 提示即可，
+不会静默失败。
+
+### 渲染时序
+
+`resolveModelInfo` 是 **async**，配置页渲染时不能同步拿到：
+
+```
+渲染 → 显示「检测中…」（约 100ms）→ 拿到结果 → 显示或隐藏
+```
+
+不能因为探测慢就卡住整个配置页。
+
+## 表情维护的三个动作
+
+「有人乱改表情包」和「归类判定跑偏」是两种事，代价差 **1000 倍**，不能合成一个按钮。
+
+| 动作 | 依赖 | 耗时 | 覆盖范围 |
+|---|---|---|---|
+| **同步表情** | SnowLuma 表情列表 | 秒级 | 只增删记录，不动 `note` / `tags` |
+| **重建分类** | 无（本地词典） | 毫秒级 | 只动 `tags[]`，不动 `note` |
+| **重建描述** | 视觉模型 + `attachments` | **30~60 秒** | 只动 `note_source='auto'`，**保留 manual** |
+
+**为什么「重建分类」能毫秒级**：`tags[]` 是从 `note` 用本地词典推断的（005 的设计），
+改几个词表重算一遍就行，不用碰模型。大多数「归类跑偏」只需要这一个。
+
+**为什么必须区分 `note_source`**：`note` 有两个来源（视觉生成 / 人工手写）。
+不标记来源就全量重算，会**冲掉主人精心写的标注**。所以 005 要加：
+
+```sql
+note_source TEXT DEFAULT 'auto'   -- 'auto' | 'manual'
+```
+
+### 并发与阻塞
+
+- 同一账号**不并发**（按钮 disabled），不同账号可并行
+- 重建在后台跑，**不阻塞消息链路** —— 群里有消息照常处理
+- 完成后给摘要：成功 N / 失败 M / 耗时
 
 ## ⚠️ 实现坑：volatile 字段是引用对象
 

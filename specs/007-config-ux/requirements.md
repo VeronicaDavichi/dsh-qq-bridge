@@ -17,23 +17,14 @@ tags:
 
 ## Overview
 
-旧版 `qq-bridge` 的配置是 `config.json` —— 几百行嵌套 JSON：
-
-```json
-"socialV2": {
-  "wake": { "recommendedProbability": 0.05, "keywordProbability": 0.02, ... },
-  "send": { "burstMaxMessages": 8, "maxSendPerHour": 60, ... },
-  "sticker": { "promptMaxStickers": 8, "includeInPrompt": true, ... }
-}
-```
-
-**小白面对这个**：① 不知道 `0.05` 是 5% 还是 0.05% ② 不知道改哪个能解决「太吵」
-③ 改错一个逗号整个插件起不来 ④ 没有推荐值、没有说明、没有边界提示。
+旧版 `qq-bridge` 的配置是几百行嵌套 JSON（`recommendedProbability: 0.05`、
+`burstMaxMessages: 8`、`promptMaxStickers: 8`…）。小白面对它：不知道 `0.05` 是 5% 还是 0.05%、
+不知道改哪个能解决「太吵」、改错一个逗号整个插件起不来、没有推荐值也没有边界提示。
 
 **这不是配置，是考试。**
 
 **目标**：① 不看文档也能配 ② 说人话（不出现 `0.05`，出现「偶尔接话」）
-③ 错了能修（错误消息说清「发生了什么 + 原因 + 怎么修」）④ 兜得住（非法配置不崩溃）
+③ 错了能修（说清「发生了什么 + 原因 + 怎么修」）④ 兜得住（非法配置不崩溃）
 
 **不做什么**：❌ 不隐藏高级配置（极客要能改）❌ 不做成「傻瓜化到没得调」
 
@@ -155,19 +146,28 @@ tags:
 
 **Priority**: P1 · **Dependencies**: REQ-1, REQ-4
 
-### REQ-6: 全局配置页（`settings.section`）
+### REQ-6: 插件详情页配置区（`plugins.bundle.config`）
 
-**User Story**: 作为用户，我想在 DSH 设置页里看到这个插件的配置，改完不用重启 DSH 就生效。
+**User Story**: 作为用户，我想在插件管理里找到这个插件就能改配置，改完不用重启 DSH 就生效。
 
 **Acceptance Criteria**:
-1. GIVEN 插件已启用 WHEN 打开 DSH 设置页 THEN 系统 SHALL 渲染出插件区块
-2. GIVEN 该区块 WHEN 渲染 THEN 系统 SHALL 读 `settings.describe()` 驱动表单（不手写字段列表）
+1. GIVEN 插件已启用 WHEN 打开「插件管理 → 本插件详情页」 THEN
+   系统 SHALL 在描述与 rows 之间渲染出配置区
+2. GIVEN 该区块 WHEN 渲染 THEN 系统 SHALL 使用宿主传进来的 `form`（`ConfigPageForm`）
+   驱动表单，SHALL NOT 手写字段列表
 3. GIVEN 标记为 volatile 的字段 WHEN 保存 THEN 系统 SHALL 立即生效（无需重启 DSH）
 4. GIVEN 非 volatile 字段 WHEN 保存 THEN 系统 SHALL 明确提示「需重启 DSH 生效」
+5. GIVEN 宿主不提供 `form` WHEN 渲染 THEN 系统 SHALL 退化为入口卡片（不白屏），
+   并显示一行说明
 
 **Priority**: P0 · **Dependencies**: REQ-1
 
-**交互控件清单（全局配置页）**：
+> ⚠️ **2026-11-24 修正**：原设计挂 `settings.section`（设置面板左侧导航），
+> 实测后按主人要求**移除**。`dsh-bridge-next` 同样只用 `plugins.bundle.config` + 侧栏，
+> 没挂 `settings.section` —— 那是「账号与余额 / 通用设置 / 模型」的一级列表，
+> 插件挤进去像二级设置项。
+
+**交互控件清单（插件详情页配置区）**：
 
 | 控件 | data-testid | 触发行为 | 副作用（可观察） |
 |------|-------------|---------|----------------|
@@ -216,6 +216,75 @@ tags:
 
 **Priority**: P0 · **Dependencies**: REQ-6
 
+### REQ-9: 侧栏状态入口（只读）
+
+**User Story**: 作为用户，我想在侧边栏一眼点到桥接状态，
+但**不想在这里改配置** —— 状态归状态，配置归配置。
+
+**Acceptance Criteria**:
+1. GIVEN DSH 已加载 THEN 侧边栏底部（工作区列表下、登录用户上）SHALL 出现 🐟 入口，
+   位置由 `sidebar.footer.action` 提供
+2. GIVEN 侧栏处于窄栏（56px）WHEN 渲染 THEN SHALL 只显示图标；宽栏 SHALL 显示「🐟 QQ 桥接」
+3. GIVEN 点击入口 WHEN 操作 THEN 系统 SHALL 弹出浮层，SHALL NOT 跳转新标签页
+4. GIVEN 浮层打开 WHEN 渲染 THEN 系统 SHALL 并发拉取 `/qq-bridge/status` 与 `/qq-bridge/health`，
+   显示账号连接状态与组件故障
+5. GIVEN 浮层内所有内容 WHEN 查看 THEN SHALL 全部**只读**，SHALL NOT 提供任何可编辑控件
+6. GIVEN 浮层打开 WHEN 按 Esc 或点击遮罩空白 THEN 系统 SHALL 关闭；点击浮层内部 SHALL NOT 关闭
+7. GIVEN 浮层 WHEN 渲染 THEN 配色 SHALL 只用 DSH 主题 token，SHALL NOT 写死任何颜色
+
+**Priority**: P0 · **Dependencies**: 无
+
+**交互控件清单（侧栏入口 + 状态浮层）**：
+
+| 控件 | data-testid | 触发行为 | 副作用（可观察） |
+|------|-------------|---------|----------------|
+| 侧栏入口 | `btn-sidebar-entry` | 切换浮层开合 | `aria-expanded` 同步变化 |
+| 关闭 × | `btn-dialog-close` | 关闭浮层 | 浮层消失 |
+| 打开完整健康页 | `btn-dialog-health` | 新标签页打开 `/qq-bridge/health` | 新标签页出现 |
+| 遮罩 | `qq-bridge-dialog-mask` | 点空白关闭 | 浮层消失 |
+
+> **只读原则**：浮层里**不出现**输入框、开关、滑块、保存按钮。
+> 改配置去插件详情页。这条是主人 2026-11-24 明确要求的。
+
+### REQ-10: 表情数据维护动作
+
+**User Story**: 用户可能随时在 QQ 里增删表情、改备注。我不想这些变动让归类判定越跑越偏，
+也不想为修一次判定就把手写的标注全冲掉。
+
+**Acceptance Criteria**（三个动作分开做 —— 代价差 1000 倍，不能合成一个按钮）：
+
+1. GIVEN 点「同步表情」 WHEN 执行 THEN SHALL 从 SnowLuma 拉列表**增量**增删记录，
+   SHALL NOT 触碰已有 `note` / `tags`
+2. GIVEN 点「重建分类」 WHEN 执行 THEN SHALL 用**本地词典**从 `note` 重算 `tags[]`，
+   SHALL NOT 调模型、SHALL NOT 改 `note`
+3. GIVEN 点「重建描述」 WHEN 执行 THEN SHALL 调视觉模型重算 `note`，
+   SHALL 只覆盖 `note_source='auto'` 的条目，SHALL **保留 `manual`**
+4. GIVEN 模型 `inputModalities` 含 `'image'` 且 `attachments` 可用 WHEN 渲染 THEN
+   SHALL 显示「重建描述」
+5. GIVEN 无视觉 或 `attachments` 不可用 WHEN 渲染 THEN SHALL **隐藏** + 一行灰字说明原因
+6. GIVEN 探测失败（llm 未就绪 / 字段未声明）WHEN 渲染 THEN SHALL 按「无视觉」处理，
+   并提供**手动覆盖开关**（默认关）
+7. GIVEN 用户强开覆盖 WHEN 执行 THEN SHALL 尝试；真不支持时捕获 `UNSUPPORTED_CONTENT`
+   并提示「模型不支持图片」，SHALL NOT 崩溃
+8. GIVEN 多账号 WHEN 触发 THEN SHALL 明确作用于哪个账号（各账号表情库完全不同）
+9. GIVEN 同一账号正在执行 WHEN 再次点击 THEN 按钮 SHALL disabled
+10. GIVEN 重建进行中 WHEN 群里有消息 THEN SHALL 正常处理（不阻塞消息链路）
+11. GIVEN 动作完成 WHEN 显示 THEN SHALL 给出摘要（成功 N / 失败 M / 耗时）
+12. GIVEN 「重建描述」 WHEN 渲染 THEN SHALL 标注预估耗时与计费说明
+
+**Priority**: P1 · **Dependencies**: REQ-6, [005](../005-sticker-init-classify/README.md)
+
+**交互控件清单（表情维护）**：
+
+| 控件 | data-testid | 触发行为 | 副作用（可观察） |
+|------|-------------|---------|----------------|
+| 同步表情 | `btn-sticker-sync` | 拉列表增量合并 | 总数变化；日志「新增 N / 移除 M」 |
+| 重建分类 | `btn-sticker-retag` | 本地词典重算 `tags[]` | 分类分布变化；耗时 < 1s |
+| 重建描述 | `btn-sticker-redesc` | 视觉模型重算 `note` | 需先勾选；进度条推进 |
+| 重建描述勾选 | `cb-sticker-redesc` | 二次确认 | 未勾选时按钮 disabled |
+| 手动覆盖视觉 | `sw-sticker-force-vision` | 强制显示重建描述 | 探测失败时也能强开 |
+| 账号选择 | `sel-sticker-account` | 选择作用于哪个账号 | 按钮只作用该账号 |
+
 ## Non-Functional Requirements
 
 - WHEN 打开配置页 THEN 首屏渲染 SHALL 在 1 秒内完成
@@ -227,8 +296,13 @@ tags:
 
 - **volatile 字段是引用对象**：`apply()` 收到的不是原始值，是 `{ get(), [Symbol.volatile.write] }`，
   必须 `unwrap()` 一次；且 volatile **不能嵌套**在另一个 volatile 里。
-- **服务就绪时序**：`settings` / `webServer` / `sessionTitle` 在 `apply()` 时可能未就绪 → 延迟获取或 `ctx.inject`。
-- **不 require DSH 的 primitive 包**：升级时会炸；控件自己写，主题用 `--dsw-alias-*`。
+- **服务就绪时序**：`settings` / `webServer` / `llm` / `attachments` 在 `apply()` 时可能未就绪
+  → 延迟获取或 `ctx.inject`。
+- **不 require DSH 的 primitive 包**（`@deepseek-ai/dsh-client-ui-primitives` 在本机**并不存在**，
+  `dsh-bridge-next` 用它只是因为那是源码构建产物）；控件自己写。
+- **配色只能量不能猜**：DSH 的 alias token 定义在 **`body`** 上（不是 `:root`），
+  且 `bg-overlay` 在深色下是 `#61666b`（中灰，不是弹窗面）、`brand-primary` 是 `#f9fafb`（近白）。
+  用浏览器 `getComputedStyle(document.body)` 实测，颜色**不写硬编码 fallback**。
 - **假设**：向导第①步的「自动发现」读 SnowLuma 的 `config/onebot_*.json`（与 001 的 `homeDir` 教训一致 ——
   自动扫描易静默失败，所以**必须同时提供手动填写**）。
 
@@ -242,6 +316,8 @@ tags:
 - [ ] 滑块拖动时能实时看到底层值
 - [ ] 所有错误消息都包含「发生了什么 + 原因 + 怎么修」
 - [ ] 重启按钮生效且不重启 DSH 进程
+- [ ] 侧栏 🐟 点开是浮层（不跳标签页），里面**全部只读**，深/浅主题都跟随
+- [ ] 表情维护三个动作分开，`重建描述` 在无视觉能力时**不出现**
 
 ## Glossary
 
@@ -251,3 +327,5 @@ tags:
 | volatile 字段 | `.extra('volatile', true)` 的字段，改完无需重启即生效 |
 | 三层继承 | 全局 → 账号 → 会话，后者覆盖前者 |
 | 圈子主题 | 每个群一段话，告诉 bot「这里是什么地方」（旧版 `initialPrompt`） |
+| `inputModalities` | DSH 的模型能力字段；含 `'image'` 表示该模型能看图 |
+| `note_source` | 表情 `note` 的来源标记：`auto`（视觉生成）/ `manual`（人工手写） |

@@ -1,45 +1,55 @@
-spec(007): 拆成四文件并细化（需求 / 设计 / 任务 / 入口）
+spec(007): 补 REQ-9 侧栏只读浮层 + REQ-10 表情维护三动作
 
-原 007 是 300 行单文件，把「要什么」「怎么做」「还剩什么」混在一起。
-拆完后：需求可二值判定、设计能查到坑、任务能按 Phase 推进。
+按主人 2026-11-24 的几轮讨论定稿。
 
-## 四文件
+## 新增两条需求
 
-- README.md         53 行  入口 + 导航 + 已知约束 + 与其他 spec 的关系
-- requirements.md  253 行  8 条 REQ + EARS + 2 张控件清单 + docs 摘要
-- design.md        180 行  三层递进 / 控件映射 / 向导时序 / volatile 坑 / 数据模型
-- tasks.md         184 行  Phase 1~7，19 条任务，每条带 Test 与 Refs
+REQ-9 侧栏状态入口（只读）
+  - 挂在 sidebar.footer.action（工作区列表下、登录用户上）
+  - 点击弹浮层，不跳标签页
+  - **全部只读**：不出现输入框/开关/滑块/保存按钮
+  - 配置归插件详情页，状态归浮层 —— 两边不混
 
-## 8 条需求
+REQ-10 表情数据维护动作
+  - 同步表情   秒级   增量增删，不动 note/tags
+  - 重建分类   毫秒级 本地词典重算 tags，不动 note
+  - 重建描述   30~60s 视觉模型重算 note，只覆盖 auto，保留 manual
+  - 三个动作代价差 1000 倍，不能合成一个按钮
 
-REQ-1 字段「人话四件套」（中文标题 / 说明 / 推荐值 / 影响提示）  P0
-REQ-2 自然语言 → 控件（滑块 / 开关 / 高级面板 / diff 预览）      P2
-REQ-3 配置非法不崩溃（退回默认 + 标红 + 标黄未知字段）           P0
-REQ-4 错误消息「三件套」（发生了什么 / 原因 / 怎么修）           P1
-REQ-5 首次配置向导 5 步（连接 / 账号 / 群 / 氛围 / 验证）        P1
-REQ-6 全局配置页 settings.section                                P0
-REQ-7 会话配置页 conversation.view + 三层覆盖                     P0
-REQ-8 重启桥接按钮（不重启 DSH 进程）                            P0
+## 修正 REQ-6
 
-## 关键设计决策
+原设计挂 settings.section（设置面板左侧导航），实测后按主人要求移除。
+现在挂 plugins.bundle.config（插件详情页），和 @agents-anywhere/dsh-bridge-next 一致。
+渲染宿主给的 form（ConfigPageForm），不手写字段列表。
 
-- 表单由 settings.describe() 驱动，不手写字段列表（说明只维护一份）
-- 会话配置**稀疏存**（只存被覆盖字段），全局改动能传导到未覆盖会话
-- 向导「自动发现 + 手动填」并存 —— 自动扫描易静默失败（001 的 homeDir 教训）
-- 人话四件套都塞进 schemastery .description()，不额外造 UI 元素
-- 重启按钮只重建连接，不踢掉用户正在用的 DSH 页面
+## 视觉能力探测（查了 DSH 权威实现）
 
-## 硬规则遵循
+用 LlmModelInfo.inputModalities，实测 dsh-llm-deepseek 内置 catalog：
+  deepseek-flash（V4.1-Flash，默认）  ["text","image"]  能重建描述
+  deepseek-v4-pro                     未声明 → ["text"]  不能
+注意 v4-pro 更强却没视觉声明，所以不能按模型强弱推断。
 
-- docs/ 全量扫描：requirements.md 第 0 节分 5 类，docs/ 引用 13 次
-- 无 UI 原型（无 Figma/妙悟/设计稿）→ 明确标注不适用视觉对照规则
-- UI 需求全部配 E2E：tasks.md 里 16 处 verify-e2e.sh 引用
-  新增 e2e/qq-bridge-config.spec.ts（Task 7.1）与 e2e/qq-bridge-wizard.spec.ts（Task 7.2）
-- 2 张交互控件清单（全局页 5 个控件 / 会话页 5 个控件），每个都有 data-testid 与可观察副作用
-- 19 条任务全部有 Test 与 Refs
+光有视觉模型不够 —— dsh-llm-deepseek/lib/index.js:1490 检查两个条件：
+  model.inputModalities 含 image  &&  attachments !== undefined
+缺一抛 UNSUPPORTED_CONTENT。所以探测表达式是 canSee && Boolean(ctx.get('attachments'))。
 
-## 与其他 spec
+三种状态三种 UI：ready → 显示；明确无视觉 → 隐藏；探测失败 → 隐藏 + 手动覆盖（默认关）。
+留手动覆盖是因为自定义 provider 未必填 inputModalities，直接判死会冤枉能看图的模型。
 
-- 001 的原 Task 6.3~6.5（配置页）已整体搬到本 Spec 的 Phase 2~4
-- 002 负责会话页的字段与 UI 细节，本 Spec 负责落地与 E2E
-- 009 的错误消息与本 Spec 的三件套共用文案规范
+## 005 补一个字段
+
+sticker 表加 note_source（'auto' | 'manual'）。
+note 有两个来源（视觉生成/人工手写），不标来源就全量重算会冲掉手写标注。
+迁移时已有行保守判为 manual —— 宁可不覆盖。
+
+## 文档
+
+README.md        53 → 74 行（加需求一览表 + 6 条约束）
+requirements.md 253 → 331 行（10 条 REQ / GIVEN 59 / docs 引用 13 次）
+design.md       180 → 302 行（加挂载点修正、ModuleLoader 契约、视觉探测、表情三动作）
+tasks.md        184 → 267 行（Phase 1~8 / 27 任务，全部带 Test 与 Refs）
+
+同时补进 design 的实现坑（今天踩的）：
+  - 浏览器半必须走 window.__ModuleLoader__.load，不能写 ESM
+  - 配色只能量不能猜：alias token 在 body 上不是 :root；
+    bg-overlay 深色 #61666b 是中灰不是弹窗面；brand-primary #f9fafb 做按钮底会白底白字

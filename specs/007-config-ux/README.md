@@ -23,17 +23,38 @@ tags:
 
 | 文件 | 内容 | 何时读 |
 |---|---|---|
-| [requirements.md](./requirements.md) | 8 条 REQ + EARS 验收 + 控件清单 + docs 摘要 | 想知道「要做什么」「怎样算做完」 |
-| [design.md](./design.md) | 三层递进、控件映射、向导时序、`volatile` 坑、数据模型 | 想知道「怎么做」「为什么这么做」 |
-| [tasks.md](./tasks.md) | Phase 1~7 任务清单，每条带验证与 REQ 引用 | 想知道「还剩什么」 |
+| [requirements.md](./requirements.md) | 10 条 REQ + EARS 验收 + 4 张控件清单 + docs 摘要 | 想知道「要做什么」「怎样算做完」 |
+| [design.md](./design.md) | 三层递进、挂载点、视觉探测、表情三动作、`volatile` 坑、数据模型 | 想知道「怎么做」「为什么这么做」 |
+| [tasks.md](./tasks.md) | Phase 1~8，27 条任务，每条带 Test 与 REQ 引用 | 想知道「还剩什么」 |
+
+## 需求一览
+
+| REQ | 内容 | 优先级 |
+|---|---|---|
+| REQ-1 | 字段「人话四件套」（标题 / 说明 / 推荐值 / 影响提示） | P0 |
+| REQ-2 | 自然语言 → 控件（滑块 / 开关 / 高级面板 / diff） | P2 |
+| REQ-3 | 配置非法不崩溃（退回默认 + 标红 + 标黄） | P0 |
+| REQ-4 | 错误消息「三件套」（发生了什么 / 原因 / 怎么修） | P1 |
+| REQ-5 | 首次配置向导 5 步 | P1 |
+| REQ-6 | 插件详情页配置区（`plugins.bundle.config`） | P0 |
+| REQ-7 | 会话配置页（`conversation.view`）+ 三层覆盖 | P0 |
+| REQ-8 | 重启桥接按钮（不重启 DSH） | P0 |
+| REQ-9 | 侧栏状态入口（**只读**浮层） | P0 |
+| REQ-10 | 表情数据维护（同步 / 重建分类 / 重建描述） | P1 |
 
 ## 已知约束（动手前必看）
 
 1. **volatile 字段是引用对象**：`apply()` 收到的是 `{ get(), [Symbol.volatile.write] }`，
    必须 `unwrap()`；且 volatile **不能嵌套**在另一个 volatile 里。
-2. **表单由 `settings.describe()` 驱动**，不手写字段列表 —— 否则字段说明要维护两份。
-3. **不 require DSH 的 primitive 包**，升级时会炸；控件自己写，主题用 `--dsw-alias-*`。
-4. **向导的「自动发现」必须与「手动填写」并存** —— 自动扫描易静默失败（001 的 `homeDir` 教训）。
+2. **浏览器半必须走 `window.__ModuleLoader__.load({ id, factory })`**，不能写 ESM。
+   写成 `export function apply` 的现象是「插件页和设置页都看不见，控制台也不报错」。
+3. **配置区渲染宿主给的 `form`**，不手写字段列表 —— 否则字段说明要维护两份。
+4. **配色只能量不能猜**：alias token 定义在 `body` 上（不是 `:root`）；
+   `bg-overlay` 深色是 `#61666b`（中灰，不是弹窗面）、`brand-primary` 是 `#f9fafb`（近白）。
+   颜色**不写硬编码 fallback**。
+5. **视觉能力要探测两项**：`inputModalities` 含 `image` **且** `attachments` 可用，
+   缺一就抛 `UNSUPPORTED_CONTENT`。
+6. **向导的「自动发现」必须与「手动填写」并存** —— 自动扫描易静默失败（001 的 `homeDir` 教训）。
 
 ## 与其他 Spec 的关系
 
@@ -41,7 +62,7 @@ tags:
 |---|---|
 | [001](../001-dsh-qq-bridge-plugin/README.md) | 父 spec。原 Task 6.3~6.5（配置页）已搬到本 Spec 的 Phase 2~4 |
 | [002](../002-session-config-view/README.md) | 会话配置页的**字段与 UI 细节**在那份；本 Spec 负责落地与 E2E |
-| [005](../005-sticker-init-classify/README.md) | 「少发点表情」滑块对应的 `sticker.rate` 由它定义 |
+| [005](../005-sticker-init-classify/README.md) | 表情库与归类。本 Spec 的 REQ-10 需要它先加 `note_source` 字段 |
 | [009](../009-fault-visibility/README.md) | 错误消息的「三件套」与健康面板共用一套文案规范 |
 
 ## 为什么拆成四文件
@@ -50,4 +71,4 @@ tags:
 拆完之后：需求可二值判定、设计能查到坑、任务能按 Phase 推进。
 
 **本 Spec 无 UI 原型**（无 Figma / 妙悟 / 设计稿），所以不涉及视觉对照任务；
-界面按 DSH 现有控件惯例实现。
+界面按 DSH 现有控件惯例实现，配色全部用浏览器实测的 DSH token。
