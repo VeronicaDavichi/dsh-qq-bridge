@@ -1331,7 +1331,17 @@ export function apply(ctx, rawConfig) {
       if (e?.code === 'conflict') {
         return { ok: false, code: 'conflict', error: String(e.message ?? e) };
       }
-      return { ok: false, error: `会话配置读写失败：${String(e?.message ?? e).slice(0, 160)}` };
+      // DB 类错误翻成人话并标成「可恢复」—— 聊天链路不受影响，
+      // 用户需要知道这一点，否则会以为整个插件坏了（002 Task 5.2）
+      const { humanizeDbError } = await import('./src/session-config-db.js');
+      const h = humanizeDbError(e);
+      log(`[session-config] 读写失败（${h.code}，聊天不受影响）：${h.message}`);
+      return {
+        ok: false,
+        code: h.code,
+        error: h.message,
+        recoverable: h.recoverable,
+      };
     }
   };
 

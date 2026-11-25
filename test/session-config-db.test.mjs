@@ -22,6 +22,7 @@ import {
   saveSessionPatch,
   isQqSession,
   DEFAULT_SESSION_PREFIX,
+  humanizeDbError,
 } from '../src/session-config-db.js';
 import { SCHEMA_VERSION } from '../src/session-config.js';
 
@@ -243,6 +244,88 @@ t('普通会话认不出', () => {
   for (const id of ['abc', '', null, undefined, 'session-1', 'qq-1']) {
     assert.strictEqual(isQqSession(id), false, `${id} 不该被认成 QQ 会话`);
   }
+});
+
+console.log('\n=== DB 不可用时的降级（002 Task 5.2）===');
+
+t('**SQLITE_CANTOPEN → 人话说「打不开」**', () => {
+  const r = humanizeDbError(new Error('SQLITE_CANTOPEN: unable to open database file'));
+  assert.strictEqual(r.code, 'db-unavailable');
+  assert.ok(r.message.includes('打不开'));
+  assert.strictEqual(r.recoverable, true, '聊天不受影响 = 可恢复');
+});
+
+t('权限错误（EPERM/EACCES）也归到「打不开」', () => {
+  assert.strictEqual(humanizeDbError(new Error('EPERM: operation not permitted')).code, 'db-unavailable');
+  assert.strictEqual(humanizeDbError(new Error('EACCES: permission denied')).code, 'db-unavailable');
+});
+
+t('只读库 → 提示检查权限', () => {
+  const r = humanizeDbError(new Error('attempt to write a readonly database'));
+  assert.strictEqual(r.code, 'db-readonly');
+  assert.ok(r.message.includes('权限'));
+});
+
+t('损坏 → 提示可以删库重建，并警告会丢数据', () => {
+  const r = humanizeDbError(new Error('SQLITE_CORRUPT: database disk image is malformed'));
+  assert.strictEqual(r.code, 'db-corrupt');
+  assert.ok(r.message.includes('删掉'), '要告诉用户怎么办');
+  assert.ok(r.message.includes('丢'), '也要警告代价');
+});
+
+t('磁盘满', () => {
+  assert.strictEqual(humanizeDbError(new Error('database or disk is full')).code, 'db-full');
+  assert.strictEqual(humanizeDbError(new Error('ENOSPC: no space left')).code, 'db-full');
+});
+
+t('锁住 → 提示稍后再试（不是坏了）', () => {
+  const r = humanizeDbError(new Error('database is locked'));
+  assert.strictEqual(r.code, 'db-busy');
+  assert.ok(r.message.includes('稍等'));
+});
+
+t('**未知错误也给得出人话**（不能空手返回）', () => {
+  const r = humanizeDbError(new Error('something weird'));
+  assert.strictEqual(r.code, 'db-error');
+  assert.ok(r.message.length > 0);
+  assert.strictEqual(r.recoverable, true);
+});
+
+t('**humanizeDbError 永不抛错**（null / 字符串 / 对象都行）', () => {
+  for (const bad of [null, undefined, '', 'plain string', { foo: 1 }, 42]) {
+    const r = humanizeDbError(bad);
+    assert.ok(typeof r.message === 'string' && r.message.length > 0, '输入 ' + JSON.stringify(bad));
+    assert.ok(typeof r.code === 'string');
+  }
+});
+
+t('**所有 DB 错误都标 recoverable**（聊天永远不受影响）', () => {
+  const samples = [
+    'SQLITE_CANTOPEN: x', 'readonly database', 'malformed', 'disk is full',
+    'database is locked', 'whatever',
+  ];
+  for (const msg of samples) {
+    assert.strictEqual(humanizeDbError(new Error(msg)).recoverable, true, msg);
+  }
+});
+
+t('**库关掉之后再操作 → 抛出而不是静默返回空**', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-closed-'));
+  const db = new DatabaseSync(path.join(dir, 't.db'), { allowExtension: true });
+  ensureSessionConfigTable(db);
+  writeSessionConfig(db, SID, { probability: 0.3 }, 0);
+  db.close();
+
+  // 关闭后再读应该抛（调用方据此降级），而不是返回「空配置」假装正常
+  assert.throws(
+    () => readSessionConfig(db, SID),
+    (e) => {
+      const h = humanizeDbError(e);
+      assert.ok(h.message.length > 0);
+      return true;
+    },
+  );
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);

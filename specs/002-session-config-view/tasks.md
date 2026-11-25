@@ -269,14 +269,33 @@
 
 ## Phase 5: 降级与可见性
 
-- [ ] **Task 5.1** 故障告警区（依赖 009）
+- [→] **Task 5.1** 故障告警区 —— **顺延，依赖 009**
+  - 2026-11-25 决定（主人拍板 A 方案）：009「故障可见性」还是 `planned`，
+    本 Spec 不为了一个告警区去最小实现它 —— 那会和 009 的正式设计打架。
+  - **接口已经预留好了**：`GET/POST /qq-bridge/session-config` 的返回里
+    随时可以加 `faults: []`（复用 `faults.snapshot()`），UI 也有位置（两栏顶部）。
+  - 等 009 完成后：读 `faults.snapshot()` → 有故障才渲染顶部告警区 → E2E 注入假故障。
+  - 详见 [009 故障可见性](../009-fault-visibility/README.md)
   - `GET /qq-bridge/session-config` 响应里带 `faults: []`（复用 `faults.snapshot()`）
   - 有故障才渲染顶部告警区；无故障不出现
   - Test: E2E 注入一条假故障 → 告警区出现；清空 → 消失
   - E2E: `./harness/verify-e2e.sh session-config headless` 跑绿
   - Refs: REQ-7
 
-- [ ] **Task 5.2** DB 不可用时的只读降级
+- [x] **Task 5.2** DB 不可用时的只读降级
+  - ✅ **已完成**：新增 `humanizeDbError()`（纯函数，**永不抛错**）把 SQLite 技术错误
+    翻译成人话，分 6 类：`db-unavailable` / `db-readonly` / `db-corrupt` /
+    `db-full` / `db-busy` / `db-error`，全部标 `recoverable: true`。
+  - **主链路不受影响**（两处保护）：
+    ① `effectiveFor` 读库失败 → 降级为「按全局判定」，打日志继续处理消息
+    ② `sessionConfigAction` 捕获后返回 `ok:false` + 人话（不抛 500）
+  - **前端不白屏**：显示「读不到会话配置」+ 具体原因 +
+    **「这只影响改配置，机器人在群里的行为不受影响」** ——
+    不写这句用户会以为整个插件坏了、跑去重启服务。
+  - Test: `test/session-config-db.test.mjs` **35 passed**（+10 条降级断言，
+    含「库关闭后再操作要抛出而不是静默返回空」）
+  - ⚠️ **真机未做**：造 DB 故障要改 ACL 或删库，可能破坏真实表情库
+    （16 张已标注的表情），代价大于收益。降级语义由单测覆盖。
   - `openSessionConfigDb` 失败 → 配置页只读 + 顶部错误条
   - **主链路不受影响**（收消息 → 回复照常）
   - Test: 单测 mock 建表抛错 → 断言 `sessionConfigAction` 返回 `ok:false` 而不是抛

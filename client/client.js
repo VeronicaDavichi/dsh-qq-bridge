@@ -2810,9 +2810,27 @@ window.__ModuleLoader__.load({
           'div',
           {
             'data-testid': testid + '-error',
-            style: { ...S.hint, padding: '16px', color: 'var(--dsw-alias-state-error-primary)' },
+            style: {
+              padding: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+              color: 'var(--dsw-alias-label-primary)',
+            },
           },
-          '读不到会话配置：' + (error || '未知错误'),
+          h(
+            'div',
+            { style: { fontSize: '13px', fontWeight: 600, color: 'var(--dsw-alias-state-error-primary)' } },
+            '读不到会话配置',
+          ),
+          h('div', { style: S.hint }, error || '未知错误'),
+          // 必须说清「聊天不受影响」—— DB 挂了配置改不了，但机器人照常工作。
+          // 不写这句，用户会以为整个插件坏了，跑去重启服务。
+          h(
+            'div',
+            { 'data-testid': testid + '-error-hint', style: { ...S.hint, fontSize: '11px' } },
+            '这只影响「改配置」。机器人在群里/私聊里的行为不受影响，仍然按全局配置工作。',
+          ),
         );
       }
 

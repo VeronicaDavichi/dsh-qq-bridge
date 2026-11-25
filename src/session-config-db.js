@@ -228,3 +228,60 @@ export function saveSessionPatch(db, sessionId, rawPatch, expectedRevision) {
   const { revision } = writeSessionConfig(db, sessionId, merged, expectedRevision);
   return { revision, patch, merged, deletions, dropped, errors: [] };
 }
+
+/**
+ * 把 SQLite 的技术错误翻成人话（002 Task 5.2）。
+ *
+ * **永不抛错**，拿不到 message 也能返回一句能看的话。
+ *
+ * 为什么要分类：DB 挂掉时用户只看到「读写失败」会以为整个插件坏了，
+ * 实际上聊天链路完全不受影响（`effectiveFor` 会降级为按全局判定）。
+ * 分出「打不开 / 只读 / 损坏 / 满 / 锁住」才能告诉他该怎么修。
+ *
+ * @param {unknown} e
+ * @returns {{ message: string, code: string, recoverable: boolean }}
+ *   `recoverable` 为真的意思是「聊天照常，只是配置改不了」
+ */
+export function humanizeDbError(e) {
+  const raw = String(e?.message ?? e ?? '').trim();
+
+  if (/SQLITE_CANTOPEN|unable to open|EPERM|EACCES/i.test(raw)) {
+    return {
+      message: '会话配置库打不开（文件被占用，或进程没有该目录的读写权限）',
+      code: 'db-unavailable',
+      recoverable: true,
+    };
+  }
+  if (/SQLITE_READONLY|readonly database/i.test(raw)) {
+    return {
+      message: '会话配置库是只读的（检查 qq-bridge/sticker.db 的文件权限）',
+      code: 'db-readonly',
+      recoverable: true,
+    };
+  }
+  if (/SQLITE_CORRUPT|malformed|not a database/i.test(raw)) {
+    return {
+      message:
+        '会话配置库损坏了。可以删掉 <profile>/qq-bridge/sticker.db 让它重建，' +
+        '但那样表情库和所有会话配置都会丢',
+      code: 'db-corrupt',
+      recoverable: true,
+    };
+  }
+  if (/SQLITE_FULL|database or disk is full|ENOSPC/i.test(raw)) {
+    return { message: '磁盘满了，写不进配置', code: 'db-full', recoverable: true };
+  }
+  if (/SQLITE_BUSY|database is locked/i.test(raw)) {
+    return {
+      message: '配置库被别的操作锁住了，稍等一下再试',
+      code: 'db-busy',
+      recoverable: true,
+    };
+  }
+
+  return {
+    message: raw ? `会话配置读写失败：${raw.slice(0, 160)}` : '会话配置读写失败（原因未知）',
+    code: 'db-error',
+    recoverable: true,
+  };
+}
