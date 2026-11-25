@@ -1,79 +1,77 @@
-refactor: 配置改为由 DSH settings 管理 —— 界面终于能改了
+feat(007): 表情维护 Phase 5 完成 —— 真机 16 张全部标注成功
 
-主人 2026-11-25：「我觉得可以，因为我们的配置相当麻烦」。
+Phase 5 的 8 个任务全部完成。表情系统整条链路在 qqtest profile 上
+用真实 QQ 账号 + 真实视觉模型跑通了。
 
-## 背景
+## 新增 src/sticker-adapter.js（真实服务包装层）
 
-原来 qq-bridge 的 entry 是**我们自己写在 cordis.patch.yml 里**的：
-  - insert:
-      - id: qq-bridge
-        name: '@local/dsh-qq-bridge'
-        config: { accounts: [...], wake: {...}, ... }
+分工：sticker-db 纯数据、sticker-describe 纯流程（可 mock）、
+这个文件把真实服务包成 describe 需要的那几个 deps。
 
-DSH 的规则：`Configuration for "qq-bridge" is overridden by a home patch`
-—— **只要 entry 是 patch 里 insert 定义的，settings.update 一律拒绝**。
-所以配置页看得见、改不了（点保存必然报 patch-overridden）。
+- makeDownloader：SSRF 防护 + 大小上限 + 超时
+  · 拦截必须在发请求**之前**（有测试断言 fetch 一次都没被调）
+  · Content-Length 先挡一道，再流式读边读边统计（防 CL 撒谎/缺失）
+  · 默认 8MB 上限、15s 超时
+- makeImageSaver：包 attachments.saveImage
+- makeDescriber：包 llm.stream，消息里 { type:'image', attachment } + 文本
+- fetchStickerList：OneBot 动作 fetch_custom_face_detail
+  · data 不是数组时抛错 —— **绝不拿空数组去清库**
+  · complete = data.length < count（拿满了就不能认为其他已删）
 
-## 怎么改的（试了三次才对）
+Test: test/sticker-adapter.test.mjs 31 passed
 
-① 把 config 改成 `config: {}` → 仍然被拒（entry 本身还是 patch 定义的）
-② 把整个 config 行删掉 → 仍然被拒
-③ **把整个 entry 从 profile patch 里删掉** → ✅ 能写了
+## 路由 GET/POST /qq-bridge/sticker
 
-删掉后 DSH 用 bundle 自己的 patch 建 entry（`@local/dsh-qq-bridge`
-本来就在 package.json 的 dsh.profile.bundles 里），
-这个 entry 归 settings 管，`settings.update` 就能写。
+一条 exact 路由 + body.op，四个动作：
+  status  概览（含视觉探测结果，UI 据此决定按钮显隐）
+  sync    秒级
+  retag   毫秒级
+  redesc  30~60s
 
-配置搬家流程：
-  1. 备份 patch
-  2. 从 patch 抠出 qq-bridge 的 config 块（54 行 YAML）
-  3. 手写成 JSON（结构简单，不值得写 YAML 解析器）
-  4. 删掉 patch 里的整个 qq-bridge entry
-  5. 重启 → 配置为空但插件起来了
-  6. POST /qq-bridge/config 写入 → ok=true revision=1
-  7. 验证：status 显示 1 个账号已连接、白名单生效
+Test: web-routes +6 passed
 
-## 挖出并修掉的死锁
+## UI: StickerPanel
 
-配置清空后 preflight 会 blocked。原来的代码 `if (pre.blocked) return;`
-—— **直接退出，`/qq-bridge/config` 路由也不挂载**。
-而配置页正是用户唯一能把账号填回来的地方 → **死锁，永远填不回去**。
+- 概览：总数 / 自动·人工·未标 / 已分类比例 / 组别 / 快问快答可选分类
+- 视觉能力行：可用就显示 ✅ + 模型名；不可用显示原因
+- 探测失败时给「我的模型能看图」手动覆盖开关
+- **「重建描述」只在视觉可用时出现**（没视觉就别想了）
+- 重建描述前要勾「我确认（约 30~60 秒，按图计费）」
+- 表情系统总开关关闭时给黄色警告（动作仍可手动跑）
+- 整个区块只在「显示全部」时渲染（运维动作，不占必配视图）
 
-真机现象：清空配置后重启 → GET /qq-bridge/config 返回 404。
+Test: client +7 passed
 
-修：blocked 时**不接管消息，但照样挂状态与配置路由**。
-同理 `accountList.length === 0` 时也不再 return。
+## 挖出并修掉的真 bug
 
-## 顺带修的真 bug
+快问快答里 `stickerCategoriesFor(account.qq)` **没传 deps**，
+所以永远拿到 []，提示词里从来没有表情选项 —— 这个能力从来没生效过。
+现在接入真实 db 与组别。
 
-`/qq-bridge/status` 报 `b is not defined` ——
-上次把 dryRun 移到账号级时，`dryRun: !!b.account.dryRun` 留在了 `bots.map` 外面。
-现在：
-  accounts[].dryRun    每个账号自己的
-  dryRun（顶层）        只在「所有账号都是演练模式」时为 true
+## 真机实测（qqtest profile，真实账号 2751722562）
 
-## 现在配置存哪
+① GET /qq-bridge/sticker
+   ok=true 视觉 ready=true 模型 hongwang/deepseek-flash
 
-DSH 的 settings.update **持久化目标就是 cordis.patch.yml**，
-但 entry 现在是 settings 建的，所以能改。patch 里长这样：
+② POST { op:'sync' }
+   新增 16 更新 0 移除 0，complete=true
+   —— 跟 spec 005 记录的「16 个收藏表情」完全对上
 
-  - id: qq-bridge
-    name: "@local/dsh-qq-bridge"
-    config:
-      accounts: [...]      ← settings 写的，不是我们手写的
-      wake: {...}
+③ POST { op:'retag' }  → 75ms，0 变化
+   （预期：note 都为空，没有关键词可命中）
 
-## 测试
+④ POST { op:'redesc' } → **22 秒，16/16 全部成功，0 失败**
+   模型生成的场景描述质量很高，例如：
+     「朋友发了很离谱或很搞笑的话时用来表达无语又觉得好笑」→ 乐+麻
+     「朋友提出离谱要求时用它装傻卖萌表示无辜」→ 麻+装死
+     「群里有人开始吹牛时发这张图表示懒得理你」→ 未分类
 
-718 passed / 0 failed
-plugin-boot.test.mjs 的「没有账号 → 直接返回」改成
-  「没有账号 → 仍然挂载状态与配置页（否则用户没法把配置填回来）」
+⑤ 再 POST { op:'retag' } → 已分类 9/16，可选分类「乐 / 麻 / 装死」
 
-## 真机验证
+## 已知限制（记在 tasks.md 里）
 
-① 配置空 + 重启 → /config 可用（死锁已解）
-② POST 配置 → ok=true revision=1
-③ /status → accounts=1 connected=true groups=914841492
-④ 再改 wake.probability 0.5 → ok=true，回读 0.5 ✅
-⑤ 改回 1 → ok=true
-⑥ 日志：配置检查通过、WS 已连接、白名单正确忽略非白名单群
+16 张里 7 张没归上类。这是**词表覆盖**问题：
+那些描述里「调侃 / 嫌弃 / 围观 / 吹牛」之类的词不在 abstract 组别的
+关键词表里。可选做法：换 emotion 组别，或往词表里补词。
+
+全量测试 718 → 762 passed / 0 failed

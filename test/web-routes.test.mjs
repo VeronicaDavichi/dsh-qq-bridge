@@ -287,5 +287,89 @@ await t('dispose 后路由被移除', () => {
   assert.strictEqual(ws.routes.length, 0);
 });
 
+console.log('\n=== sticker 路由（007 REQ-10）===');
+
+await t('给了 stickerAction 就多挂 /qq-bridge/sticker', () => {
+  const { ws } = mount({
+    ...BASE,
+    stickerAction: async () => ({ ok: true }),
+  });
+  const paths = ws.routes.map((r) => r.path);
+  assert.ok(paths.includes('/qq-bridge/sticker'));
+});
+
+await t('GET /sticker → 走 op:status', async () => {
+  let got = null;
+  const { ws } = mount({
+    ...BASE,
+    stickerAction: async (body) => { got = body; return { ok: true, total: 0 }; },
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/sticker'), { method: 'GET' });
+  assert.strictEqual(JSON.parse(res.body).ok, true);
+  assert.deepStrictEqual(got, { op: 'status' });
+});
+
+await t('POST op:sync / retag / redesc 原样透传', async () => {
+  const seen = [];
+  const { ws } = mount({
+    ...BASE,
+    stickerAction: async (body) => { seen.push(body); return { ok: true }; },
+  });
+  const route = ws.routes.find((r) => r.path === '/qq-bridge/sticker');
+  for (const body of [
+    { op: 'sync' },
+    { op: 'retag', account: '111' },
+    { op: 'redesc', force: true },
+  ]) {
+    await hit(route, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+    });
+  }
+  assert.deepStrictEqual(seen, [
+    { op: 'sync' },
+    { op: 'retag', account: '111' },
+    { op: 'redesc', force: true },
+  ]);
+});
+
+await t('POST 非 JSON content-type → 拒绝，不调 stickerAction', async () => {
+  let called = false;
+  const { ws } = mount({
+    ...BASE,
+    stickerAction: async () => { called = true; return { ok: true }; },
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/sticker'), {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain' },
+    body: 'x',
+  });
+  assert.strictEqual(JSON.parse(res.body).ok, false);
+  assert.strictEqual(called, false);
+});
+
+await t('不支持的方法 → ok:false', async () => {
+  const { ws } = mount({ ...BASE, stickerAction: async () => ({ ok: true }) });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/sticker'), { method: 'DELETE' });
+  const j = JSON.parse(res.body);
+  assert.strictEqual(j.ok, false);
+  assert.ok(j.error.includes('GET'));
+});
+
+await t('stickerAction 抛错 → ok:false 不 500', async () => {
+  const { ws } = mount({
+    ...BASE,
+    stickerAction: async () => { throw new Error('库坏了'); },
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/sticker'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: { op: 'sync' },
+  });
+  assert.strictEqual(res.status, 200);
+  assert.ok(JSON.parse(res.body).error.includes('库坏了'));
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);

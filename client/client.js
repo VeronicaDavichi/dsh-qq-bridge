@@ -1471,6 +1471,316 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * 表情维护区块（007 REQ-10 / Task 5.7）。
+     *
+     * 三个动作代价差 1000 倍，所以分开摆在按钮上、并标清耗时：
+     *   同步表情      秒级   拉 QQ 收藏列表，增量增删（不动 note/tags）
+     *   重建分类      毫秒级 本地词典重算 tags（不动 note）
+     *   重建描述      30~60s 视觉模型重算 note（只覆盖 auto，保留 manual）
+     *
+     * 「重建描述」按主人要求**条件显示**：探测不到视觉能力就不出现。
+     * 探测失败（自定义 provider 未必填 inputModalities）时给一个手动覆盖开关。
+     */
+    function StickerPanel() {
+      const testid = 'sticker-panel';
+
+      const st = react.useState({ loading: true, data: null, error: null });
+      const state = st[0];
+      const setState = st[1];
+      const busySt = react.useState('');
+      const busy = busySt[0];
+      const setBusy = busySt[1];
+      const msgSt = react.useState('');
+      const msg = msgSt[0];
+      const setMsg = msgSt[1];
+      const forceSt = react.useState(false);
+      const force = forceSt[0];
+      const setForce = forceSt[1];
+      const ackSt = react.useState(false);
+      const ack = ackSt[0];
+      const setAck = ackSt[1];
+
+      const reload = () => {
+        fetch('/qq-bridge/sticker', { headers: { accept: 'application/json' } })
+          .then((r) => r.json())
+          .then((j) => {
+            if (j.ok) setState({ loading: false, data: j, error: null });
+            else setState({ loading: false, data: null, error: j.error || '读取失败' });
+          })
+          .catch((e) => setState({ loading: false, data: null, error: String(e?.message ?? e) }));
+      };
+
+      react.useEffect(() => {
+        reload();
+      }, []);
+
+      const run = (op) => {
+        setBusy(op);
+        setMsg('');
+        fetch('/qq-bridge/sticker', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ op, force }),
+        })
+          .then((r) => r.json())
+          .then((j) => {
+            setBusy('');
+            if (!j.ok) {
+              setMsg(`失败：${j.error}`);
+              return;
+            }
+            if (op === 'sync') {
+              setMsg(
+                `同步完成：新增 ${j.added} / 更新 ${j.updated} / 移除 ${j.removed}，共 ${j.total} 张` +
+                  (j.warn ? `\n⚠️ ${j.warn}` : ''),
+              );
+            } else if (op === 'retag') {
+              setMsg(`重建分类完成：${j.total} 张里 ${j.changed} 张有变化（组别 ${j.groupName}）`);
+            } else if (op === 'redesc') {
+              setMsg(
+                `重建描述完成：成功 ${j.done} / 跳过 ${j.skipped} / 失败 ${j.failed}，` +
+                  `耗时 ${Math.round((j.ms ?? 0) / 1000)}s（模型 ${j.model}）` +
+                  (j.errors && j.errors.length
+                    ? `\n前几条失败原因：\n${j.errors.map((x) => `· ${x.reason}`).join('\n')}`
+                    : ''),
+              );
+              setAck(false);
+            }
+            reload();
+          })
+          .catch((e) => {
+            setBusy('');
+            setMsg(`失败：${e?.message ?? e}`);
+          });
+      };
+
+      const d = state.data;
+      const visionReady = d && d.vision && d.vision.ready === true;
+      const canRedesc = visionReady || (force && d && d.vision);
+      const fmt = (n) => Number(n) || 0;
+
+      return h(
+        'div',
+        {
+          'data-testid': testid,
+          style: {
+            border: '1px solid var(--dsw-alias-border-l3)',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            padding: '10px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          },
+        },
+
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          h(
+            'div',
+            { style: { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary)' } },
+            '表情维护',
+          ),
+          h('span', { style: { ...S.hint, fontSize: '11px' } }, '同步 / 重建分类 / 重建描述'),
+          h(
+            'button',
+            {
+              type: 'button',
+              'data-testid': `${testid}-refresh`,
+              style: { ...S.ghost, marginLeft: 'auto', padding: '2px 8px', fontSize: '11px' },
+              onClick: reload,
+            },
+            '刷新',
+          ),
+        ),
+
+        state.loading
+          ? h('div', { style: S.hint }, '读取中…')
+          : state.error
+            ? h(
+                'div',
+                { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } },
+                state.error,
+              )
+            : h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+
+                // 概览
+                h(
+                  'div',
+                  { 'data-testid': `${testid}-stats`, style: { ...S.hint, lineHeight: '1.8' } },
+                  h('div', null, `账号 ${d.account} · 共 ${fmt(d.total)} 张`),
+                  h(
+                    'div',
+                    null,
+                    `已标注：自动 ${fmt(d.source && d.source.auto)} / 人工 ${fmt(d.source && d.source.manual)} / 未标 ${fmt(d.source && d.source.none)}`,
+                  ),
+                  h(
+                    'div',
+                    null,
+                    `已分类 ${fmt(d.coverage && d.coverage.tagged)} / ${fmt(d.coverage && d.coverage.total)}` +
+                      ` · 组别「${d.lexiconGroup}」共 ${(d.groupTags || []).length} 类`,
+                  ),
+                  h(
+                    'div',
+                    null,
+                    `快问快答能选：${d.categories && d.categories.length ? d.categories.join(' / ') : '（无 —— 库里没有可用的分类）'}`,
+                  ),
+                  d.enabled === false
+                    ? h(
+                        'div',
+                        { style: { color: 'var(--dsw-alias-state-warn-primary)' } },
+                        '⚠️ 表情系统总开关是关闭的 —— 下面三个动作仍可手动执行，但机器人不会自动发表情',
+                      )
+                    : null,
+                ),
+
+                // 视觉能力
+                d.vision
+                  ? h(
+                      'div',
+                      { 'data-testid': `${testid}-vision`, style: { ...S.hint, fontSize: '11px' } },
+                      h(
+                        'div',
+                        {
+                          style: {
+                            color: visionReady
+                              ? 'var(--dsw-alias-label-secondary)'
+                              : 'var(--dsw-alias-state-warn-primary)',
+                          },
+                        },
+                        visionReady
+                          ? `✅ 视觉可用（${(d.vision.model || {}).provider} / ${(d.vision.model || {}).model}）`
+                          : `⚠️ 视觉不可用：${d.vision.reason}`,
+                      ),
+                      // 探测失败时给手动覆盖（自定义 provider 未必填 inputModalities）
+                      !visionReady && d.vision.code === 'probe-failed'
+                        ? h(
+                            'label',
+                            {
+                              style: {
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                cursor: 'pointer',
+                                marginTop: '4px',
+                              },
+                            },
+                            h('input', {
+                              type: 'checkbox',
+                              'data-testid': `${testid}-force`,
+                              checked: force,
+                              onChange: (e) => setForce(e.target.checked),
+                            }),
+                            '我的模型能看图（探测没认出来时手动打开）',
+                          )
+                        : null,
+                    )
+                  : null,
+
+                // 三个动作
+                h(
+                  'div',
+                  { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      'data-testid': `${testid}-sync`,
+                      style: busy ? { ...S.button, opacity: 0.5 } : S.button,
+                      disabled: !!busy,
+                      onClick: () => run('sync'),
+                    },
+                    busy === 'sync' ? '同步中…' : '同步表情',
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      'data-testid': `${testid}-retag`,
+                      style: { ...S.ghost },
+                      disabled: !!busy,
+                      onClick: () => run('retag'),
+                    },
+                    busy === 'retag' ? '重建中…' : '重建分类',
+                  ),
+
+                  // 重建描述：**只在视觉可用时出现**（没视觉就别想了）
+                  canRedesc
+                    ? h(
+                        'span',
+                        { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                        h(
+                          'label',
+                          {
+                            style: {
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              ...S.hint,
+                              fontSize: '11px',
+                              cursor: 'pointer',
+                            },
+                          },
+                          h('input', {
+                            type: 'checkbox',
+                            'data-testid': `${testid}-ack`,
+                            checked: ack,
+                            onChange: (e) => setAck(e.target.checked),
+                          }),
+                          '我确认（约 30~60 秒，按图计费）',
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            'data-testid': `${testid}-redesc`,
+                            style:
+                              ack && !busy
+                                ? S.button
+                                : { ...S.button, opacity: 0.45, cursor: 'not-allowed' },
+                            disabled: !ack || !!busy,
+                            onClick: () => run('redesc'),
+                          },
+                          busy === 'redesc' ? '重建中…' : '重建描述',
+                        ),
+                      )
+                    : h(
+                        'span',
+                        { style: { ...S.hint, fontSize: '11px' } },
+                        '（重建描述在视觉模型可用时才出现）',
+                      ),
+                ),
+
+                h(
+                  'div',
+                  { style: { ...S.hint, fontSize: '11px' } },
+                  '「重建分类」只改 tags、不动正文，毫秒级；「重建描述」会调视觉模型，只覆盖自动生成的，人工标注永不覆盖。',
+                ),
+              ),
+
+        msg
+          ? h(
+              'div',
+              {
+                'data-testid': `${testid}-msg`,
+                style: {
+                  ...S.hint,
+                  whiteSpace: 'pre-wrap',
+                  color: msg.indexOf('失败') === 0
+                    ? 'var(--dsw-alias-state-error-primary)'
+                    : 'var(--dsw-alias-label-secondary)',
+                },
+              },
+              msg,
+            )
+          : null,
+      );
+    }
+
     function QQBridgeConfigForm() {
       const { loading, data, error } = useConfigData();
       const draftState = react.useState({});
@@ -1652,6 +1962,10 @@ window.__ModuleLoader__.load({
               },
             })
           : null,
+
+        // 表情维护 —— 同样只在「显示全部」时出现（007 REQ-10 / Task 5.7）
+        // 它是运维动作（同步/重建），不是日常配置项，不该占着必配视图
+        showAll ? h(StickerPanel) : null,
 
         // 底部动作
         h(

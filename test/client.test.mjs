@@ -478,5 +478,51 @@ t('账号表格的次要字段收进「更多设置」折叠', () => {
   assert.ok(src.includes('更多设置'), '15 个字段全平铺会让人找不到重点');
 });
 
+console.log('\n=== 表情维护区块（007 REQ-10 / Task 5.7）===');
+
+t('有 StickerPanel 组件', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('function StickerPanel'), '缺少表情维护组件');
+});
+
+t('**「重建描述」只在视觉可用时出现**', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('canRedesc'), '需要一个「能不能重建描述」的判断');
+  assert.ok(
+    src.includes('重建描述在视觉模型可用时才出现'),
+    '不该在没视觉时也摆个按钮让人点',
+  );
+});
+
+t('重建描述要二次确认（耗时且计费）', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('我确认'), '要有确认勾选');
+  assert.ok(src.includes('按图计费'), '要说清代价');
+});
+
+t('三个动作都接了接口', () => {
+  const src = loadSrc();
+  for (const op of ['sync', 'retag', 'redesc']) {
+    assert.ok(src.includes(`run('${op}')`), `缺少 ${op} 的触发`);
+  }
+  assert.ok(src.includes('/qq-bridge/sticker'), '要打到 sticker 路由');
+});
+
+t('探测失败时给「手动覆盖」开关', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('probe-failed'), '要区分「探测失败」和「确实没视觉」');
+  assert.ok(src.includes('我的模型能看图'), '自定义 provider 未必填 capabilities');
+});
+
+t('表情区块也只在「显示全部」时渲染', () => {
+  const src = loadSrc();
+  assert.ok(/showAll \? h\(StickerPanel\)/.test(src), '应该在 showAll 分支里');
+});
+
+t('表情系统关闭时给出警告（动作仍可手动跑）', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('表情系统总开关是关闭的'));
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);

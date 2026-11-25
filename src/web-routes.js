@@ -184,6 +184,35 @@ export function mountRoutes(webServer, deps) {
     });
   }
 
+  // 表情维护（007 REQ-10）。
+  //
+  // 跟 personas 一样用「一条 exact 路由 + body 里的 op」：
+  // 四个动作（status/sync/retag/redesc）都是 POST，只有 body 不同。
+  if (typeof deps.stickerAction === 'function') {
+    routes.push({
+      path: '/qq-bridge/sticker',
+      handle: async (req) => {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        if (method === 'GET' || method === 'HEAD') {
+          return deps.stickerAction({ op: 'status' });
+        }
+        if (method !== 'POST') {
+          return { ok: false, error: '只支持 GET（看状态）和 POST（执行动作）' };
+        }
+        const ctype = String(req.headers?.['content-type'] ?? '');
+        if (!ctype.includes('application/json')) {
+          return { ok: false, error: 'POST 的 content-type 必须是 application/json' };
+        }
+        try {
+          const body = await readJsonBody(req);
+          return await deps.stickerAction(body);
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
+
   for (const r of routes) {
     try {
       const dispose = webServer.register({

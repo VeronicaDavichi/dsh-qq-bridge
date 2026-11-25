@@ -177,7 +177,9 @@
 
 > 依赖 [005](../005-sticker-init-classify/README.md)。三个动作**代价差 1000 倍**，必须分开。
 
-- [ ] **Task 5.1** [REQ-10] 建 `sticker` 配置组（含视觉模型两个字段）
+- [x] **Task 5.1** [REQ-10] 建 `sticker` 配置组（含视觉模型两个字段）
+  - 现在 5 个字段：enabled / rate / visionProvider / visionModel / lexiconGroup
+  - lexiconGroup 是 2026-11-25 加的多组别选择（5 套分类体系）
   - 005 还没建 `sticker` 组，这里一起建起来：
     ```js
     sticker: z.object({
@@ -201,14 +203,14 @@
   - Test: `test/sticker.test.mjs`：默认值、人工写入标 manual、重建时按来源过滤
   - Refs: REQ-10, 005
 
-- [ ] **Task 5.3** [REQ-10] `qqBridge.stickerSync(qq)` — 同步表情
+- [x] **Task 5.3** [REQ-10] `qqBridge.stickerSync(qq)` — 同步表情
   - 调 SnowLuma 表情列表，**增量**增删本地记录
   - **不触碰**已有条目的 `note` / `tags`
   - 返回 `{ added, removed, total }`
   - Test: 新增/删除/无变化三种情况；已有 note 不被改写
   - Refs: REQ-10
 
-- [ ] **Task 5.4** [REQ-10] `qqBridge.stickerRetag(qq)` — 重建分类
+- [x] **Task 5.4** [REQ-10] `qqBridge.stickerRetag(qq)` — 重建分类
   - 用**本地词典**从 `note` 重算 `tags[]`
   - **不调任何模型**、**不改 `note`**
   - 返回 `{ retagged, total, ms }`（应 < 1s）
@@ -227,7 +229,7 @@
     只有视觉 / 都没有 / 服务未就绪 / 字段未声明 / 模型列表拉取失败 —— 八种情况
   - Refs: REQ-10
 
-- [ ] **Task 5.6** [REQ-10] `qqBridge.stickerRedesc(qq, { force })` — 重建描述
+- [x] **Task 5.6** [REQ-10] `qqBridge.stickerRedesc(qq, { force })` — 重建描述
   - 前置：`probeVision().ready === true` 或 `force === true`
   - `attachments.saveImage()` 存图 → messages 放 `{ type:'image', attachment }` → 调视觉模型
   - **只覆盖 `note_source='auto'`**，`manual` 跳过并计入 `skipped`
@@ -237,7 +239,7 @@
   - Test: manual 条目被跳过；unsupported 时返回错误而非抛出；进度回调被调用
   - Refs: REQ-10
 
-- [ ] **Task 5.7** [REQ-10] 前端：模型选择 + 表情维护控件区
+- [x] **Task 5.7** [REQ-10] 前端：模型选择 + 表情维护控件区
   - **模型下拉** `sel-vision-model`：
     - 选项来自 `listVisionModels()`，每项后缀「· 支持图片」/「· 不支持图片」
     - 首项是「（留空 = 用聊天模型）」
@@ -394,3 +396,33 @@
 
 **⚠️ 未真机验证**：视觉调用（下载真实表情图 → attachments → llm.stream 带 image）
 还没跑过，需要真实 QQ 表情 + 视觉模型。上面的 37 个测试全是 mock。
+
+### Phase 5 完成记录（2026-11-25）
+
+**8/8 完成，表情系统整条链路真机跑通。**
+
+新增模块：
+- `src/sticker-db.js`（24 测试）SQLite 底座
+- `src/sticker-lexicon.js`（24 测试）5 套组别词表
+- `src/vision.js`（19 测试）视觉能力探测
+- `src/sticker-describe.js`（37 测试）重建描述流程 + SSRF 防护
+- `src/sticker-adapter.js`（31 测试）真实服务包装
+- 路由 `GET/POST /qq-bridge/sticker`（web-routes 6 测试）
+- UI `StickerPanel`（client 7 测试）
+
+**真机实测数据（qqtest profile，真实 QQ 账号）**：
+
+1. 状态接口：视觉 ready=true，模型 hongwang / deepseek-flash
+2. `op=sync` → **16 张**真实收藏表情同步成功（与 005 记录的 16 张一致）
+3. `op=retag` → 75ms，0 变化（预期：note 都为空，无关键词可命中）
+4. `op=redesc` → **22 秒，16/16 全部成功**，模型生成的场景描述质量很高
+   例：「朋友发了很离谱或很搞笑的话时用来表达无语又觉得好笑」
+5. 再 `op=retag` → 已分类 9/16，可选分类「乐 / 麻 / 装死」
+
+**顺带修的真 bug**：
+快问快答调用 `stickerCategoriesFor(account.qq)` 时**没传 deps**，
+所以永远拿到 `[]` —— 表情选项从来没生效过。现在接入了真实 db 与组别。
+
+**注意**：16 张里 7 张没归上类。这是词表覆盖问题（那些描述里
+「调侃/嫌弃/围观」之类没在 abstract 组别的关键词里）。
+可以考虑的后续：换 emotion 组别可能命中更多。
