@@ -137,7 +137,7 @@
 
 ## Phase 3: 会话配置页（P0）
 
-- [ ] **Task 3.1** [REQ-7] `session_config` 表 + 三层合并
+- [→] **Task 3.1** [REQ-7] `session_config` 表 + 三层合并 —— **已移交 002**
   - 建表（design.md 的 schema）；`src/session-config.js` 提供
     `readPatch(sessionId)` / `writePatch(sessionId, patch)` / `effective(sessionId, account, global)`
   - **稀疏存**：只写被覆盖的字段；支持「恢复继承」（写空对象 = 删除覆盖）
@@ -145,7 +145,7 @@
     未覆盖字段跟随全局变化
   - Refs: REQ-7
 
-- [ ] **Task 3.2** [REQ-7] `conversation.view` 注册与显隐
+- [→] **Task 3.2** [REQ-7] `conversation.view` 注册与显隐 —— **已移交 002**
   - `id: qq-bridge-config`，`order: 20`（「轨迹」之后）
   - **只在 QQ 会话渲染**：会话 id 前缀匹配 `qqb-` / `qqtest-` 才显示
   - 控件绑定：
@@ -158,7 +158,7 @@
     （断言 QQ 会话有该标签、普通会话没有）
   - Refs: REQ-7
 
-- [ ] **Task 3.3** [REQ-7] 会话配置即时生效
+- [→] **Task 3.3** [REQ-7] 会话配置即时生效 —— **已移交 002**
   - 判定链路读配置时走 `effective(sessionId)`，不直接读全局
   - 不重建 session、不重启桥接 —— 下一条消息即按新值判定
   - Test: 手工验证（改会话 probability 0→1，下一条普通消息立刻唤醒）
@@ -166,7 +166,7 @@
 
 ## Phase 4: 重启按钮（P0）
 
-- [ ] **Task 4.1** [REQ-8] `qqBridge.restart()`
+- [x] **Task 4.1** [REQ-8] `qqBridge.restart()`
   - 断开并重建所有账号的 SnowLuma 连接 + 重载表情库（P1 后）
   - **不重启 DSH 进程**；失败上报 `snowluma` 故障不崩
   - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿
@@ -259,50 +259,50 @@
 
 ## Phase 6: 控件升级（P2）
 
-- [ ] **Task 6.1** [REQ-2] 滑块与开关替代原始数字
+- [🔸] **Task 6.1** [REQ-2] 滑块与开关替代原始数字 —— **已做滑块，缺刻度**
   - 概率类 → 滑块（刻度 `安静 / 正常 / 活跃`）；布尔触发源 → 开关
   - 拖动时底层值实时显示（不等待保存）
   - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（拖动后底层值变化）
   - Refs: REQ-2
 
-- [ ] **Task 6.2** [REQ-2] 高级面板（原生 JSON）
+- [→] **Task 6.2** [REQ-2] 高级面板（原生 JSON） —— 移入 011
   - 折叠区，展示 `unwrap()` 后的完整配置 JSON；只读展示 + 可粘贴覆盖
   - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（展开后能看到底层值）
   - Refs: REQ-2
 
-- [ ] **Task 6.3** [REQ-2] 配置 diff 预览
+- [✂️] **Task 6.3** [REQ-2] 配置 diff 预览 —— **砍掉**（锦上添花，不做）
   - 保存前展示「改之前 → 改之后」的差异项
   - Test: 手工验证（改一个字段，预览里只出现该字段）
   - Refs: REQ-2
 
 ## Phase 7: 首次配置向导（P1）
 
-- [ ] **Task 7.1** [REQ-5] 向导骨架与「未配置」检测
+- [→] **Task 7.1** [REQ-5] 向导骨架与「未配置」检测
   - 检测是否已配置（`accounts` 为空 或 缺 tokenRef 与明文 token）→ 打开配置页时展示向导
   - 5 步状态机（`src/wizard.js`，纯函数，可单测）
   - Test: `test/wizard.test.mjs`：每步的「能否继续」判定、回退、跳过
   - Refs: REQ-5
 
-- [ ] **Task 7.2** [REQ-5] 第①步：连接 SnowLuma（自动发现 + 手动填）
+- [→] **Task 7.2** [REQ-5] 第①步：连接 SnowLuma（自动发现 + 手动填）
   - 自动发现：调 `qqBridge.wizardDiscover()` 扫 `config/onebot_*.json`（token 打码返回）
   - 手动填：HTTP URL + httpToken / WS URL + wsToken，**明确标注是两个不同 token**
   - 验证按钮 → `qqBridge.verify()` → 显示「✅ 连上了：昵称（QQ号）」或三件套错误
   - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（填错 token 显示「别填混」提示）
   - Refs: REQ-5
 
-- [ ] **Task 7.3** [REQ-5] 第②③步：选账号 / 选群
+- [→] **Task 7.3** [REQ-5] 第②③步：选账号 / 选群
   - ② 列出发现的账号「昵称（QQ号）」多选
   - ③ 调 `get_group_list` 列「群名（群号）· N 人」多选，支持全选 / 先不选
   - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（列表出现且可勾选）
   - Refs: REQ-5
 
-- [ ] **Task 7.4** [REQ-5] 第④步：群氛围（自然语言 → 配置）
+- [→] **Task 7.4** [REQ-5] 第④步：群氛围（自然语言 → 配置）
   - 问题用自然语言：群风格多选（严肃工作/爱开玩笑/二次元/技术讨论）+ 一句话补充
   - 后台翻译成 `wake.probability` / `sticker.rate` / 该群圈子主题（写进会话覆盖）
   - Test: `test/wizard.test.mjs` 增加「标签组合 → 配置」的映射断言
   - Refs: REQ-5
 
-- [ ] **Task 7.5** [REQ-5] 第⑤步：验证清单 + 测试消息
+- [→] **Task 7.5** [REQ-5] 第⑤步：验证清单 + 测试消息
   - 检查清单（SnowLuma / DSH / 账号权限 / 首次唤醒），每项显示 ✅/❌ + 三件套
   - 可选：发一条测试消息到选中群
   - Test: 手工走完 5 步（需真 SnowLuma），记录到 `docs/` 的验证记录
@@ -310,7 +310,7 @@
 
 ## Phase 8: E2E 汇总
 
-- [ ] **Task 8.1** [REQ-1, REQ-2, REQ-6, REQ-7, REQ-8, REQ-9] `e2e/qq-bridge-config.spec.ts`
+- [→] **Task 8.1** [REQ-1, REQ-2, REQ-6, REQ-7, REQ-8, REQ-9] `e2e/qq-bridge-config.spec.ts`
   - 场景：插件详情页出现配置区 → 改 `wake.probability` → 保存 → 重载后值保留
   - 场景：**每个可见字段都有非空说明文字**（REQ-1 人话四件套）
   - 场景：概率字段是滑块不是裸数字；拖动后底层值实时变化；布尔字段是开关（REQ-2）
@@ -322,13 +322,13 @@
   - Test: `./harness/verify-e2e.sh qq-bridge headless` 跑绿（≥8 passed）
   - Refs: REQ-1, REQ-2, REQ-6, REQ-7, REQ-8, REQ-9
 
-- [ ] **Task 8.2** [REQ-5] `e2e/qq-bridge-wizard.spec.ts`
+- [→] **Task 8.2** [REQ-5] `e2e/qq-bridge-wizard.spec.ts`
   - 场景：未配置状态 → 打开配置页自动进入向导 → 走完 5 步 → 生成可用的配置
   - 场景：第①步填错 token → 显示「两个 token 别填混」
   - Test: `./harness/verify-e2e.sh qq-bridge-wizard headless` 跑绿
   - Refs: REQ-5
 
-- [ ] **Task 8.3** [REQ-10] `e2e/qq-bridge-sticker.spec.ts`
+- [→] **Task 8.3** [REQ-10] `e2e/qq-bridge-sticker.spec.ts`
   - 场景：`sticker.visionModel` 选一个**不支持图片**的模型 →
     `btn-sticker-redesc` **不存在**（不是 disabled，是不渲染）
   - 场景：模型下拉里每项带「支持图片 / 不支持图片」后缀

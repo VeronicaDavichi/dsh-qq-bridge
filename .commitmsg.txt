@@ -1,94 +1,94 @@
-feat(007): 表情维护支持多账号 + 修掉「保存会被拒绝」的误导提示
+feat(007): 重启桥接按钮 + 收口（P0 全部完成）
 
-主人 2026-11-25 问「有多个账户的时候表情描述长什么样？」
-—— 一查发现多账号下**根本没法用**。
+主人决定：做完重启按钮就收口，会话配置页进 002，向导移入 011。
 
-## 挖出的真缺陷
+## Task 4.1 重启桥接（REQ-8）
 
-`findBot(qq)` 在不传 qq 时取 `bots[0]`：
-  const bot = want ? bots.find(...) : bots[0];
+**为什么需要**：改完要重启才生效的配置（端口 / token / server 段）后，
+用户不该为了重连 SnowLuma 而重启整个 DSH —— 那会踢掉他正在用的页面、
+丢掉所有会话。
 
-所以：
-- status 永远只显示第一个账号的表情库
-- sync / retag / redesc 全都作用在第一个账号上
-- 第二个及以后的账号**完全没法管**
+### 后端 `restartBridges(opts)`
 
-## 后端改动
+流程：`disconnect()` → 等 300ms → `connect()` → 复查 `getStatus()`
 
-1. **status 返回多账号结构**（字段语义也整理了）
-   {
-     ok, enabled, lexiconGroup, groupTags,   ← 全局（sticker 是全局配置组）
-     vision: { ready, code, reason, model },  ← 全局
-     accounts: [                              ← 每账号一份，库按账号隔离
-       { account, nickname, connected, total, source, coverage, categories },
-       ...
-     ]
-   }
-   · 单个账号读库失败时该条带 error，不影响其他账号
-   · 一个账号都没有时 accounts=[]（UI 据此提示「去配置账号」）
-   · vision 探测失败也不影响返回结构
+三条设计要点：
 
-2. **sync / retag 支持批量**：不传 account = 全部账号
-   返回 { ok, results: [{account, ok, ...}], totals, ...单账号时平铺 }
-   · 一个账号失败不影响其他账号
-   · 单账号时把数值平铺到顶层，兼容旧调用
+1. **必须等 300ms**。`disconnect()` 只调 `ws.close()` 不等待 close 事件，
+   不等的话可能在半死的连接上立刻重连，测出来「连上了但收不到消息」。
+2. **connect() 不抛错 ≠ 真连上**。所以重连后必须复查 `getStatus()`，
+   没连上要单独 `faults.report`。只信「没抛异常」会报假成功。
+3. **单账号失败不拖累其它**，也不让插件崩 —— spec REQ-8.4 要求
+   「重建失败 SHALL 上报 snowluma 故障，SHALL NOT 崩溃」。
+   另外加了 `restarting` 互斥旗：前端 disable 是体验，后端这层是硬保证。
 
-3. **redesc 必须指定单个账号**（targetBots 的 requireOne）
-   理由：按图计费、一张 1 秒多。多账号时不允许「不小心批量跑了」，
-   直接报错「这个动作太贵，必须明确指定一个账号（不能批量跑）」。
+### 路由 `GET/POST /qq-bridge/restart`
 
-4. 删掉没人调用的 findBot，换成 targetBots（找不到账号时报错并列出可用账号，
-   不再静默回落到第一个）。
+- GET → 只回 `{ok, restartable:true}`，用于探活，不真的重启
+- POST → 执行；body 可为空（= 重启全部），也可带 `account` 只重启一个
+- 抛错时返回 `ok:false`（**不是 500**）—— 这是「操作失败」不是「服务挂了」
 
-## UI 改动（StickerPanel 重写）
+### UI
 
-- 顶部账号切换器（chip 风格）：`2751722562（阿图）· 16 张`
-  · **只有一个账号时完全不显示**
-  · 切换时清空上一条操作结果与确认勾选
-- 当前账号概览：张数 + WS 状态 + 标注分布 + 分类覆盖 + 可选分类
-  · WS 未连接时提示「同步会失败」
-- 视觉能力行（全局）
-- 三个动作：
-  · 多账号时按钮文案变「同步全部账号」「重建全部分类」
-  · 重建描述的确认文案变成「我确认只处理 <QQ>（约 30~60 秒，按图计费）」
-- 底部「全部账号」摘要：多账号时每账号一行，一眼看全不用逐个点
-- 账号读库失败单独报错，不让整页空白
+配置页底部加「重启桥接」按钮：
+- 点击期间 disable + 文案变「重启中…」（防连点）
+- tooltip 说明「只断开并重建 SnowLuma 的 WS 连接，不重启 DSH」
+- 结果按账号分行显示（`save-status` 加了 `white-space: pre-wrap`）
 
-## 顺带修：一条会误导人的文案
+## 真机验证
 
-配置页顶部原来写着：
-  「配置写在 patch 文件里 / DSH 里 patch 的优先级最高，界面保存会被拒绝」
+```
+GET  /qq-bridge/restart → {ok:true, restartable:true}
 
-那是**把配置写在 profile patch 里时**的结论。现在 entry 由 settings 管、
-界面能改也能存（已真机验证 POST ok=true）—— 再这么写就是骗人，
-用户会以为改不了、跑去手抠 yml。
+POST /qq-bridge/restart → ok=true ms=313
+  2751722562: ok=true connected=true
 
-改成中性说法：
-  「配置文件位置 / 这里的改动用 DSH settings 保存，会写进下面这个文件。
-    也可以手工编辑它（改完需重启 DSH）」
+日志（证明真的断开重连过，不是空转）：
+  [restart] 开始重启 1 个连接…
+  [fault] SnowLuma 连接 故障：2751722562 的 WS 未连接（code=1006），重连中
+  [2751722562] [transport] 连接 ws://127.0.0.1:3001 …
+  [2751722562] [transport] WS 已连接
+  [fault] SnowLuma 连接 已恢复（故障持续 0s）
+  [restart] 完成（313ms）：2751722562=已连接
 
-两种情况都不会误导。测试里加了一条断言：**渲染文案里不许再出现
-「界面保存会被拒绝」**（注释里保留历史说明是允许的，所以断言会先剥掉注释）。
+连续重启两次：313ms / 319ms，都成功（可重复）
+重启后：status connected=true，表情库 16 张 / 已分类 9 完好
+```
 
-## 真机验证（多账号渲染）
+## 收口整理
 
-临时加一个假账号 1234567890 做了实测（截完图已删除，db 里 16 条记录也清了）：
+**007 最终状态：14 完成 / 12 移交或延后 / 1 部分 / 1 砍 / 0 待做**
 
-  GET /qq-bridge/sticker → accounts=2
-    2751722562（阿图）    connected=true  16 张  已分类 9/16  可选 乐/麻/装死
-    1234567890（测试小号） connected=true  16 张  已分类 0/16  可选 无
+| 阶段 | 去向 |
+|---|---|
+| Phase 1 / 2 / 4 / 5 | ✅ 完成 |
+| Phase 3 会话配置页（3 个） | → **整体移交 002** |
+| Phase 6.1 滑块 | 🔸 滑块已做，缺刻度 → 011 |
+| Phase 6.2 JSON 面板 | → 011 |
+| Phase 6.3 diff 预览 | ✂️ 砍掉 |
+| Phase 7 向导（5 个） | → 011 |
+| Phase 8 E2E（3 个） | → 011 |
 
-  POST { op:'sync' }（不传 account = 全部）
-    results=2
-    2751722562: added=0  total=16
-    1234567890: added=16 total=16
-    totals: {added:16, updated:0, removed:0}
+文档改动：
+- **007 README**：frontmatter `status: planned` → `partial`，加「收口结论」表
+- **007 tasks.md**：任务用 `[→]` 标移交、`[✂️]` 标砍、`[🔸]` 标部分完成，
+  待做项归零
+- **002 README**（新建 65 行）：写入从 007 并入的 3 个任务清单 +
+  插槽实测结论 + 4 条前置条件 + 2 个坑
+- **011 README**（新 spec）：装向导 / JSON 面板 / 滑块刻度 / E2E，
+  并写明「从 007 移来的不是新需求」
 
-  UI：两张截图存 docs/shots/
-    sticker-multi-account.png    选中账号 1（有描述、已分类）
-    sticker-multi-account-2.png  切到账号 2（未标注、无可选分类）
+### 顺手核实的插槽事实（写进 002，避免以后重复查）
 
-截图时踩了个坑：系统 DPR=1.1，element.screenshot() 会把底部约 30px 裁掉
-（元素 368px 高，图只有 335px）。改用 page.screenshot({clip}) 多留 40px 余量才对。
+`conversation.view` 是 list、scope=session、注册 `{id, order, label}`，
+**下面挂着 `conversation.chat.flow` 和 `conversation.trajectory.images`**
+—— 说明它就是「Chat / 轨迹」这些整页视图的注册点，REQ-7 的假设成立。
+purpose 写的是 `rendered one at a time`，所以是整页视图切换，不是并排 Tab；
+UI 文案别叫「标签」。
 
-全量测试 762 → 771 passed / 0 failed
+## 测试
+
+web-routes +7（GET 不触发、POST 传 account、空 body、抛错不 500）
+client +4（按钮存在、disable、说明不重启 DSH、结果分行）
+
+全量 771 → 782 passed / 0 failed

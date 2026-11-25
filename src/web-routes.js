@@ -213,6 +213,43 @@ export function mountRoutes(webServer, deps) {
     });
   }
 
+  // 重启桥接（007 REQ-8）。
+  //
+  // 只重建 SnowLuma 的 WS 连接，**不重启 DSH 进程** ——
+  // 后者会踢掉用户正在用的页面、丢掉所有会话。
+  // 用 POST（有副作用）；GET 返回当前是否正在重启，方便前端轮询。
+  if (typeof deps.restartBridges === 'function') {
+    routes.push({
+      path: '/qq-bridge/restart',
+      handle: async (req) => {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        if (method === 'GET' || method === 'HEAD') {
+          return { ok: true, restartable: true };
+        }
+        if (method !== 'POST') {
+          return { ok: false, error: '只支持 GET（看状态）和 POST（执行重启）' };
+        }
+        // GET 没有 body，POST 允许空 body（不指定账号 = 全部）
+        let account = '';
+        const ctype = String(req.headers?.['content-type'] ?? '');
+        if (ctype.includes('application/json')) {
+          try {
+            const body = await readJsonBody(req);
+            account = String(body?.account ?? '');
+          } catch {
+            /* 空 body 当「重启全部」 */
+          }
+        }
+        try {
+          return await deps.restartBridges({ account });
+        } catch (e) {
+          // 重启失败不该是 500 —— 它是「操作失败」，用 ok:false 表达
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
+
   for (const r of routes) {
     try {
       const dispose = webServer.register({

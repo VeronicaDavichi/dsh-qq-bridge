@@ -586,5 +586,30 @@ t('仍然提示「手工编辑需重启」', () => {
   assert.ok(src.includes('改完需重启 DSH'), '手工改仍要重启');
 });
 
+console.log('\n=== 重启桥接按钮（007 REQ-8）===');
+
+t('有「重启桥接」按钮且带 testid', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('btn-restart'), '缺按钮');
+  assert.ok(src.includes('重启桥接'), '缺文案');
+});
+
+t('**点击期间按钮 disable**（防连点）', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('disabled: restarting'), '按钮要 disable');
+  assert.ok(src.includes('重启中…'), '文案要变');
+});
+
+t('**说明「不重启 DSH」**（这是它存在的理由）', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('不重启 DSH'), '要说清只重建连接');
+});
+
+t('结果按账号分行显示', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('重启完成'), '要有完成提示');
+  assert.ok(src.includes('results || []'), '要多账号逐条显示');
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);

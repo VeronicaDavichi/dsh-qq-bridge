@@ -1,5 +1,5 @@
 ---
-status: planned
+status: partial
 created: 2026-11-23
 priority: high
 parent: '001'
@@ -11,8 +11,32 @@ tags:
 
 # 007 配置体验：从 JSON 到人话
 
-> **Status**: planned · **Priority**: high · **Created**: 2026-11-23
+> **Status**: partial（2026-11-25 收口）· **Priority**: high · **Created**: 2026-11-23
 > **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
+
+## 2026-11-25 收口结论
+
+**P0 全部完成，配置页可看可改可存。**
+
+| 阶段 | 结果 |
+|---|---|
+| Phase 1 字段人话化 | ✅ 3/3 |
+| Phase 2 配置区 + 侧栏 | ✅ 3/3 |
+| Phase 4 重启桥接按钮 | ✅ 1/1 |
+| Phase 5 表情维护 | ✅ 7/7（真机 16 张全部标注成功） |
+| Phase 3 会话配置页 | → **整体移交 [002](../002-session-config-view/README.md)** |
+| Phase 6 控件升级 | 6.1 滑块已做（缺刻度）；6.2 → 011；6.3 **砍掉** |
+| Phase 7 首次配置向导 | → 移入 [011](../011-onboarding-and-polish/README.md) |
+| Phase 8 E2E | → 移入 [011](../011-onboarding-and-polish/README.md) |
+
+**为什么这么切**：
+
+- 会话配置页本来就有专门的 Spec（002），007 里这段是重复的。
+- 向导的价值主要在「全新安装第一次」，配置已经跑通后优先级下降；
+  且其中「自然语言 → 配置」那步输出难稳定断言。
+- diff 预览收益不值复杂度，直接砍。
+
+**当前 007 状态**：14 完成 / 12 移交或延后 / 1 部分 / 1 砍 / 0 待做。
 
 ## 一句话
 

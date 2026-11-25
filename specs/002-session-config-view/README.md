@@ -397,3 +397,68 @@ QQSessionConfigView(props)
 | `mcpOverride` 是否下放会话级 | 必须。拆成账号级「加载」+ 会话级「可见」 |
 | 配置迁移 | `schema_version` + 读时补齐默认值 |
 | `allow`/`deny` 重复时谁优先 | **UI 禁止同 MCP 两边都出现**；绕过 UI 直写 YAML 时 `deny` 优先 |
+
+## 从 007 并入的任务清单（2026-11-25）
+
+007（配置体验）收口时，把会话配置页部分**整体移交**给本 Spec。
+下面是原来挂在 007 下、现在归这里的任务（编号保留 007 的，便于追溯）：
+
+- **Task 3.1** `session_config` 表 + 三层合并
+  - `src/session-config.js`：`readPatch(sessionId)` / `writePatch(sessionId, patch)` /
+    `effective(sessionId, account, global)`
+  - **稀疏存**：只写被覆盖的字段；写空对象 = 删除覆盖（恢复继承）
+  - Test: `test/session-config.test.mjs` —— 三层优先级、稀疏合并、删覆盖后回落、
+    未覆盖字段跟随全局变化
+- **Task 3.2** `conversation.view` 注册与显隐
+  - `id: qq-bridge-config`，`order: 20`（「轨迹」之后）
+  - **只在 QQ 会话渲染**：会话 id 前缀匹配 `qqb-` / `qqtest-`
+  - 控件 testid：`btn-session-save` / `btn-session-reset` /
+    `input-session-keywords` / `slider-session-probability` / `sw-sticker-enabled`
+- **Task 3.3** 会话配置即时生效
+  - 判定链路读配置时走 `effective(sessionId)`，不直接读全局
+  - 不重建 session、不重启桥接 —— 下一条消息即按新值判定
+
+## 插槽实测结论（2026-11-25，别再重复查）
+
+用 `cordis_inspect_query` 查客户端插槽树确认：
+
+```
+conversation.view   kind=list  scope=session
+  purpose: "Registered Conversation target Views, rendered one at a time."
+  registration: { id: string(required), order?: number, label?: string|()=>string }
+  children:
+    conversation.trajectory.images   ← 「轨迹」视图
+    conversation.chat.flow           ← 「Chat」视图
+```
+
+**结论**：
+
+1. `conversation.view` **就是**「Chat / 轨迹」这些整页视图的注册点 ——
+   REQ-7 说「在『轨迹』之后出现『配置』入口」是**技术上成立**的。
+2. 「rendered one at a time」= 同一时刻只显示一个视图。切到配置视图时整个
+   聊天区被替换，**不是并排 Tab**。所以 UI 文案上别叫「标签」，
+   建议叫「视图」或直接沿用「配置」。
+3. `label` 支持函数 `() => string`，可以动态显示（比如带上当前群名）。
+4. **没有静态的「已占用 key 列表」** —— 这个槽是 list 不是 keyed，
+   `id` 只要不撞 `chat` / `trajectory` 就行。
+
+## 前置条件（007 的收尾工作已满足）
+
+| 前提 | 状态 |
+|---|---|
+| `conversation.view` 插槽可用 | ✅ 已核实 |
+| 配置由 DSH settings 管理、界面能存 | ✅ 已完成（007 提交 `85d27d3`） |
+| 配置能读到「当前会话 id」 | ✅ 会话 id 形如 `qqb-<QQ>-g-<群号>`，见 `src/accounts.js` 的 `encodeSessionId` |
+| 表情库按账号隔离（会话级要覆盖表情开关） | ✅ `src/sticker-db.js`，表里有 account 列 |
+
+## 两个要注意的坑
+
+1. **判定链路不是一处**。`index.js` 里读配置的地方散落在唤醒判定、
+   快问快答、复读、表情、工具限制等若干处。Task 3.3 要**逐个改成
+   `effective(sessionId)`**，漏一处就会出现「会话配置对某个功能不生效」。
+   建议先用 grep 把所有 `config.wake` / `config.repeat` / `config.sticker` /
+   `config.tools` 的读取点列出来，做成清单再动手。
+
+2. **会话 id 的前缀要跟 `sessionPrefix` 走**。账号级现在可以自定义前缀
+   （默认 `qqb-`，测试用 `qqtest-`）。判断「是不是 QQ 会话」时不能硬编码
+   `qqb-`，要从配置读。

@@ -371,5 +371,88 @@ await t('stickerAction 抛错 → ok:false 不 500', async () => {
   assert.ok(JSON.parse(res.body).error.includes('库坏了'));
 });
 
+console.log('\n=== restart 路由（007 REQ-8）===');
+
+await t('给了 restartBridges 就多挂 /qq-bridge/restart', () => {
+  const { ws } = mount({ ...BASE, restartBridges: async () => ({ ok: true, results: [] }) });
+  assert.ok(ws.routes.map((r) => r.path).includes('/qq-bridge/restart'));
+});
+
+await t('GET /restart → 只回「可重启」，不真的重启', async () => {
+  let called = false;
+  const { ws } = mount({
+    ...BASE,
+    restartBridges: async () => { called = true; return { ok: true }; },
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/restart'), { method: 'GET' });
+  const j = JSON.parse(res.body);
+  assert.strictEqual(j.ok, true);
+  assert.strictEqual(j.restartable, true);
+  assert.strictEqual(called, false, 'GET 不该真的去重启');
+});
+
+await t('POST /restart → 真的调用 restartBridges', async () => {
+  const seen = [];
+  const { ws } = mount({
+    ...BASE,
+    restartBridges: async (o) => { seen.push(o); return { ok: true, results: [{ account: '1', ok: true, connected: true }], ms: 12 }; },
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/restart'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: {},
+  });
+  const j = JSON.parse(res.body);
+  assert.strictEqual(j.ok, true);
+  assert.strictEqual(j.results.length, 1);
+  assert.strictEqual(seen.length, 1);
+  assert.strictEqual(seen[0].account, '', '空 body = 重启全部');
+});
+
+await t('POST 带 account → 只重启那个', async () => {
+  const seen = [];
+  const { ws } = mount({
+    ...BASE,
+    restartBridges: async (o) => { seen.push(o); return { ok: true, results: [] }; },
+  });
+  await hit(ws.routes.find((r) => r.path === '/qq-bridge/restart'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: { account: '2751722562' },
+  });
+  assert.strictEqual(seen[0].account, '2751722562');
+});
+
+await t('**POST 空 body 也不崩**（前端可能不带 content-type）', async () => {
+  let called = false;
+  const { ws } = mount({
+    ...BASE,
+    restartBridges: async () => { called = true; return { ok: true, results: [] }; },
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/restart'), { method: 'POST' });
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual(called, true, '空 body 当「重启全部」');
+});
+
+await t('不支持的方法 → ok:false', async () => {
+  const { ws } = mount({ ...BASE, restartBridges: async () => ({ ok: true }) });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/restart'), { method: 'PUT' });
+  assert.strictEqual(JSON.parse(res.body).ok, false);
+});
+
+await t('**重启抛错 → ok:false 而不是 500**（是操作失败，不是服务挂了）', async () => {
+  const { ws } = mount({
+    ...BASE,
+    restartBridges: async () => { throw new Error('端口被占'); },
+  });
+  const res = await hit(ws.routes.find((r) => r.path === '/qq-bridge/restart'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: {},
+  });
+  assert.strictEqual(res.status, 200);
+  assert.ok(JSON.parse(res.body).error.includes('端口被占'));
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);

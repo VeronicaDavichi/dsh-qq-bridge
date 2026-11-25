@@ -1955,6 +1955,10 @@ window.__ModuleLoader__.load({
       const busyState = react.useState(false);
       const busy = busyState[0];
       const setBusy = busyState[1];
+      // 重启桥接（007 REQ-8）：要 2~4 秒，期间按钮必须 disable 防连点
+      const restartingState = react.useState(false);
+      const restarting = restartingState[0];
+      const setRestarting = restartingState[1];
 
       if (loading) return h('div', { style: S.hint }, '读取配置中…');
       if (error) {
@@ -2173,12 +2177,58 @@ window.__ModuleLoader__.load({
             },
             '健康页',
           ),
+          h(
+            'button',
+            {
+              type: 'button',
+              'data-testid': 'btn-restart',
+              // 重启要 2~4 秒，按钮必须 disable，否则用户会连点（后端也有硬保证）
+              style: restarting ? { ...S.ghost, opacity: 0.5, cursor: 'not-allowed' } : S.ghost,
+              disabled: restarting,
+              title: '只断开并重建 SnowLuma 的 WS 连接，不重启 DSH（页面不会刷新、会话不丢）',
+              onClick: () => {
+                setRestarting(true);
+                setStatus('正在重启桥接连接…');
+                fetch('/qq-bridge/restart', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json', accept: 'application/json' },
+                  body: JSON.stringify({}),
+                })
+                  .then((r) => r.json())
+                  .then((j) => {
+                    setRestarting(false);
+                    if (!j.ok && !j.results?.length) {
+                      setStatus(`重启失败：${j.error || '未知错误'}`);
+                      return;
+                    }
+                    const lines = (j.results || []).map(
+                      (r) =>
+                        `${r.ok ? '✅' : '❌'} ${r.account}：${r.ok ? '已连接' : r.error || '未连上'}`,
+                    );
+                    setStatus(`重启完成（${j.ms ?? 0}ms）\n${lines.join('\n')}`);
+                  })
+                  .catch((e) => {
+                    setRestarting(false);
+                    setStatus(`重启失败：${e?.message ?? e}`);
+                  });
+              },
+            },
+            restarting ? '重启中…' : '重启桥接',
+          ),
         ),
 
         status
           ? h(
               'div',
-              { 'data-testid': 'save-status', style: { ...S.hint, color: 'var(--dsw-alias-label-secondary)' } },
+              {
+                'data-testid': 'save-status',
+                // 重启结果是多行的（每个账号一行），要保留换行
+                style: {
+                  ...S.hint,
+                  whiteSpace: 'pre-wrap',
+                  color: 'var(--dsw-alias-label-secondary)',
+                },
+              },
               status,
             )
           : null,

@@ -1358,6 +1358,86 @@ export function apply(ctx, rawConfig) {
     return summary;
   };
 
+  // ── 重启桥接（007 REQ-8 / Task 4.1）──────────────────────
+  //
+  // 为什么需要它：改完「要重启才生效」的配置（端口、token、server 段）后，
+  // 用户不该为了重连 SnowLuma 而重启整个 DSH —— 那会踢掉他正在用的页面、
+  // 丢掉所有会话。这里只断开并重建 WS 连接。
+  //
+  // ⚠️ 不碰 DSH 进程、不重建 agent、不动 SQLite。
+
+  let restarting = false;
+
+  /**
+   * 断开并重建所有账号的 SnowLuma 连接。
+   *
+   * @param {{account?: string}} [opts] 只重启某个账号；不传 = 全部
+   * @returns {Promise<{ok: boolean, results: Array, ms: number}>}
+   */
+  const restartBridges = async (opts = {}) => {
+    // 防连点：前端也会 disable，但后端这一层是硬保证
+    if (restarting) {
+      return { ok: false, error: '正在重启中，稍等', busy: true, results: [] };
+    }
+    const targets = (() => {
+      const want = String(opts.account ?? '').trim();
+      if (!want) return bots;
+      const bot = bots.find((b) => String(b.account.qq) === want);
+      return bot ? [bot] : [];
+    })();
+    if (targets.length === 0) {
+      return {
+        ok: false,
+        error: bots.length === 0 ? '还没有配置账号' : `找不到账号「${opts.account}」`,
+        results: [],
+      };
+    }
+
+    restarting = true;
+    const t0 = Date.now();
+    const results = [];
+    log(`[restart] 开始重启 ${targets.length} 个连接…`);
+
+    for (const bot of targets) {
+      const acc = String(bot.account.qq);
+      try {
+        // ① 断开。disconnect() 会置 _closed=true 并清掉重连定时器，
+        //    所以断开后不会自己又连回来。
+        await bot.transport.disconnect();
+
+        // ② 等 socket 真的关掉。
+        //    不等待的话可能在这个半死的连接上立刻重连，测出来还是「连上了但收不到」。
+        await new Promise((r) => setTimeout(r, 300));
+
+        // ③ 重连
+        await bot.transport.connect();
+
+        // ④ 复查真实状态（connect() 不抛错 ≠ 真连上了）
+        const st = await bot.transport.getStatus().catch(() => null);
+        const connected = Boolean(st?.connected ?? bot.transport.connected);
+        results.push({ account: acc, ok: connected, connected });
+        if (!connected) {
+          faults.report('snowluma', `${acc} 重启后仍未连上（check SnowLuma 是否在跑 / token 是否正确）`);
+        }
+      } catch (e) {
+        // 单账号失败不拖累其它账号，也不让整个插件崩
+        const msg = String(e?.message ?? e);
+        faults.report('snowluma', `${acc} 重启连接失败：${msg}`, e);
+        results.push({ account: acc, ok: false, connected: false, error: msg });
+        log(`[restart] ${acc} 失败：${msg}`);
+      }
+    }
+
+    restarting = false;
+    const ms = Date.now() - t0;
+    const ok = results.every((r) => r.ok);
+    log(
+      `[restart] 完成（${ms}ms）：` +
+        results.map((r) => `${r.account}=${r.ok ? '已连接' : '失败'}`).join(' / '),
+    );
+    return { ok, results, ms };
+  };
+
   /** 统一入口：GET/POST /qq-bridge/sticker */
   const stickerAction = async (body) => {
     const op = String(body?.op ?? '').trim();
@@ -1499,6 +1579,8 @@ export function apply(ctx, rawConfig) {
         deletePersona,
         // 表情维护（007 REQ-10）：status / sync / retag / redesc
         stickerAction,
+        // 重启桥接（007 REQ-8）：只重建 WS，不重启 DSH
+        restartBridges,
         log,
       });
       return () => {
