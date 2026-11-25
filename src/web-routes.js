@@ -117,6 +117,73 @@ export function mountRoutes(webServer, deps) {
     });
   }
 
+  // 人设卡读写（spec 010）。
+  //
+  // 为什么用一条 exact 路由 + body 里的 `op`，而不是 RESTful 的
+  // `/personas/<name>`：`webServer.register` 只支持 exact / prefix，
+  // 用 prefix 要自己解析子路径，还要处理 URL 编码的中文名。
+  // 一条路由 + 显式 op 更不容易出错，也更好测。
+  if (typeof deps.listPersonas === 'function') {
+    routes.push({
+      path: '/qq-bridge/personas',
+      handle: async (req) => {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+
+        // GET → 列表（含当前生效的标记由前端自己算）
+        if (method === 'GET' || method === 'HEAD') {
+          return deps.listPersonas();
+        }
+        if (method !== 'POST') {
+          return { ok: false, error: '只支持 GET（列表）和 POST（read/write/delete）' };
+        }
+
+        // 只接受 JSON，避免表单式跨站提交
+        const ctype = String(req.headers?.['content-type'] ?? '');
+        if (!ctype.includes('application/json')) {
+          return { ok: false, error: 'POST 的 content-type 必须是 application/json' };
+        }
+
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+
+        const op = String(body?.op ?? '').trim();
+        try {
+          if (op === 'read') {
+            if (typeof deps.readPersona !== 'function') {
+              return { ok: false, error: '本插件没有开放人设读取' };
+            }
+            return await deps.readPersona(String(body?.name ?? ''));
+          }
+          if (op === 'write') {
+            if (typeof deps.writePersona !== 'function') {
+              return { ok: false, error: '本插件没有开放人设写入' };
+            }
+            return await deps.writePersona({
+              name: String(body?.name ?? ''),
+              content: String(body?.content ?? ''),
+              renameFrom: body?.renameFrom ? String(body.renameFrom) : '',
+              overwrite: body?.overwrite === true,
+            });
+          }
+          if (op === 'delete') {
+            if (typeof deps.deletePersona !== 'function') {
+              return { ok: false, error: '本插件没有开放人设删除' };
+            }
+            return await deps.deletePersona(String(body?.name ?? ''));
+          }
+          return { ok: false, error: `未知操作「${op}」（只支持 read / write / delete）` };
+        } catch (e) {
+          // 业务失败用 ok:false 表达，别和「服务挂了」混在一起
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
+
   for (const r of routes) {
     try {
       const dispose = webServer.register({

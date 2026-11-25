@@ -14,7 +14,7 @@
 
 ## Phase 1: 文件层（P0）
 
-- [ ] **Task 1.1** [REQ-1, REQ-2] `src/persona-cards.js` —— 路径与命名
+- [x] **Task 1.1** [REQ-1, REQ-2] `src/persona-cards.js` —— 路径与命名
   - `personasDir(profileDir)` → `<profileDir>/qq-bridge/personas`
   - `safeName(raw)` → 安全化后的文件名基（去分隔符/非法字符、trim、合并空白、截 64）
   - `resolveCardPath(profileDir, name)` → 绝对路径，且 `resolve()` 后必须仍在 personas 下
@@ -23,7 +23,7 @@
     - 穿越尝试（`../../etc/passwd`）必须抛错或落回目录内
   - Refs: REQ-2
 
-- [ ] **Task 1.2** [REQ-1] 列表 / 读 / 写 / 删
+- [x] **Task 1.2** [REQ-1] 列表 / 读 / 写 / 删
   - `listCards(profileDir)` → `[{ name, bytes, updatedAt }]`（目录不存在返回空数组）
   - `readCard(profileDir, name)` → 正文（不存在抛「找不到」）
   - `writeCard(profileDir, name, content, { overwrite })` → **原子写**（tmp + rename）
@@ -42,7 +42,7 @@
     指定文件不存在 / llm.personaPrefix 兜底 —— 七种组合逐个断言
   - Refs: REQ-4, REQ-5
 
-- [ ] **Task 1.4** [REQ-5] 接进 `src/persona.js`
+- [x] **Task 1.4** [REQ-5] 接进 `src/persona.js`
   - `personaTextFor` 改为先走 `loadPersonaText`，读不到再退回原来的
     「账号 personPrefix > 全局 personaPrefix > DEFAULT_PERSONA」链
   - 删除 `accounts[].personPrefix`（REQ 说不做旧数据兼容）
@@ -52,14 +52,14 @@
 
 ## Phase 2: 配置与路由（P0）
 
-- [ ] **Task 2.1** [REQ-4] 配置字段
+- [x] **Task 2.1** [REQ-4] 配置字段
   - `config.js` 加 `persona: { defaultName: string }`（volatile）
   - `accounts[]` 加 `personaCard: string`；删 `personPrefix`
   - `config-form.js` 的 `HIDDEN_PATHS` 不用加（这两个字段要在表单里显示）
   - Test: `test/config-describe.test.mjs` 更新字段数；断言新字段有「人话四件套」
   - Refs: REQ-4
 
-- [ ] **Task 2.2** [REQ-1, REQ-3] 四条人事设路由
+- [x] **Task 2.2** [REQ-1, REQ-3] 四条人事设路由
   - `GET /qq-bridge/personas` → 列表（带 `isDefault`）
   - `GET /qq-bridge/personas/<name>` → 正文
   - `POST /qq-bridge/personas` → `{ name, content, renameFrom? }`
@@ -72,7 +72,7 @@
 
 ## Phase 3: 配置页 UI（P0）
 
-- [ ] **Task 3.1** [REQ-6] 人设卡区块
+- [x] **Task 3.1** [REQ-6] 人设卡区块
   - 在 007 的配置表单里，把 `llm.personaPrefix` 那一栏替换成「人设卡」区块
   - 横向卡片列表（`flex-wrap`），默认那张带 ★，点卡片载入编辑区
   - 控件：
@@ -121,3 +121,48 @@
 - [ ] `npm test` 全绿
 - [ ] `./harness/verify-e2e.sh qq-bridge-persona headless` 全绿
 - [ ] 手工验证清单逐项打勾
+
+### 实现记录（2026-11-25）
+
+**已完成 6/10**：
+
+- src/persona-cards.js —— 文件层（Task 1.1 / 1.2）
+  - safeName 安全化：去路径分隔符 / Windows 非法字符 / 首尾点 / 合并空白 / 截 64 字符
+  - esolveCardPath 双保险防穿越（safeName + 路径前缀检查）
+  - 原子写（tmp + rename），失败自己清 tmp
+  - **改名用「先写新、后删旧」**：一开始是「先 rename 旧→新，再 rename tmp→新」，
+    Windows 上第二步偶发 EPERM（目标刚被创建，可能被杀软占用）。改了顺序后连跑 3 次稳定。
+  - composeCards 多张拼接，缺一张跳过并报 missing
+  - Test: 	est/persona-cards.test.mjs **36 passed**
+
+- esolveProfileDir —— **优先级踩过大坑**
+  一开始让 DSH_PROFILE_DIR 环境变量优先，结果手动 dsh --profile qqtest 时
+  这个变量继承了外面 shell 的值（desktop），人设卡写到了 desktop 的 profile 里。
+  改成 settings.prepareDocument() 优先（它返回当前运行的 DSH 的 patch 路径），
+  环境变量只作兜底。真机验证 dir 从 desktop 变成 qqtest。
+
+- src/persona.js —— personaTextFor / installPersona 从同步改异步（要读文件）
+  优先级：账号级人设卡 > 全局 personaPrefix > 内置兜底
+  Test: 	est/persona.test.mjs 重写成异步，**21 passed**
+
+- 配置：ccounts[].personPrefix（单段文本）→ ccounts[].personaCards（多值）
+- 路由：GET/POST /qq-bridge/personas，POST body 里 op: read|write|delete
+  （不用 RESTful 的 /<name>，因为 webServer 只支持 exact/prefix，
+  还要自己处理 URL 编码的中文名，一条路由 + 显式 op 更稳）
+- UI：PersonaCardPicker —— tag 列表 + 「＋ 添加人设卡」弹框 + 点 tag 编辑 + × 移除
+  - × 只解除这个账号的引用，**不删文件**（卡片是全局的，别的账号可能在用）
+  - 改名/删除时会自动同步所有账号配置里的引用（enameInAccounts）
+
+**还差 4 项**：
+1. Task 1.3 初选规则：现在**没有**「只有 1 张自动用」的逻辑，
+   必须显式挂到账号上。要补 persona.defaultName + 自动单张逻辑。
+2. Task 3.2 未保存保护（弹框有改动时关闭要确认）
+3. Task 4.1 / 4.2 E2E 与主题核对
+
+**真机验证（qqtest profile）**：
+  写「毒舌鱼」→ ok / 82 字节
+  列表 → 1 张，inUse=false
+  读正文 → 中文与换行都对
+  同名再建 → 拒绝「已存在」
+  改名 毒舌鱼→毒舌鱼2 → ok，旧文件消失
+  删除 → deleted=true，目录干净无 .tmp 残留

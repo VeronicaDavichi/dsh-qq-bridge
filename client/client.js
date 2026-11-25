@@ -359,6 +359,14 @@ window.__ModuleLoader__.load({
       } else if (field.type === 'tags') {
         // 标签输入：回车 / 失焦生成一个 tag，点 × 删除
         control = h(TagInput, { field, testid, value: Array.isArray(value) ? value : [], onChange });
+      } else if (field.type === 'personaCards') {
+        // 人设卡选择器：tag 列表 + 弹框编辑（spec 010）
+        control = h(PersonaCardPicker, {
+          field,
+          testid,
+          value: Array.isArray(value) ? value : [],
+          onChange,
+        });
       } else if (field.type === 'table') {
         // 可增删行的表格（accounts）
         control = h(RowTable, { field, testid, value: Array.isArray(value) ? value : [], onChange });
@@ -657,6 +665,362 @@ window.__ModuleLoader__.load({
           '＋ 加一行',
         ),
       );
+    }
+
+    /**
+     * 人设卡选择器（spec 010）。
+     *
+     * 交互按主人 2026-11-25 的要求：
+     *   - 「＋ 添加」→ 弹一个框（上面标题输入，下面大 textarea）
+     *   - 保存后**只显示成 tag**
+     *   - 点 tag → 打开同一个框，可编辑正文
+     *   - tag 最后的 × → 从账号上移除这张卡
+     *
+     * 注意 × 的语义：**只解除这个账号的引用，不删文件**
+     * （卡片是全局的，别的账号可能在用）。真要删文件在「管理卡片」里。
+     */
+    function PersonaCardPicker(props) {
+      const { field, testid, value, onChange } = props;
+      const cards = Array.isArray(value) ? value : [];
+
+      // 所有已存在的卡片（用来弹选单 + 判断哪些能加）
+      const libSt = react.useState({ loading: true, list: [] });
+      const lib = libSt[0];
+      const setLib = libSt[1];
+
+      // 弹框状态：null = 关；{ mode:'new'|'edit', name, content, renameFrom }
+      const dlgSt = react.useState(null);
+      const dlg = dlgSt[0];
+      const setDlg = dlgSt[1];
+      const busySt = react.useState(false);
+      const busy = busySt[0];
+      const setBusy = busySt[1];
+      const msgSt = react.useState('');
+      const msg = msgSt[0];
+      const setMsg = msgSt[1];
+
+      const reload = () => {
+        fetch('/qq-bridge/personas', { headers: { accept: 'application/json' } })
+          .then((r) => r.json())
+          .then((j) => {
+            if (j.ok) setLib({ loading: false, list: j.personas ?? [] });
+            else setLib({ loading: false, list: [], error: j.error });
+          })
+          .catch((e) => setLib({ loading: false, list: [], error: String(e?.message ?? e) }));
+      };
+
+      react.useEffect(() => {
+        reload();
+      }, []);
+
+      // 打开「编辑某张卡」：先拉正文
+      const openEdit = (name) => {
+        setMsg('');
+        fetch('/qq-bridge/personas', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ op: 'read', name }),
+        })
+          .then((r) => r.json())
+          .then((j) => {
+            if (j.ok) setDlg({ mode: 'edit', name: j.name, content: j.content, renameFrom: '' });
+            else setMsg(`读不到这张卡：${j.error}`);
+          })
+          .catch((e) => setMsg(`读不到这张卡：${e?.message ?? e}`));
+      };
+
+      const openNew = () => {
+        setMsg('');
+        setDlg({ mode: 'new', name: '', content: '', renameFrom: '' });
+      };
+
+      const save = () => {
+        if (!dlg) return;
+        const name = String(dlg.name ?? '').trim();
+        if (!name) {
+          setMsg('名字不能为空');
+          return;
+        }
+        setBusy(true);
+        setMsg('');
+        fetch('/qq-bridge/personas', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            op: 'write',
+            name,
+            content: dlg.content ?? '',
+            // 编辑时改名 → 传 renameFrom，后端会把旧文件挪成新名
+            renameFrom: dlg.mode === 'edit' && dlg.name !== dlg.renameFrom ? dlg.renameFrom : '',
+            overwrite: dlg.mode === 'edit',
+          }),
+        })
+          .then((r) => r.json())
+          .then((j) => {
+            setBusy(false);
+            if (!j.ok) {
+              setMsg(j.error || '保存失败');
+              return;
+            }
+            // 保存后：如果是新卡、或账号还没挂它，自动挂上（这就是用户点「添加」的意图）
+            const next = dlg.mode === 'new' || !cards.includes(j.name)
+              ? [...cards.filter((n) => n !== dlg.renameFrom), j.name]
+              : cards;
+            onChange(next);
+            setDlg(null);
+            reload();
+          })
+          .catch((e) => {
+            setBusy(false);
+            setMsg(`保存失败：${e?.message ?? e}`);
+          });
+      };
+
+      const removeTag = (name) => onChange(cards.filter((n) => n !== name));
+
+      const libNames = new Set((lib.list ?? []).map((c) => c.name));
+      const addable = (lib.list ?? []).filter((c) => !cards.includes(c.name));
+
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' } },
+
+        // tag 列表
+        cards.length
+          ? h(
+              'div',
+              { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } },
+              cards.map((name) => {
+                const known = libNames.has(name);
+                return h(
+                  'span',
+                  {
+                    key: String(name),
+                    'data-testid': `${testid}-tag`,
+                    style: {
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '2px 4px 2px 10px',
+                      borderRadius: '999px',
+                      border: `1px solid ${known ? 'var(--dsw-alias-border-l3)' : 'var(--dsw-alias-state-warn-primary)'}`,
+                      background: 'var(--dsw-alias-bg-layer-2)',
+                      fontSize: '12px',
+                      lineHeight: '20px',
+                      cursor: 'pointer',
+                    },
+                    title: known ? '点开编辑' : '这张卡的文件不见了',
+                    onClick: () => (known ? openEdit(String(name)) : setMsg(`「${name}」文件不存在`)),
+                  },
+                  h('span', null, String(name) + (known ? '' : ' ⚠')),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      'aria-label': `移除 ${name}`,
+                      'data-testid': `${testid}-tag-remove`,
+                      style: {
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--dsw-alias-label-tertiary)',
+                        cursor: 'pointer',
+                        fontSize: '13px',
+                        lineHeight: 1,
+                        padding: '0 3px',
+                      },
+                      onClick: (e) => {
+                        // 别触发外层 span 的编辑
+                        e?.stopPropagation?.();
+                        removeTag(String(name));
+                      },
+                    },
+                    '×',
+                  ),
+                );
+              }),
+            )
+          : h('div', { style: S.hint }, '这个账号还没挂人设卡（会用全局默认 / 内置兜底人设）'),
+
+        // 按钮行
+        h(
+          'div',
+          { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+          h(
+            'button',
+            {
+              type: 'button',
+              'data-testid': `${testid}-add`,
+              style: S.ghost,
+              onClick: openNew,
+            },
+            '＋ 添加人设卡',
+          ),
+          // 已存在但没挂上的卡，一键挂（比「先点添加再手打同名」顺得多）
+          addable.length
+            ? h(
+                'select',
+                {
+                  'data-testid': `${testid}-pick`,
+                  value: '',
+                  onChange: (e) => {
+                    const n = String(e.target.value ?? '');
+                    if (n) onChange([...cards, n]);
+                    e.target.value = '';
+                  },
+                  style: {
+                    padding: '4px 8px',
+                    borderRadius: 'var(--dsw-radius-sm, 8px)',
+                    border: '1px solid var(--dsw-alias-border-l3)',
+                    background: 'transparent',
+                    color: 'inherit',
+                    font: 'inherit',
+                    fontSize: '12px',
+                  },
+                },
+                h('option', { value: '' }, `＋ 从已有选（${addable.length} 张）`),
+                addable.map((c) =>
+                  h('option', { key: c.name, value: c.name }, `${c.name}（${Math.round(c.bytes / 1024 * 10) / 10}KB）`),
+                ),
+              )
+            : null,
+        ),
+
+        msg
+          ? h(
+              'div',
+              { 'data-testid': `${testid}-msg`, style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } },
+              msg,
+            )
+          : null,
+
+        // 弹框
+        dlg ? renderPersonaDialog() : null,
+      );
+
+      /** 弹框本体（标题 + 大 textarea + 保存/取消） */
+      function renderPersonaDialog() {
+        const idPrefix = `${testid}-dlg`;
+        return h(
+          'div',
+          {
+            'data-testid': `${testid}-dialog-mask`,
+            style: {
+              position: 'fixed',
+              inset: 0,
+              zIndex: 2147483000,
+              background: 'var(--dsw-alias-bg-mask-1)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            },
+            onClick: (ev) => {
+              if (ev?.target === ev?.currentTarget && !busy) setDlg(null);
+            },
+          },
+          h(
+            'div',
+            {
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-label': dlg.mode === 'new' ? '新建人设卡' : '编辑人设卡',
+              'data-testid': `${testid}-dialog`,
+              style: {
+                width: '640px',
+                maxWidth: 'calc(100vw - 48px)',
+                maxHeight: '80vh',
+                background: 'var(--dsw-alias-settings-card-fill)',
+                color: 'var(--dsw-alias-label-primary)',
+                border: '1px solid var(--dsw-alias-settings-card-stroke)',
+                borderRadius: 'var(--dsw-radius-lg, 16px)',
+                boxShadow: '0 8px 28px rgba(0,0,0,0.18), 0 2px 6px rgba(0,0,0,0.08)',
+                padding: '16px 18px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+                boxSizing: 'border-box',
+              },
+            },
+
+            // 标题
+            h(
+              'div',
+              { style: { fontSize: '13px', fontWeight: 600 } },
+              dlg.mode === 'new' ? '新建人设卡' : '编辑人设卡',
+            ),
+
+            // 名字
+            h('input', {
+              type: 'text',
+              'data-testid': `${idPrefix}-name`,
+              value: dlg.name,
+              placeholder: '给这张卡起个名（比如「毒舌鱼」「禁忌」「群里的黑话」）',
+              onChange: (e) => setDlg({ ...dlg, name: e.target.value }),
+              style: {
+                padding: '6px 10px',
+                borderRadius: 'var(--dsw-radius-sm, 8px)',
+                border: '1px solid var(--dsw-alias-border-l3)',
+                background: 'transparent',
+                color: 'inherit',
+                font: 'inherit',
+                fontSize: '13px',
+              },
+            }),
+
+            // 大 textarea
+            h('textarea', {
+              'data-testid': `${idPrefix}-content`,
+              value: dlg.content,
+              placeholder: '粘贴人设正文（markdown 也行）。比如：\n\n你是一条在赛博海沟里的大肥鱼，说话会带「咕噜咕噜」。\n不骂人，但可以阴阳。',
+              onChange: (e) => setDlg({ ...dlg, content: e.target.value }),
+              style: {
+                width: '100%',
+                boxSizing: 'border-box',
+                minHeight: '240px',
+                maxHeight: '52vh',
+                padding: '10px 12px',
+                borderRadius: 'var(--dsw-radius-sm, 8px)',
+                border: '1px solid var(--dsw-alias-border-l3)',
+                background: 'transparent',
+                color: 'inherit',
+                font: 'inherit',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fontSize: '12px',
+                lineHeight: '1.6',
+                resize: 'vertical',
+              },
+            }),
+
+            // 底部动作
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'flex-end' } },
+              h('span', { style: { ...S.hint, marginRight: 'auto' } }, `${(dlg.content ?? '').length} 字符`),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': `${idPrefix}-cancel`,
+                  style: S.ghost,
+                  disabled: busy,
+                  onClick: () => setDlg(null),
+                },
+                '取消',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': `${idPrefix}-save`,
+                  style: busy ? { ...S.button, opacity: 0.5, cursor: 'not-allowed' } : S.button,
+                  disabled: busy,
+                  onClick: save,
+                },
+                busy ? '保存中…' : '保存',
+              ),
+            ),
+          ),
+        );
+      }
     }
 
     /** 完整配置表单 */

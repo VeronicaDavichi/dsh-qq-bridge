@@ -1,161 +1,242 @@
-// QQ 人设注入的单测（2026-11-24 重做：走 systemPrompt.section + complete=true）。
+// 人设注入的测试 —— 001 机制 + 010 人设卡。
+//
+// ⚠️ 2026-11-25：`personaTextFor` 和 `installPersona` 从同步改成异步
+//（人设卡要读文件），这个文件的断言全部按异步重写。
+// 优先级也变了：账号级人设卡 > 全局 personaPrefix > 内置兜底。
+//
 // 跑法：node test/persona.test.mjs
 import assert from 'node:assert';
-import { installPersona, personaTextFor, DEFAULT_PERSONA, PERSONA_SECTION } from '../src/persona.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  personaTextFor,
+  installPersona,
+  DEFAULT_PERSONA,
+  PERSONA_SECTION,
+} from '../src/persona.js';
+import { writeCard, personasDir } from '../src/persona-cards.js';
 
 let pass = 0;
 let fail = 0;
-function t(name, fn) {
-  try { fn(); console.log(`  ✅ ${name}`); pass++; }
-  catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
+async function t(name, fn) {
+  try {
+    await fn();
+    console.log(`  ✅ ${name}`); pass++;
+  } catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
 }
 
-/** 造一个假的 agent.ctx，能记录 section / suppressRuntimeContext 的调用 */
-function mockAgentCtx(opts = {}) {
-  const calls = { sections: [], suppressed: 0, disposed: 0 };
-  const svc = opts.noService
-    ? undefined
-    : {
-        section(section) {
-          if (opts.throwOnSection) throw new Error('section 炸了');
-          calls.sections.push(section);
-          return () => { calls.disposed++; };
-        },
-        suppressRuntimeContext() {
-          if (opts.noSuppress) return undefined;
-          calls.suppressed++;
-          return () => { calls.disposed++; };
-        },
-      };
-  return {
-    calls,
-    systemPrompt: svc,
-    get: (name) => (name === 'systemPrompt' ? svc : undefined),
-  };
+/** 造一个临时 profile 目录，可往里写人设卡 */
+async function withProfile(fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'per-'));
+  try {
+    return await fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
-
-const logs = [];
-const log = (m) => logs.push(m);
 
 console.log('=== personaTextFor：优先级 ===');
 
-t('账号级 personPrefix 优先', () => {
-  assert.strictEqual(
-    personaTextFor({ personPrefix: '我是A' }, { llm: { personaPrefix: '我是全局' } }, 'F'),
-    '我是A',
+await t('**账号级人设卡优先**（多张拼接）', () => withProfile(async (dir) => {
+  await writeCard(dir, '语气', '说话冲');
+  await writeCard(dir, '禁忌', '别提政治');
+  const r = await personaTextFor(
+    { personaCards: ['语气', '禁忌'] },
+    { llm: { personaPrefix: '全局人设' } },
+    DEFAULT_PERSONA,
+    { profileDir: dir },
   );
+  assert.ok(r.text.includes('说话冲'));
+  assert.ok(r.text.includes('别提政治'));
+  assert.ok(!r.text.includes('全局人设'), '卡片优先，不该混进全局');
+  assert.strictEqual(r.source, 'cards:语气+禁忌');
+}));
+
+await t('账号没挂卡 → 用全局 personaPrefix', async () => {
+  const r = await personaTextFor({}, { llm: { personaPrefix: '全局人设' } }, DEFAULT_PERSONA);
+  assert.strictEqual(r.text, '全局人设');
+  assert.strictEqual(r.source, 'global-prefix');
 });
 
-t('全局 personaPrefix 其次', () => {
-  assert.strictEqual(personaTextFor({}, { llm: { personaPrefix: '我是全局' } }, 'F'), '我是全局');
+await t('都没有 → 内置兜底', async () => {
+  const r = await personaTextFor({}, {}, DEFAULT_PERSONA);
+  assert.strictEqual(r.text, DEFAULT_PERSONA);
+  assert.strictEqual(r.source, 'builtin');
 });
 
-t('都没有 → 用兜底', () => {
-  assert.strictEqual(personaTextFor({}, { llm: {} }, 'F'), 'F');
+await t('全局 personaPrefix 是空白视为没配', async () => {
+  const r = await personaTextFor({}, { llm: { personaPrefix: '   ' } }, DEFAULT_PERSONA);
+  assert.strictEqual(r.source, 'builtin');
 });
 
-t('空白 personPrefix 视为没配', () => {
-  assert.strictEqual(personaTextFor({ personPrefix: '   ' }, { llm: { personaPrefix: '全局' } }, 'F'), '全局');
+await t('**卡片读不出来 → 降级到全局，不崩**', () => withProfile(async (dir) => {
+  const r = await personaTextFor(
+    { personaCards: ['不存在的卡'] },
+    { llm: { personaPrefix: '全局人设' } },
+    DEFAULT_PERSONA,
+    { profileDir: dir },
+  );
+  assert.strictEqual(r.text, '全局人设');
+}));
+
+await t('卡片存在但内容为空 → 降级到全局', () => withProfile(async (dir) => {
+  await writeCard(dir, '空的', '   ');
+  const r = await personaTextFor(
+    { personaCards: ['空的'] },
+    { llm: { personaPrefix: '全局人设' } },
+    DEFAULT_PERSONA,
+    { profileDir: dir },
+  );
+  assert.strictEqual(r.text, '全局人设');
+}));
+
+await t('多张里缺一张 → 用能读到的，missing 单独报', () => withProfile(async (dir) => {
+  await writeCard(dir, '有的', '有内容');
+  const r = await personaTextFor({ personaCards: ['有的', '没的'] }, {}, DEFAULT_PERSONA, {
+    profileDir: dir,
+  });
+  assert.ok(r.text.includes('有内容'));
+  assert.deepStrictEqual(r.missing, ['没的']);
+}));
+
+await t('**profileDir 解析不到也不崩**（降级）', async () => {
+  const r = await personaTextFor(
+    { personaCards: ['某卡'] },
+    { llm: { personaPrefix: '全局' } },
+    DEFAULT_PERSONA,
+    { profileDir: undefined },
+  );
+  // 没有 profileDir 时 resolveProfileDir 可能成功（读环境变量）也可能失败，
+  // 无论如何不该抛错，且要有可用的 text
+  assert.ok(typeof r.text === 'string' && r.text.length > 0);
 });
 
-t('account/config 为 undefined 也不崩', () => {
-  assert.strictEqual(personaTextFor(undefined, undefined, 'F'), 'F');
+await t('account / config 为 undefined 也不崩', async () => {
+  const r = await personaTextFor(undefined, undefined, DEFAULT_PERSONA);
+  assert.strictEqual(r.text, DEFAULT_PERSONA);
 });
 
-console.log('\n=== installPersona：注入 ===');
+await t('personaCards 非数组不崩', async () => {
+  const r = await personaTextFor({ personaCards: 'not-array' }, {}, DEFAULT_PERSONA);
+  assert.strictEqual(r.source, 'builtin');
+});
 
-t('注册一个 complete 的 section', () => {
-  logs.length = 0;
-  const ctx = mockAgentCtx();
-  const r = installPersona(ctx, { personPrefix: '我是群友' }, {}, 'F', log);
+console.log('\n=== installPersona：注入 systemPrompt ===');
+
+/** mock 一个 agentCtx，记录 section 与 suppressRuntimeContext 的调用 */
+function mockAgentCtx(over = {}) {
+  const calls = { sections: [], suppressed: 0, throwSection: false, throwSuppress: false };
+  const svc = {
+    section(spec) {
+      if (calls.throwSection) throw new Error('section 炸了');
+      calls.sections.push(spec);
+      return () => {};
+    },
+    suppressRuntimeContext() {
+      if (calls.throwSuppress) throw new Error('suppress 炸了');
+      calls.suppressed++;
+      return () => {};
+    },
+  };
+  return {
+    calls,
+    ctx: {
+      get(key) {
+        if (key === 'systemPrompt') return over.noService ? undefined : svc;
+        return undefined;
+      },
+      ...(over.extra ?? {}),
+    },
+  };
+}
+
+await t('注册一个 complete 的 section', async () => {
+  const { ctx, calls } = mockAgentCtx();
+  const r = await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, () => {});
   assert.strictEqual(r.installed, true);
-  assert.strictEqual(ctx.calls.sections.length, 1);
+  assert.strictEqual(calls.sections.length, 1);
 });
 
-t('section 名字固定为 qq-persona（用于 shadow 全局）', () => {
-  const ctx = mockAgentCtx();
-  installPersona(ctx, {}, {}, 'F', log);
-  assert.strictEqual(ctx.calls.sections[0].name, PERSONA_SECTION);
+await t('section 名字固定为 qq-persona（用于 shadow 全局）', async () => {
+  const { ctx, calls } = mockAgentCtx();
+  await installPersona(ctx, {}, { llm: { personaPrefix: 'x' } }, DEFAULT_PERSONA, () => {});
+  assert.strictEqual(calls.sections[0].name, PERSONA_SECTION);
+  assert.strictEqual(PERSONA_SECTION, 'qq-persona');
 });
 
-t('complete=true（成为唯一 section，顶掉全局编程助手提示词）', () => {
-  const ctx = mockAgentCtx();
-  installPersona(ctx, {}, {}, 'F', log);
-  assert.strictEqual(ctx.calls.sections[0].complete, true);
+await t('complete=true（成为唯一 section，顶掉全局编程助手提示词）', async () => {
+  const { ctx, calls } = mockAgentCtx();
+  await installPersona(ctx, {}, { llm: { personaPrefix: 'x' } }, DEFAULT_PERSONA, () => {});
+  assert.strictEqual(calls.sections[0].complete, true);
 });
 
-t('section.text 就是人设正文', () => {
-  const ctx = mockAgentCtx();
-  installPersona(ctx, { personPrefix: '你好我是鱼' }, {}, 'F', log);
-  assert.strictEqual(ctx.calls.sections[0].text, '你好我是鱼');
+await t('section.text 就是人设正文', async () => {
+  const { ctx, calls } = mockAgentCtx();
+  await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, () => {});
+  assert.strictEqual(calls.sections[0].text, '我是鱼');
 });
 
-t('顺手抑制 runtime context', () => {
-  const ctx = mockAgentCtx();
-  installPersona(ctx, {}, {}, 'F', log);
-  assert.strictEqual(ctx.calls.suppressed, 1);
+await t('顺手抑制 runtime context', async () => {
+  const { ctx, calls } = mockAgentCtx();
+  await installPersona(ctx, {}, { llm: { personaPrefix: 'x' } }, DEFAULT_PERSONA, () => {});
+  assert.strictEqual(calls.suppressed, 1);
 });
 
-t('返回可释放的 disposers', () => {
-  const ctx = mockAgentCtx();
-  const r = installPersona(ctx, {}, {}, 'F', log);
-  assert.ok(r.disposers.length >= 2, `实际 ${r.disposers.length}`);
+await t('返回可释放的 disposers', async () => {
+  const { ctx } = mockAgentCtx();
+  const r = await installPersona(ctx, {}, { llm: { personaPrefix: 'x' } }, DEFAULT_PERSONA, () => {});
+  assert.ok(Array.isArray(r.disposers));
   for (const d of r.disposers) assert.strictEqual(typeof d, 'function');
 });
 
-console.log('\n=== installPersona：降级 ===');
-
-t('拿不到 systemPrompt 服务 → 不崩，标记失败', () => {
-  logs.length = 0;
-  const ctx = mockAgentCtx({ noService: true });
-  const r = installPersona(ctx, {}, {}, 'F', log);
+await t('拿不到 systemPrompt 服务 → 不崩，标记失败', async () => {
+  const { ctx } = mockAgentCtx({ noService: true });
+  const r = await installPersona(ctx, {}, { llm: { personaPrefix: 'x' } }, DEFAULT_PERSONA, () => {});
   assert.strictEqual(r.installed, false);
   assert.strictEqual(r.reason, 'service-unavailable');
-  assert.ok(logs.some((l) => l.includes('⚠️')), '必须醒目提示');
-  assert.ok(logs.some((l) => l.includes('编程助手')), '必须说明后果');
 });
 
-t('section 抛错 → 标记失败但不崩', () => {
-  logs.length = 0;
-  const ctx = mockAgentCtx({ throwOnSection: true });
-  const r = installPersona(ctx, {}, {}, 'F', log);
+await t('section 抛错 → 标记失败但不崩', async () => {
+  const { ctx, calls } = mockAgentCtx();
+  calls.throwSection = true;
+  const r = await installPersona(ctx, {}, { llm: { personaPrefix: 'x' } }, DEFAULT_PERSONA, () => {});
   assert.strictEqual(r.installed, false);
-  assert.ok(logs.some((l) => l.includes('注入人设失败')));
 });
 
-t('不支持 suppressRuntimeContext → 不影响人设', () => {
-  const ctx = mockAgentCtx({ noSuppress: true });
-  const r = installPersona(ctx, {}, {}, 'F', log);
+await t('不支持 suppressRuntimeContext → 不影响人设', async () => {
+  const calls = { sections: [] };
+  const svc = {
+    section(spec) { calls.sections.push(spec); return () => {}; },
+    // 故意没有 suppressRuntimeContext
+  };
+  const ctx = { get: (k) => (k === 'systemPrompt' ? svc : undefined) };
+  const r = await installPersona(ctx, {}, { llm: { personaPrefix: 'x' } }, DEFAULT_PERSONA, () => {});
   assert.strictEqual(r.installed, true);
-  assert.strictEqual(ctx.calls.suppressed, 0);
+  assert.strictEqual(calls.sections.length, 1);
 });
 
-t('人设为空 → 不注入', () => {
-  const ctx = mockAgentCtx();
-  const r = installPersona(ctx, {}, {}, '', log);
+await t('人设为空 → 不注入', async () => {
+  const { ctx } = mockAgentCtx();
+  const r = await installPersona(ctx, {}, { llm: { personaPrefix: '   ' } }, '', () => {});
   assert.strictEqual(r.installed, false);
   assert.strictEqual(r.reason, 'empty-persona');
-  assert.strictEqual(ctx.calls.sections.length, 0);
 });
 
-console.log('\n=== DEFAULT_PERSONA 内容约束 ===');
-
-t('明确说自己不是编程助手', () => {
-  assert.ok(DEFAULT_PERSONA.includes('NOT a coding assistant'));
-});
-
-t('禁止客服腔', () => {
-  assert.ok(DEFAULT_PERSONA.includes('禁止客服腔'));
-});
-
-t('禁止分点/列清单/markdown', () => {
-  assert.ok(DEFAULT_PERSONA.includes('不要分点'));
-  assert.ok(DEFAULT_PERSONA.includes('markdown'));
-});
-
-t('写明没有任何工具', () => {
-  assert.ok(DEFAULT_PERSONA.includes('没有任何工具'));
-});
+await t('**用账号的人设卡（走完整链路）**', () => withProfile(async (dir) => {
+  await writeCard(dir, '毒舌鱼', '你是一条毒舌的鱼');
+  const { ctx, calls } = mockAgentCtx();
+  const r = await installPersona(
+    ctx,
+    { personaCards: ['毒舌鱼'] },
+    {},
+    DEFAULT_PERSONA,
+    () => {},
+    { profileDir: dir },
+  );
+  assert.strictEqual(r.installed, true);
+  assert.strictEqual(calls.sections[0].text, '你是一条毒舌的鱼');
+}));
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);

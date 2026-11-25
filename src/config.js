@@ -162,13 +162,14 @@ const Account = z.object({
       ),
     ),
 
-  personPrefix: z.string()
-    .default('')
+  personaCards: z.array(z.string())
+    .default([])
     .description(
       say(
-        '该账号的人设正文（覆盖全局 llm.personaPrefix）。',
-        '留空，用全局人设。',
-        '填了就覆盖全局 —— 适合一个插件挂多个账号、各演一个角色。',
+        '这个账号用哪几张人设卡（多张按顺序拼接）。',
+        '留空 —— 用全局默认卡片；全局也没有就用内置兜底人设。',
+        '每张卡是一个 markdown 文件，点上面的「添加」新建。' +
+          '多张卡的正文会用 --- 分隔拼起来，比如「语气」+「禁忌」各一张。',
       ),
     ),
 

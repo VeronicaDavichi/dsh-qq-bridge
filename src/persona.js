@@ -46,19 +46,45 @@ const PERSONA_ORDER = 1000;
 
 /**
  * 解析某个账号最终用的人设正文。
- * 优先级：账号级 personPrefix > 全局 llm.personaPrefix > 内置兜底
+ *
+ * 优先级（2026-11-25 起人设卡优先）：
+ *   ① 账号级人设卡（`accounts[].personaCards`，多张拼接）
+ *   ② 全局 llm.personaPrefix（手写临时兜底）
+ *   ③ 内置兜底
+ *
+ * ⚠️ 从同步改成异步：①要读文件。调用点在 `agent/created`（serial + awaited），
+ * 所以 await 是安全的。
  *
  * @param {object} account
  * @param {object} config
  * @param {string} fallback
- * @returns {string}
+ * @param {{profileDir?: string, ctx?: object, log?: (m: string) => void}} [deps]
+ * @returns {Promise<{ text: string, source: string, missing?: string[] }>}
  */
-export function personaTextFor(account, config, fallback) {
-  const own = String(account?.personPrefix ?? '').trim();
-  if (own) return own;
+export async function personaTextFor(account, config, fallback, deps = {}) {
+  const log = deps.log ?? (() => {});
+  const cards = Array.isArray(account?.personaCards) ? account.personaCards.filter(Boolean) : [];
+
+  if (cards.length) {
+    try {
+      const { composeCards, resolveProfileDir } = await import('./persona-cards.js');
+      const profileDir = deps.profileDir ?? (await resolveProfileDir({ ctx: deps.ctx }));
+      const c = await composeCards(profileDir, cards);
+      if (c.text.trim()) {
+        if (c.missing?.length) log(`[persona] 这些卡片读不到，已跳过：${c.missing.join(', ')}`);
+        return { text: c.text, source: `cards:${c.used.join('+')}`, missing: c.missing };
+      }
+      log('[persona] 指定的卡片都是空的，退回全局人设');
+    } catch (e) {
+      // 卡片读失败不该让整个账号没设 —— 记日志后继续降级
+      log(`[persona] 读人设卡失败（降级到全局人设）：${e?.message ?? e}`);
+    }
+  }
+
   const global = String(config?.llm?.personaPrefix ?? '').trim();
-  if (global) return global;
-  return fallback;
+  if (global) return { text: global, source: 'global-prefix' };
+
+  return { text: fallback, source: 'builtin' };
 }
 
 /**
@@ -74,7 +100,7 @@ export function personaTextFor(account, config, fallback) {
  * @param {(msg: string) => void} log
  * @returns {{ installed: boolean, reason?: string, disposers: Array<() => void> }}
  */
-export function installPersona(agentCtx, account, config, fallbackPersona, log) {
+export async function installPersona(agentCtx, account, config, fallbackPersona, log, deps = {}) {
   const svc = (() => {
     try {
       return agentCtx.get('systemPrompt') ?? agentCtx.systemPrompt ?? null;
@@ -88,7 +114,9 @@ export function installPersona(agentCtx, account, config, fallbackPersona, log) 
     return { installed: false, reason: 'service-unavailable', disposers: [] };
   }
 
-  const text = personaTextFor(account, config, fallbackPersona);
+  // ⚠️ 2026-11-25：personaTextFor 改成异步（人设卡要读文件）
+  const resolved = await personaTextFor(account, config, fallbackPersona, { ...deps, log });
+  const text = String(resolved?.text ?? '').trim();
   if (!text) {
     return { installed: false, reason: 'empty-persona', disposers: [] };
   }

@@ -243,6 +243,22 @@ export function apply(ctx, rawConfig) {
   // ── 零工具：每个 QQ agent 创建时立刻收紧可见工具 ─────────────
   // 必须在 agent/created（serial + awaited）里做，保证第一个 turn 之前生效。
   // 注意：restrict 只能在 agent.ctx 上调用，插件 ctx 会抛 "requires a scoped context"。
+  // 人设卡目录所在的 profile 根（2026-11-25）。
+  // 只解析一次并缓存：DSH_PROFILE_DIR 在进程生命周期内不变，
+  // 解析失败（理论上不该）就退回 null，人设会降级到全局/内置。
+  let cachedProfileDir = null;
+  const getProfileDir = async () => {
+    if (cachedProfileDir) return cachedProfileDir;
+    try {
+      const { resolveProfileDir } = await import('./src/persona-cards.js');
+      cachedProfileDir = await resolveProfileDir({ ctx });
+      return cachedProfileDir;
+    } catch (e) {
+      log(`[persona] 解析 profile 目录失败（人设卡不可用，降级）：${e?.message ?? e}`);
+      return null;
+    }
+  };
+
   ctx.on('agent/created', async ({ agent }) => {
     const id = String(agent.id ?? '');
     if (!id.startsWith('qqb-') && !id.startsWith('qqtest-')) return; // 只看 QQ 会话
@@ -253,7 +269,10 @@ export function apply(ctx, rawConfig) {
     const bot = bots.find((b) => id.startsWith(`${b.account.sessionPrefix || 'qqb-'}${b.account.qq}-`)) ?? bots[0];
     if (bot) {
       try {
-        const r = installPersona(agent.ctx, bot.account, config, DEFAULT_PERSONA, log);
+        const r = await installPersona(agent.ctx, bot.account, config, DEFAULT_PERSONA, log, {
+          profileDir: (await getProfileDir()) ?? undefined,
+          ctx,
+        });
         if (r.installed) {
           ctx.effect(() => () => {
             for (const d of r.disposers) {
@@ -867,9 +886,132 @@ export function apply(ctx, rawConfig) {
     }
   };
 
-  /** GET /qq-bridge/config → 表单字段 + 当前值 + revision */
-  const readConfig = async () => {
+  // ── 人设卡 CRUD（spec 010）──────────────────────────────────
+  //
+  // 卡片是 profile 目录下的 markdown 文件，路径见 src/persona-cards.js。
+  // 所有错误都翻成人话（用户看不懂 ENOENT / EACCES）。
+
+  /** 拿 profile 目录；失败时给人话错误 */
+  const needProfileDir = async () => {
+    const dir = await getProfileDir();
+    if (!dir) throw new Error('定位不到 profile 目录，人设卡功能不可用');
+    return dir;
+  };
+
+  /** 包一层：Not Found 之类的技术错误翻成人话 */
+  const humanizeFsError = (e) => {
+    const msg = String(e?.message ?? e);
+    if (/EACCES|EPERM/i.test(msg)) return '没人设目录的写权限，检查一下文件权限';
+    if (/ENOSPC/i.test(msg)) return '磁盘满了，写不进去';
+    if (/ENOENT/i.test(msg)) return '人设目录不存在（第一次用会自动创建）';
+    return msg;
+  };
+
+  /** GET /qq-bridge/personas → 列表 */
+  const listPersonas = async () => {
+    try {
+      const { listCards } = await import('./src/persona-cards.js');
+      const dir = await needProfileDir();
+      const cards = await listCards(dir);
+      // 附带「哪些卡当前被账号用着」，UI 可以直接打标记
+      const inUse = new Set();
+      for (const b of bots) {
+        for (const n of b.account.personaCards ?? []) inUse.add(String(n));
+      }
+      return {
+        ok: true,
+        personas: cards.map((c) => ({ ...c, inUse: inUse.has(c.name) })),
+        dir: path.join(dir, 'qq-bridge', 'personas'),
+      };
+    } catch (e) {
+      return { ok: false, error: humanizeFsError(e) };
+    }
+  };
+
+  /** POST { op:'read' } → 一张卡的正文 */
+  const readPersona = async (name) => {
+    if (!name) return { ok: false, error: '没指定要看哪张人设' };
+    try {
+      const { readCard } = await import('./src/persona-cards.js');
+      const dir = await needProfileDir();
+      const content = await readCard(dir, name);
+      return { ok: true, name, content };
+    } catch (e) {
+      return { ok: false, error: humanizeFsError(e) };
+    }
+  };
+
+  /** POST { op:'write' } → 保存（新建或改名） */
+  const writePersona = async ({ name, content, renameFrom, overwrite }) => {
+    if (!name) return { ok: false, error: '人设名字不能为空' };
+    try {
+      const { writeCard } = await import('./src/persona-cards.js');
+      const dir = await needProfileDir();
+      const r = await writeCard(dir, name, content, { renameFrom, overwrite });
+      log(`[persona] 已保存人设卡「${r.name}」（${r.bytes} 字节）`);
+
+      // 改名时要同步更新所有账号里引用的旧名字，否则账号会指向一张不存在的卡
+      const from = String(renameFrom ?? '').trim();
+      if (from && from !== r.name) {
+        await renameInAccounts(from, r.name);
+      }
+      return { ok: true, name: r.name, bytes: r.bytes };
+    } catch (e) {
+      return { ok: false, error: humanizeFsError(e) };
+    }
+  };
+
+  /** POST { op:'delete' } → 删一张卡 */
+  const deletePersona = async (name) => {
+    if (!name) return { ok: false, error: '没指定要删哪张人设' };
+    try {
+      const { deleteCard } = await import('./src/persona-cards.js');
+      const dir = await needProfileDir();
+      const r = await deleteCard(dir, name);
+      if (r.deleted) {
+        log(`[persona] 已删除人设卡「${name}」`);
+        // 从所有账号的引用里摘掉（否则会指向不存在的卡）
+        await renameInAccounts(name, null);
+      }
+      return { ok: true, deleted: r.deleted };
+    } catch (e) {
+      return { ok: false, error: humanizeFsError(e) };
+    }
+  };
+
+  /**
+   * 把账号配置里引用的卡片名从 `from` 改成 `to`（to 为 null 则删掉）。
+   *
+   * 改的是配置（settings），所以走 settings.update —— 和 /config 的保存同一条路。
+   * 失败只记日志：卡片文件已经动完了，配置没跟上不该让用户看到「保存失败」。
+   */
+  const renameInAccounts = async (from, to) => {
     const settings = ctx.get('settings');
+    if (!settings) return;
+    try {
+      const mine = findSettingsEntry(settings);
+      if (!mine) return;
+      const accounts = Array.isArray(mine.value?.accounts) ? mine.value.accounts : [];
+      let changed = false;
+      const next = accounts.map((a) => {
+        const cards = Array.isArray(a?.personaCards) ? a.personaCards : [];
+        if (!cards.includes(from)) return a;
+        changed = true;
+        const replaced = to
+          ? cards.map((n) => (n === from ? to : n))
+          : cards.filter((n) => n !== from);
+        return { ...a, personaCards: replaced };
+      });
+      if (!changed) return;
+      await settings.update('qq-bridge', { accounts: next }, mine.revision);
+      log(`[persona] 账号配置里引用的「${from}」已${to ? `改为「${to}」` : '移除'}`);
+    } catch (e) {
+      log(`[persona] 同步账号引用失败（卡片文件已改，配置需手动调整）：${e?.message ?? e}`);
+    }
+  };
+
+  /** GET /qq-bridge/config → 表单字段 + 当前值 + revision */
+  const readConfig = async () => {    const settings = ctx.get('settings');
     if (!settings) return { ok: false, error: 'settings 服务还没就绪，稍后重试' };
     try {
       const mine = findSettingsEntry(settings);
@@ -983,6 +1125,11 @@ export function apply(ctx, rawConfig) {
         status: statusProvider,
         readConfig,
         writeConfig,
+        // 人设卡 CRUD（spec 010）—— 文件在 <profileDir>/qq-bridge/personas/
+        listPersonas,
+        readPersona,
+        writePersona,
+        deletePersona,
         log,
       });
       return () => {

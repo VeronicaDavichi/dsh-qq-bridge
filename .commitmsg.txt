@@ -1,72 +1,95 @@
-refactor(007): 运行范围移到账号级 —— 每个账号自有一个运行范围
+feat(010): 人设卡 —— tag 列表 + 弹框编辑（spec 010 主体完成）
 
-主人 2026-11-25：把「运行范围」这块放到每个账号里，每个账号自有一个运行范围。
+主人 2026-11-25 的交互要求：
+  提供一个添加按钮，点击弹出框，上面标题、下面 textarea，手动填，保存。
+  保存后只显示成 tag，点 tag 能看到可编辑的正文，点 tag 最后的 × 可以删除。
 
-## 改动
+## 新增 src/persona-cards.js（文件层）
 
-`runtime` 组整个删除，5 个字段全部下移到 `accounts[]`：
+- safeName：去路径分隔符 / Windows 非法字符 / 首尾点 / 合并空白 / 截 64 字符
+  全空抛错（不能让人设叫空名）
+- resolveCardPath：双保险防穿越（safeName + 路径前缀检查）
+- 原子写（tmp + rename），失败自己清 tmp
+- composeCards：多张卡片按顺序拼接，缺一张跳过并报 missing
 
-  runtime.groupAllow      → accounts[].groups        （本来就有，现在是唯一来源）
-  runtime.privateAllow    → accounts[].privateAllow
-  runtime.dryRun          → accounts[].dryRun
-  runtime.sessionPrefix   → accounts[].sessionPrefix
-  runtime.workspaceRoot   → accounts[].workspaceRoot
+Test: test/persona-cards.test.mjs 36 passed
 
-为什么合理：多账号场景下「A 号接这三个群、B 号接那两个群」才是常态。
-一套全局名单逼所有账号共用，实际上等于没法分账号配。
+## 两个实测踩的坑
 
-## 连带改动
+### ① resolveProfileDir 的优先级搞反了
 
-- `isAllowedFor(account, msg, config)` 现在只看 account 自己的名单，
-  不再读 config.runtime。`config` 参数保留只为不破坏历史调用方
-- `privateAllowList(account)` / `groupAllowList(account)` 签名从 config 改成 account
-- sessionPrefix 反查改成遍历各账号自己的前缀（`b.account.sessionPrefix || 'qqb-'`）
-- workspaceRoot 从 `config.runtime.workspaceRoot` 改成 `account.workspaceRoot`
-- preflight 的群/私聊白名单检查从「全局一条」改成「逐账号各一条」，
-  路径写成 `accounts[0].groups` 这种，用户能直接定位是哪个账号缺配置
-- 启动日志从「全局群 [...]」改成「接管的群 2751722562→["914841492"]」
-- 白名单忽略日志从重复打两遍同一个数组，改成按 scope 打（群白名单 / 私聊白名单）
+一开始让 DSH_PROFILE_DIR 环境变量优先。结果我从别的 shell 手动
+`dsh --profile qqtest` 启动时，这个变量**继承了外面那个 shell 的值**（desktop），
+人设卡就写到 desktop 的 profile 里去了。
 
-## 顺带修了一个测试盲区
+真机 GET /qq-bridge/personas 返回：
+  "dir": "C:\\Users\\EDY\\.dsh\\profiles\\desktop\\qq-bridge\\personas"   ← 错的
 
-`test/config-describe.test.mjs` 的 `leaves()` 只展开 `type === 'object'`，
-但 schemastery 的数组元素在 **`inner`**（不是 dict）。
-所以 `accounts[]` 里那 15 个字段**一直没被这个测试覆盖** ——
-也就是说它们的「人话四件套」从来没被检查过。
+改成 settings.prepareDocument() 优先（它返回当前运行的 DSH 的 patch 路径，
+唯一权威），环境变量只作兜底。修好后：
+  "dir": "C:\\Users\\EDY\\.dsh\\profiles\\qqtest\\qq-bridge\\personas"   ← 对的
 
-修好后叶子字段 47 → 56（+ 展开 accounts 的 15 个 - 删掉 runtime 的 5 个 - accounts 自己当叶子那 1 个）。
+### ② 改名在 Windows 上偶发 EPERM
 
-## 配置变化
+原来是「先 rename(旧, 新)，再 rename(tmp, 新)」——
+第二步的目标文件刚被创建，可能被杀软/索引占用，偶发 EPERM。
 
-叶子字段 47 → 56
-表单分组 12 → 11（runtime 没了）
-accounts 表格列数 11 → 15
-必配项从 accounts+runtime → 只剩 accounts
+改成「写新 → 删旧」，两步只碰不同文件。连跑 3 次稳定。
 
-## 测试
+## 配置改动
 
-- accounts.test.mjs 整个重写（26 passed）：
-  新增「不同账号各自的白名单互不影响」「私聊白名单不影响群聊」
-  「群白名单不影响私聊」「ownerQQ / 全局 runtime 传了也不生效」
-- preflight.test.mjs 的 BASE 改成账号级字段
-- plugin-boot.test.mjs 的 baseConfig 把 sessionPrefix 从 runtime 挪进 account
-- config-form.test.mjs / config-describe.test.mjs 更新组数与字段数
+accounts[].personPrefix（单段文本）→ accounts[].personaCards（多值，多张拼接）
 
-全量 640 → 650 passed / 0 failed
+## persona.js 从同步改异步
 
-## 真机验证
+personaTextFor / installPersona 现在要读文件，所以改成 async。
+调用点在 agent/created（serial + awaited），await 是安全的。
 
-日志：
-  已启动：1 个账号（2751722562/credentials），接管的群 2751722562→["914841492"]
-  [in] ... 不在白名单，忽略（这个账号的群白名单：["914841492"]）
+优先级：账号级人设卡 > 全局 llm.personaPrefix > DEFAULT_PERSONA
 
-GET /qq-bridge/config：
-  groups=11（runtime 组消失）
-  accounts 类型=table，15 列（含 groups / privateAllow / dryRun / sessionPrefix / workspaceRoot）
+日志现在带来源：
+  [persona] 已注入人设（82 字符，来源 cards:毒舌鱼，complete=唯一 section）
 
-## 顺手清了 patch
+Test: test/persona.test.mjs 重写成异步，21 passed
 
-qqtest 的 cordis.patch.yml：
-  删掉整个 runtime 段
-  accounts 里补 privateAllow / dryRun / sessionPrefix
-  删掉已废弃的 maxSendPerHour（2026-11-24 就删了字段，patch 里一直留着）
+## 路由
+
+GET  /qq-bridge/personas        → 列表（带 inUse 标记）
+POST /qq-bridge/personas        → body.op = read | write | delete
+
+为什么不用 RESTful 的 /personas/<name>：
+webServer.register 只支持 exact / prefix，用 prefix 要自己解析子路径，
+还要处理 URL 编码的中文名。一条 exact 路由 + 显式 op 更不容易出错。
+
+## UI：PersonaCardPicker
+
+按主人要求的交互：
+- 「＋ 添加人设卡」→ 弹框（标题输入 + 240px 高 textarea + 保存/取消）
+- 保存后只显示成 tag
+- 点 tag → 打开同一个框，可编辑正文
+- tag 最后的 × → 从账号上移除
+
+设计取舍：
+- × **只解除这个账号的引用，不删文件** —— 卡片是全局的，别的账号可能在用。
+  真要删文件走「已存在但没挂上」那个下拉的反向操作（后续 Task 未做）。
+- 另有「＋ 从已有选」下拉，把已存在但没挂上的卡一键挂上
+- 卡片文件不见了 → tag 标 ⚠ 且边框变警告色，点了给提示
+- 改名/删除时自动同步所有账号配置里的引用（renameInAccounts）
+  —— 否则账号会指向一张不存在的卡
+
+## 真机验证（qqtest profile）
+
+新建「毒舌鱼」     → ok，82 字节
+列表              → 1 张，inUse=false
+读正文            → 中文与换行都对
+同名再建          → 拒绝「人设「毒舌鱼」已存在（换个名字，或从列表里点开编辑）」
+改名 毒舌鱼→毒舌鱼2 → ok，旧文件消失
+删除              → deleted=true，目录干净无 .tmp 残留
+
+## 还差（spec 010 里记着）
+
+1. Task 1.3 初选规则：现在**没有**「只有 1 张自动用」的逻辑，必须显式挂到账号上
+2. Task 3.2 弹框有未保存改动时关闭要确认
+3. Task 4.1 / 4.2 E2E 与深浅主题核对
+
+全量测试 685 → 688 passed / 0 failed

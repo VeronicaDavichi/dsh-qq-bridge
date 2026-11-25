@@ -37,6 +37,14 @@ const HIDDEN_PATHS = new Set([
 ]);
 
 /**
+ * 用「人设卡选择器」而不是普通标签输入的字段（spec 010）。
+ *
+ * 它跟 tags 的区别：值是一组**存在的 markdown 文件名**，
+ * UI 要能弹框新建/编辑、点开看正文 —— 普通 tag 输入做不到。
+ */
+const PERSONA_CARD_ARRAY_PATHS = new Set(['accounts.personaCards']);
+
+/**
  * 用「标签输入」而不是多行文本的字段（回车/失焦生成一个标签）。
  *
  * 判断依据：数组 + 元素是字符串 + 语义是「一组编号或词」。
@@ -145,6 +153,10 @@ export function fieldOf(node, path, required = false) {
       return out;
     }
     // 元素是字符串且语义是「一组编号/词」→ 标签输入
+    if (PERSONA_CARD_ARRAY_PATHS.has(path)) {
+      out.type = 'personaCards';
+      return out;
+    }
     if (TAG_ARRAY_PATHS.has(path)) {
       out.type = 'tags';
     } else {
