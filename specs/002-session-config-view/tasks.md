@@ -122,7 +122,17 @@
 
 ## Phase 3: Client 视图
 
-- [ ] **Task 3.1** 注册 `conversation.view` + 表单骨架
+- [x] **Task 3.1** 注册 `conversation.view` + 表单骨架
+  - ✅ **已完成（2026-11-25）**：探针换成正式的 `QQSessionConfigView`；
+    两栏 tab（配置/调试，调试栏先放占位）；读 `GET /session-config`；
+    字段走 `renderField` 适配（复用 007 的滑块/开关/下拉，外观与全局页一致）；
+    **非 QQ 会话 `return null`**（不渲染空页）。
+  - 真机验证：拖到 50% → 「保存 1 项」亮起、来源变「← 本会话」→ 保存 → 「已保存（第 1 版）」；
+    点恢复继承 → 来源回「← 继承自全局」、值回落、版本号消失。
+  - E2E: `e2e/session-config.spec.ts` **8 passed**
+    （`npx playwright test session-config`；bash 环境也可走
+    `./harness/verify-e2e.sh session-config`）
+  - 截图 `docs/shots/task31-session-config.png`
   - `client/client.js` 里 `ctx.slots.inject('conversation.view', ...)`，`id: qq-bridge-config`，`order: 20`
   - `effective === null` → `return null`（不渲染）
   - `GET /qq-bridge/session-config?sessionId=` 取 `{effective, layers, revision}`

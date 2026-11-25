@@ -2671,60 +2671,402 @@ window.__ModuleLoader__.load({
                 return {};
               },
             },
-            QQSessionConfigProbe,
+            QQSessionConfigView,
           ),
         ),
       );
     }
 
     /**
-     * 002 Task 0.1 的探针组件：只打印 props + 显示 sessionId。
+     * 会话级配置视图（002 Task 3.1）。
      *
-     * ⚠️ 这是临时组件，Task 3.1 会用正式的 QQSessionConfigView 替换它。
-     * 保留它的价值：万一以后 DSH 改了 slot props 的形状，把这段临时启用就能立刻看出来。
+     * 挂在 `conversation.view`（scope: session），props 里直接有 `sessionId`
+     * —— Task 0.1 的探针已确认（docs/probe-logs/probe-002-conversation-view.md）。
+     *
+     * 两栏：「配置」（本期）与「调试」（Phase 7）。
+     *
+     * ⚠️ 非 QQ 会话要 **return null**（不是渲染一个空页）——
+     * 否则普通会话也会出现「QQ 配置」视图，违反 REQ-1 的 AC3。
      */
-    function QQSessionConfigProbe(props) {
-      const keys = props ? Object.keys(props) : [];
-      const sessionId = props && props.sessionId;
-      // 只在值变化时打一次，别刷屏
-      const seen = react.useState(null);
-      const last = seen[0];
-      const setLast = seen[1];
-      const sig = String(sessionId || '');
-      react.useEffect(
-        function () {
-          if (sig && sig !== last) {
-            setLast(sig);
-            console.info('[qq-bridge] conversation.view props:', {
-              sessionId: sig,
-              keys: keys,
-            });
-          }
-        },
-        [sig],
-      );
+    function QQSessionConfigView(props) {
+      const sessionId = props && props.sessionId ? String(props.sessionId) : '';
+      const testid = 'session-config';
+
+      const tabState = react.useState('config');
+      const tab = tabState[0];
+      const setTab = tabState[1];
+
+      const dataState = react.useState(null);
+      const data = dataState[0];
+      const setData = dataState[1];
+
+      const loadingState = react.useState(true);
+      const loading = loadingState[0];
+      const setLoading = loadingState[1];
+
+      const errorState = react.useState('');
+      const error = errorState[0];
+      const setError = errorState[1];
+
+      const notQqState = react.useState(false);
+      const notQq = notQqState[0];
+      const setNotQq = notQqState[1];
+
+      const msgState = react.useState('');
+      const msg = msgState[0];
+      const setMsg = msgState[1];
+
+      const busyState = react.useState(false);
+      const busy = busyState[0];
+      const setBusy = busyState[1];
+
+      // 本地改动（key → 新值）；保存时才提交
+      const draftState = react.useState({});
+      const draft = draftState[0];
+      const setDraft = draftState[1];
+
+      const load = function () {
+        if (!sessionId) {
+          setLoading(false);
+          setNotQq(true);
+          return;
+        }
+        setLoading(true);
+        setError('');
+        fetch('/qq-bridge/session-config?sessionId=' + encodeURIComponent(sessionId), {
+          headers: { accept: 'application/json' },
+        })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (j) {
+            setLoading(false);
+            if (j.ok) {
+              setData(j);
+              setNotQq(false);
+              setDraft({});
+            } else if (j.isQq === false) {
+              // 普通会话：什么都不渲染（这不是错误）
+              setNotQq(true);
+            } else {
+              setNotQq(false);
+              setError(j.error || '读取失败');
+            }
+          })
+          .catch(function (e) {
+            setLoading(false);
+            setError(String((e && e.message) || e));
+          });
+      };
+
+      // 只跟 sessionId：同一次会话内切 tab 不该重新拉
+      react.useEffect(load, [sessionId]);
+
+      // 非 QQ 会话：整个视图不出现
+      if (notQq) return null;
+      if (loading) {
+        return h('div', { 'data-testid': testid + '-loading', style: { ...S.hint, padding: '16px' } }, '读取会话配置中…');
+      }
+      if (!data) {
+        return h(
+          'div',
+          {
+            'data-testid': testid + '-error',
+            style: { ...S.hint, padding: '16px', color: 'var(--dsw-alias-state-error-primary)' },
+          },
+          '读不到会话配置：' + (error || '未知错误'),
+        );
+      }
+
+      const valueOf = function (key) {
+        return draft[key] !== undefined ? draft[key] : data.values[key];
+      };
+      const sourceOf = function (key) {
+        return draft[key] !== undefined ? 'session' : data.sources[key];
+      };
+      const setValue = function (key, v) {
+        setDraft(function (d) {
+          const next = {};
+          for (const k of Object.keys(d)) next[k] = d[k];
+          next[key] = v;
+          return next;
+        });
+      };
+      const changedCount = Object.keys(draft).length;
+
+      const save = function () {
+        if (!changedCount) return;
+        setBusy(true);
+        setMsg('');
+        fetch('/qq-bridge/session-config', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ op: 'save', sessionId: sessionId, patch: draft, revision: data.revision }),
+        })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (j) {
+            setBusy(false);
+            if (!j.ok) {
+              setMsg(j.code === 'conflict' ? '⚠️ ' + j.error : '保存失败：' + j.error);
+              return;
+            }
+            setMsg(
+              '已保存（第 ' + j.revision + ' 版）' +
+                (j.dropped && j.dropped.length ? '，丢弃 ' + j.dropped.length + ' 个非法字段' : ''),
+            );
+            load();
+          })
+          .catch(function (e) {
+            setBusy(false);
+            setMsg('保存失败：' + String((e && e.message) || e));
+          });
+      };
+
+      const reset = function () {
+        setBusy(true);
+        setMsg('');
+        fetch('/qq-bridge/session-config', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ op: 'reset', sessionId: sessionId }),
+        })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (j) {
+            setBusy(false);
+            if (!j.ok) {
+              setMsg('恢复失败：' + j.error);
+              return;
+            }
+            setMsg(j.deleted ? '已恢复继承（本会话的覆盖都删了）' : '本来就没有覆盖，已经是继承状态');
+            load();
+          })
+          .catch(function (e) {
+            setBusy(false);
+            setMsg('恢复失败：' + String((e && e.message) || e));
+          });
+      };
 
       return h(
         'div',
         {
-          'data-testid': 'qq-session-config-probe',
+          'data-testid': testid,
           style: {
-            padding: '16px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '8px',
-            fontSize: '13px',
+            gap: '12px',
+            padding: '16px 20px',
+            height: '100%',
+            boxSizing: 'border-box',
+            overflow: 'auto',
             color: 'var(--dsw-alias-label-primary)',
           },
         },
-        h('div', { style: { fontWeight: 600 } }, 'QQ 配置（探针）'),
+
+        // 顶部：两栏切换 + 当前会话 id（排查时一眼看到服务的是谁）
         h(
           'div',
-          { 'data-testid': 'probe-session-id', style: { ...S.hint, fontFamily: 'monospace' } },
-          sessionId ? 'sessionId = ' + sig : '⚠️ props 里没有 sessionId',
+          { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          renderSessionTab('config', '配置', tab, setTab),
+          renderSessionTab('debug', '调试', tab, setTab),
+          h(
+            'span',
+            {
+              'data-testid': testid + '-session',
+              style: { ...S.hint, marginLeft: 'auto', fontSize: '11px', fontFamily: 'monospace' },
+            },
+            sessionId,
+          ),
         ),
-        h('div', { style: { ...S.hint, fontSize: '11px', wordBreak: 'break-all' } }, 'props keys: ' + keys.join(', ')),
+
+        data.readOnly
+          ? h(
+              'div',
+              { style: { ...S.hint, color: 'var(--dsw-alias-state-warn-primary)', fontSize: '12px' } },
+              '⚠️ ' + (data.reason || '这份配置是只读的'),
+            )
+          : null,
+
+        tab === 'debug'
+          ? h(
+              'div',
+              { 'data-testid': testid + '-debug-placeholder', style: S.hint },
+              '调试栏在 Phase 7 实现：会显示每轮真实发给模型的 system / messages / 返回内容与工具调用过程。',
+            )
+          : h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
+              // ⚠️ Task 3.1 只渲染「概率」一个字段，先把读写闭环打通；
+              // Task 3.2 会把 10 个分组全部铺开（含来源标注与单字段恢复）。
+              h(
+                'div',
+                {
+                  'data-testid': testid + '-group-概率',
+                  style: {
+                    border: '1px solid var(--dsw-alias-border-l3)',
+                    borderRadius: 'var(--dsw-radius-sm, 8px)',
+                    padding: '10px 12px',
+                  },
+                },
+                h(
+                  'div',
+                  {
+                    style: {
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      marginBottom: '8px',
+                      color: 'var(--dsw-alias-label-secondary)',
+                    },
+                  },
+                  '概率',
+                ),
+                renderSessionField(
+                  { key: 'probability', type: 'number', min: 0, max: 1, step: 1, say: '普通消息被随机接话的概率' },
+                  valueOf('probability'),
+                  sourceOf('probability'),
+                  function (v) {
+                    setValue('probability', v);
+                  },
+                  testid,
+                ),
+              ),
+            ),
+
+        tab === 'config'
+          ? h(
+              'div',
+              { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', paddingTop: '4px' } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': 'btn-session-save',
+                  style: busy || !changedCount ? { ...S.button, opacity: 0.5, cursor: 'not-allowed' } : S.button,
+                  disabled: busy || !changedCount,
+                  onClick: save,
+                },
+                busy ? '保存中…' : changedCount ? '保存 ' + changedCount + ' 项' : '没有改动',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': 'btn-session-reset',
+                  style: S.ghost,
+                  disabled: busy,
+                  onClick: reset,
+                },
+                '恢复继承值',
+              ),
+              h(
+                'span',
+                { style: { ...S.hint, fontSize: '11px' } },
+                data.revision ? '第 ' + data.revision + ' 版' : '还没有本会话覆盖',
+              ),
+            )
+          : null,
+
+        msg
+          ? h(
+              'div',
+              {
+                'data-testid': testid + '-msg',
+                style: {
+                  ...S.hint,
+                  whiteSpace: 'pre-wrap',
+                  fontSize: '12px',
+                  color:
+                    msg.indexOf('失败') >= 0
+                      ? 'var(--dsw-alias-state-error-primary)'
+                      : 'var(--dsw-alias-label-secondary)',
+                },
+              },
+              msg,
+            )
+          : null,
       );
+    }
+
+    /** 会话配置视图的两栏切换按钮 */
+    function renderSessionTab(id, label, active, setTab) {
+      const on = active === id;
+      return h(
+        'button',
+        {
+          key: id,
+          type: 'button',
+          'data-testid': 'tab-' + id,
+          'aria-selected': on ? 'true' : 'false',
+          style: {
+            padding: '4px 12px',
+            borderRadius: '999px',
+            border: '1px solid ' + (on ? 'var(--dsw-alias-button-primary-fill)' : 'var(--dsw-alias-border-l3)'),
+            background: on ? 'var(--dsw-alias-button-primary-fill)' : 'transparent',
+            color: on ? 'var(--dsw-alias-label-primary-foreground)' : 'inherit',
+            font: 'inherit',
+            fontSize: '12px',
+            cursor: 'pointer',
+          },
+          onClick: function () {
+            setTab(id);
+          },
+        },
+        label,
+      );
+    }
+
+    /**
+     * 渲染一个会话配置字段（带「来源」标注）。
+     *
+     * 复用 007 的 `renderField` 让控件外观与全局配置页一致
+     * （滑块/开关/下拉都长一样，用户不用学两套），所以要适配一下形状。
+     */
+    function renderSessionField(spec, value, source, onChange, testid) {
+      const isRatio = spec.type === 'number' && spec.min === 0 && spec.max === 1;
+      const formField = {
+        path: 'session.' + spec.key,
+        // string[] 用 tag 输入（关键词 / MCP 名单 / 兜底话术都是这种）
+        type: spec.type === 'string[]' ? 'tags' : spec.type,
+        what: spec.say,
+        isRatio: isRatio,
+        min: spec.min,
+        max: spec.max,
+        step: spec.step,
+        unit: spec.unit,
+        choices: spec.values
+          ? spec.values.map(function (v) {
+              return { value: v, label: enumLabelOf(spec.key, v) };
+            })
+          : undefined,
+      };
+
+      return h(
+        'div',
+        {
+          key: spec.key,
+          'data-testid': testid + '-field-' + spec.key,
+          style: { display: 'flex', flexDirection: 'column', gap: '4px' },
+        },
+        renderField(formField, value, onChange),
+        h(
+          'div',
+          { 'data-testid': testid + '-source-' + spec.key, style: { ...S.hint, fontSize: '11px' } },
+          source === 'session' ? '← 本会话' : source === 'account' ? '← 继承自账号' : '← 继承自全局',
+        ),
+      );
+    }
+
+    /** enum 的英文值 → 中文标签 */
+    function enumLabelOf(key, value) {
+      const MAP = {
+        mode: { diving: '潜水（安静）', active: '活跃（接话）' },
+        debugLevel: { off: 'off（不记录）', info: 'info（只记结构）', debug: 'debug（摘要）', trace: 'trace（全量）' },
+      };
+      const m = MAP[key];
+      return (m && m[value]) || String(value);
     }
     // ⚠️ 2026-11-25 血泪教训：这一行**不能少**。
     // 之前加探针时用 edit 替换以「exports.apply = apply;」结尾的片段，
