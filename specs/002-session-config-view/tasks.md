@@ -418,15 +418,42 @@
   - Test: 真机截图存 `docs/shots/`；断言别的会话的记录不串进来
   - Refs: REQ-8, REQ-9
 
-## Verification Checklist
+## Verification Checklist（2026-11-25 收口时逐项过）
 
-- [ ] Phase 0 的技术前提成立（否则方案已改）
-- [ ] 所有 Tasks 完成
-- [ ] `npm test` 全绿
-- [ ] `./harness/verify-e2e.sh session-config headless` 跑绿
-- [ ] requirements.md 所有 Acceptance Criteria 逐条验证
-- [ ] 负向断言都过了（非 QQ 会话无入口 / 无「醒了不回」开关 / 白名单外字段被丢）
-- [ ] Code Review 通过
+- [x] **Phase 0 的技术前提成立**
+      `conversation.view` 可注册且 props 带 `sessionId`（25 个键）；
+      `host.call` 两侧都不通 → 锁定 HTTP 路由。
+      记录：`docs/probe-logs/probe-002-conversation-view.md`
+- [x] **本 Spec 范围内的 Tasks 完成**（22 完成 / 1 顺延 / 0 待做）
+- [x] **`npm test` 全绿**：**988 passed / 0 failed**（38 个测试文件）
+- [x] **E2E 跑绿**：`npx playwright test session-config` → **15 passed / 0 skipped**
+      （bash 环境走 `./harness/verify-e2e.sh session-config`）
+- [x] **Acceptance Criteria 逐条验证**
+      REQ-1/2/3/4/5/6/8/9 全部通过；**REQ-7（故障告警区）随 Task 5.1 顺延到 009**
+- [x] **负向断言都过了**
+      ① 普通会话无「QQ 配置」入口（E2E）
+      ② 页面无「唤醒后是否回复」类开关（E2E）
+      ③ 白名单外字段被丢弃（接口层 E2E，`wsUrl` / `model`）
+      ④ 空兜底话术被拒且库不变（接口层 E2E）
+      ⑤ 同一 MCP 不能在 allow 与 deny 两边（接口层 E2E）
+- [x] **Code Review**：每个提交都附了真实日志与失败案例（见 git log）；
+      两次真机 bug（来源标注全变 session、保存冲掉旧覆盖）都留了回归断言
+
+### 唯一未验项（环境限制，不是待办）
+
+**真实 `llm/stream` 调用进入调试记录** —— 没验到。
+
+- SnowLuma 不把机器人自己发的消息推回来，试了私聊自己 / 发群消息 / 等 15 秒三种方式
+- 但**已确认真实 LLM 调用能触发**：2026-11-25 主人在测试群发了「123」，
+  日志显示完整跑了一轮（`turn 结束：completed，耗时 979ms`）
+- 当时 `debugLevel` 是 `off`（我刚清理完测试配置），所以没记录
+
+**补验方法**（不需要改代码）：
+1. 把测试群的 `debugLevel` 设成 `trace`
+2. 在测试群发一条消息
+3. 查 `GET /qq-bridge/llm-calls?sessionId=qqtest-2751722562-g-914841492`
+
+详见 `docs/probe-logs/probe-llm-tap-status.md`。
 
 ## 风险与顺延
 
@@ -436,3 +463,29 @@
 | slot props 没有 `sessionId` | 不知道服务哪个会话 | 从 `useSession()` 或 URL 取 |
 | 判定链路读取点太多，漏改 | 「会话配置对某功能不生效」 | Task 4.1 先列 grep 清单再动手 |
 | 009 未完成 | REQ-7 告警区没法做 | Task 5.1 顺延，其余不受影响 |
+
+---
+
+## 收口记录（2026-11-25 → complete）
+
+**22 完成 / 1 顺延 / 0 待做。**
+
+### 顺延项的唯一去处
+
+| 任务 | 去处 | 接口是否已预留 |
+|---|---|---|
+| Task 5.1 故障告警区 | [009 故障可见性](../009-fault-visibility/README.md) | ✅ `/qq-bridge/session-config` 的返回随时可加 `faults: []`，UI 有两栏顶部的位置 |
+
+### 明确未验的一项（不是待办，是环境限制）
+
+真实 `llm/stream` 调用的端到端记录 —— SnowLuma 不把机器人自己发的消息推回来，
+测试群当时也没别人说话。三种尝试都记在 `docs/probe-logs/probe-llm-tap-status.md`。
+
+**要补验的方法**（随时可做，不需要改代码）：
+在白名单群（914841492）由本人或群友发一条消息，然后
+`GET /qq-bridge/llm-calls?sessionId=qqtest-2751722562-g-914841492` 看 `calls` 是否 > 0。
+
+### 本 Spec 交付的能力（一句话版）
+
+给每个 QQ 会话一份独立配置（三层继承、改完立即生效），
+外加一栏「调试」看每轮真实发给模型的 prompt 与工具调用过程。

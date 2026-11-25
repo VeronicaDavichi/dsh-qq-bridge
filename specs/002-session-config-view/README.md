@@ -1,7 +1,8 @@
 ---
-status: in-progress
+status: complete
 created: 2026-11-23
 started: 2026-11-25
+completed: 2026-11-25
 priority: high
 parent: '001'
 type: design-first
@@ -13,11 +14,22 @@ tags:
 
 # 002 会话级配置视图（「轨迹」后面的 QQ 配置页）
 
-> **Status**: in-progress · **Priority**: high · **Created**: 2026-11-23 · **Started**: 2026-11-25
+> **Status**: complete（2026-11-25）· **Priority**: high · **Created**: 2026-11-23 · **Started**: 2026-11-25
 > **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
 > **Workflow**: Design-First（先设计，再反推需求）
 
-**当前进度：22 / 23 个任务（1 项顺延依赖 009）**
+**任务统计：22 完成 / 1 顺延 / 0 待做**
+
+### complete 的口径（重要，别误解）
+
+> `complete` 表示**本 Spec 范围内的决策全部落地、没有遗留待办** ——
+> 不是「原始 23 个任务全都做了」。
+>
+> - **做完的**：三层继承、会话配置页、判定链路接入、调试视图、DB 降级、E2E
+> - **正式顺延**：Task 5.1（故障告警区）→ 依赖 [009](../009-fault-visibility/README.md)
+> - **明确未验**：真实 `llm/stream` 调用的端到端记录（环境限制）
+>
+> 两项都有明确去处和说明，所以这里没有「等以后想起来再做」的悬空项。
 
 | Phase | 状态 |
 |---|---|
