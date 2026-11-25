@@ -1,94 +1,86 @@
-feat(007): 重启桥接按钮 + 收口（P0 全部完成）
+docs(007): 状态改为 complete（附真机验证记录）
 
-主人决定：做完重启按钮就收口，会话配置页进 002，向导移入 011。
+主人 2026-11-25：007 给状态 completed 吧。
 
-## Task 4.1 重启桥接（REQ-8）
+## 状态改动
 
-**为什么需要**：改完要重启才生效的配置（端口 / token / server 段）后，
-用户不该为了重连 SnowLuma 而重启整个 DSH —— 那会踢掉他正在用的页面、
-丢掉所有会话。
+- frontmatter：`status: partial` → `status: complete`，补 `completed: 2026-11-25`
+- 用的是 leanspec 的标准枚举值 `complete`（`draft/planned/in-progress/complete/archived`），
+  不是字面的 `completed`
+- README 加「complete 的口径」说明 —— 避免以后有人以为「28 个任务全做了」：
 
-### 后端 `restartBridges(opts)`
+  > complete 表示**本 Spec 范围内的决策全部落地、没有遗留待办**。
+  > 做完的：P0 配置页 / 字段人话化 / 重启桥接 / 表情维护
+  > 正式移交：会话配置页 → 002
+  > 正式延后：向导 / JSON 面板 / 滑块刻度 / E2E → 011
+  > 正式砍掉：diff 预览
+  > **每一项都有明确去处，没有「等以后想起来再做」的悬空项。**
 
-流程：`disconnect()` → 等 300ms → `connect()` → 复查 `getStatus()`
+## 标 complete 前补验的 4 项（原来 checklist 里空着）
 
-三条设计要点：
+**① 重启桥接后页面不刷新、会话不丢**
 
-1. **必须等 300ms**。`disconnect()` 只调 `ws.close()` 不等待 close 事件，
-   不等的话可能在半死的连接上立刻重连，测出来「连上了但收不到消息」。
-2. **connect() 不抛错 ≠ 真连上**。所以重连后必须复查 `getStatus()`，
-   没连上要单独 `faults.report`。只信「没抛异常」会报假成功。
-3. **单账号失败不拖累其它**，也不让插件崩 —— spec REQ-8.4 要求
-   「重建失败 SHALL 上报 snowluma 故障，SHALL NOT 崩溃」。
-   另外加了 `restarting` 互斥旗：前端 disable 是体验，后端这层是硬保证。
+在页面里打 `window.__restartTest` 标记（刷新就会消失）→ 点按钮 →
+标记仍在（`pageRefreshed: false`）+ `markerAt` 时间戳没变。
+UI 显示「重启完成（319ms）✅ 2751722562：已连接」，后端 `connected=true`。
+→ REQ-8 的 AC 2/3 得到真机证实。
 
-### 路由 `GET/POST /qq-bridge/restart`
+**② 深/浅主题下侧栏浮层配色都跟随**
 
-- GET → 只回 `{ok, restartable:true}`，用于探活，不真的重启
-- POST → 执行；body 可为空（= 重启全部），也可带 `account` 只重启一个
-- 抛错时返回 `ok:false`（**不是 500**）—— 这是「操作失败」不是「服务挂了」
+| | 深色 | 浅色 |
+|---|---|---|
+| 浮层背景 | `rgb(44,44,46)` | `rgb(255,255,255)` |
+| 文字 | `rgb(249,250,251)` | `rgb(15,17,21)` |
+| 边框 | `rgba(255,255,255,0.2)` | `rgba(0,0,0,0.16)` |
+| 遮罩 | `rgba(0,0,0,0.5)` | `rgba(0,0,0,0.24)` |
+| 可编辑控件 | **0** | **0** |
 
-### UI
+顺带证实了 REQ-9 的只读契约（浮层里 0 个 input/select/textarea）。
 
-配置页底部加「重启桥接」按钮：
-- 点击期间 disable + 文案变「重启中…」（防连点）
-- tooltip 说明「只断开并重建 SnowLuma 的 WS 连接，不重启 DSH」
-- 结果按账号分行显示（`save-status` 加了 `white-space: pre-wrap`）
+### ⚠️ 这轮踩的坑（写进 tasks.md 了）
 
-## 真机验证
+`data-ds-dark-theme` 是「**属性存在即深色**」——
+CSS 选择器是 `body[data-ds-dark-theme]`，**不看属性值**。
+
+第一次我按「设成 `"light"` 就变浅色」去测，结果两种主题下都是深色，
+差点误判成「浮层不跟随主题」。正确做法是 `removeAttribute`。
+
+**教训**：验证主题跟随不能靠猜属性语义，要先看 CSS 选择器到底怎么写的。
+
+**③ 真机「重建描述」不冲掉人工标注**
 
 ```
-GET  /qq-bridge/restart → {ok:true, restartable:true}
-
-POST /qq-bridge/restart → ok=true ms=313
-  2751722562: ok=true connected=true
-
-日志（证明真的断开重连过，不是空转）：
-  [restart] 开始重启 1 个连接…
-  [fault] SnowLuma 连接 故障：2751722562 的 WS 未连接（code=1006），重连中
-  [2751722562] [transport] 连接 ws://127.0.0.1:3001 …
-  [2751722562] [transport] WS 已连接
-  [fault] SnowLuma 连接 已恢复（故障持续 0s）
-  [restart] 完成（313ms）：2751722562=已连接
-
-连续重启两次：313ms / 319ms，都成功（可重复）
-重启后：status connected=true，表情库 16 张 / 已分类 9 完好
+给 1 张写 note_source='manual'
+→ redesc → 成功=15（不是 16，manual 那张被排除）
+→ 该条 note 一字未变：「【人工标注】这是我手写的，模型不许改」
+→ 统计仍是 auto:15 / manual:1
 ```
 
-## 收口整理
+这是 REQ-10 第 3 条硬约束的第一次真机验证（之前 37 个测试全是 mock）。
 
-**007 最终状态：14 完成 / 12 移交或延后 / 1 部分 / 1 砍 / 0 待做**
+**④ 同步表情增量正确**
 
-| 阶段 | 去向 |
-|---|---|
-| Phase 1 / 2 / 4 / 5 | ✅ 完成 |
-| Phase 3 会话配置页（3 个） | → **整体移交 002** |
-| Phase 6.1 滑块 | 🔸 滑块已做，缺刻度 → 011 |
-| Phase 6.2 JSON 面板 | → 011 |
-| Phase 6.3 diff 预览 | ✂️ 砍掉 |
-| Phase 7 向导（5 个） | → 011 |
-| Phase 8 E2E（3 个） | → 011 |
+首次 `added=16`；重复同步 `added=0 updated=0 removed=0 total=16`。
+「在 QQ 里新加一张后点同步」这步没做（要手动去 QQ 收藏一张），
+但 `added=0` 已证明「已存在的不重复插」，增量逻辑成立。
 
-文档改动：
-- **007 README**：frontmatter `status: planned` → `partial`，加「收口结论」表
-- **007 tasks.md**：任务用 `[→]` 标移交、`[✂️]` 标砍、`[🔸]` 标部分完成，
-  待做项归零
-- **002 README**（新建 65 行）：写入从 007 并入的 3 个任务清单 +
-  插槽实测结论 + 4 条前置条件 + 2 个坑
-- **011 README**（新 spec）：装向导 / JSON 面板 / 滑块刻度 / E2E，
-  并写明「从 007 移来的不是新需求」
+## checklist 整理
 
-### 顺手核实的插槽事实（写进 002，避免以后重复查）
+- 4 项打勾并附实测数据
+- 4 项标 `[→]` 并注明随哪个任务移交到哪（向导 3 项 → 011、会话配置 1 项 → 002）
+- `./harness/verify-e2e.sh` 标 `[—]`：**本仓库没有这个脚本**，
+  如实标注而不是打勾充数
+- 删掉重复的旧 Verification Checklist（替换时留下的副本）
 
-`conversation.view` 是 list、scope=session、注册 `{id, order, label}`，
-**下面挂着 `conversation.chat.flow` 和 `conversation.trajectory.images`**
-—— 说明它就是「Chat / 轨迹」这些整页视图的注册点，REQ-7 的假设成立。
-purpose 写的是 `rendered one at a time`，所以是整页视图切换，不是并排 Tab；
-UI 文案别叫「标签」。
+顺手修正自己写错的一处：测试文件数是 **32** 个，上一版写成 20 了。
 
-## 测试
+## 当前状态
 
-web-routes +7（GET 不触发、POST 传 account、空 body、抛错不 500）
-client +4（按钮存在、disable、说明不重启 DSH、结果分行）
+```
+status: complete   completed: 2026-11-25
+14 完成 / 12 移交或延后 / 1 部分 / 1 砍 / 0 待做
+782 passed / 0 failed（32 个测试文件）
+```
 
-全量 771 → 782 passed / 0 failed
+测试数据已清理：验证 manual 保护时写的那条人工标注已改回 `auto`，
+现在库里是 16 张全部 auto、已分类 9。

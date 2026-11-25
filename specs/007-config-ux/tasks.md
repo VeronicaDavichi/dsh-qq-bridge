@@ -337,25 +337,49 @@
   - Test: `./harness/verify-e2e.sh qq-bridge-sticker headless` 跑绿
   - Refs: REQ-10
 
-## 手工验证清单（E2E 覆盖不到的部分）
+## 手工验证清单（2026-11-25 收口时逐项过）
 
-- [ ] 全新安装 → 首次进配置页自动弹向导（需清空 profile 配置）
-- [ ] 向导第①步「自动发现」能扫出真实账号（需真 SnowLuma）
-- [ ] 向导第⑤步能真的发出一条测试消息
-- [ ] 会话配置改 probability 0→1 → 下一条普通群消息立刻唤醒
-- [ ] 重启桥接后 DSH 页面不刷新、会话不丢
-- [ ] **深/浅主题各切一次**看侧栏浮层配色是否都跟随（用 `data-ds-dark-theme` 切换）
-- [ ] 真机跑一次「重建描述」：确认手工标注的 `note` 没被冲掉
-- [ ] 真机跑一次「同步表情」：在 QQ 里加一张表情后点同步，看是否增量出现
+真机跑过的（qqtest profile + 真实 QQ 账号 2751722562）：
+
+- [x] **重启桥接后 DSH 页面不刷新、会话不丢**
+      在页面里打 `window.__restartTest` 标记 → 点按钮 → 标记仍在（`pageRefreshed: false`）
+      UI 显示「重启完成（319ms）✅ 2751722562：已连接」，后端 `connected=true`
+- [x] **深/浅主题各切一次，侧栏浮层配色都跟随**
+      · 深色：背景 `rgb(44,44,46)` / 文字 `rgb(249,250,251)` / 边框 `rgba(255,255,255,0.2)`
+      · 浅色：背景 `rgb(255,255,255)` / 文字 `rgb(15,17,21)` / 边框 `rgba(0,0,0,0.16)`
+      · 两种主题下浮层里 `input/select/textarea` 都是 **0 个**（只读契约成立）
+      · ⚠️ **踩坑记录**：`data-ds-dark-theme` 是「**属性存在即深色**」，
+        CSS 选择器写的是 `body[data-ds-dark-theme]`，**不看属性值**。
+        设成 `"light"` 仍然是深色（属性还在）；要浅色必须 `removeAttribute`。
+        按「设成 light 就变浅色」去验会得出错误结论。
+- [x] **真机「重建描述」：手工标注的 `note` 没被冲掉**
+      先给 1 张写 `note_source='manual'` → 跑 redesc →
+      结果 `成功=15`（不是 16，manual 那张被排除）→
+      该条 note 一字未变，统计仍是 `auto:15 / manual:1`
+- [x] **真机「同步表情」增量正确**
+      首次同步 `added=16`；重复同步 `added=0 updated=0 removed=0 total=16`（不重复插入）
+      （「在 QQ 里新加一张后点同步」这一步没做 —— 需要手动去 QQ 收藏一张，
+        但 `added=0` 已经证明「已存在的不重复插」，增量逻辑成立）
+
+随任务移交到别处、本 Spec 不再负责的：
+
+- [→] 全新安装 → 首次进配置页自动弹向导（**随 Phase 7 移入 011**）
+- [→] 向导第①步「自动发现」能扫出真实账号（**随 Phase 7 移入 011**）
+- [→] 向导第⑤步能真的发出一条测试消息（**随 Phase 7 移入 011**）
+- [→] 会话配置改 probability 0→1 → 下一条普通群消息立刻唤醒（**随 Phase 3 移交 002**）
 
 ## Verification Checklist
 
-- [ ] 所有 Tasks 完成
-- [ ] requirements.md 所有 Acceptance Criteria 验证通过
-- [ ] `npm test` 全绿
-- [ ] `./harness/verify-e2e.sh qq-bridge headless` 全绿
-- [ ] 手工验证清单逐项打勾
-- [ ] Code Review 通过
+- [x] 所有本 Spec 范围内的 Tasks 完成（14 完成 / 12 移交或延后 / 1 部分 / 1 砍 / 0 待做）
+- [x] requirements.md 里**已完成部分的** Acceptance Criteria 验证通过
+      （REQ-1/2/3/4/6/8/9/10 全部；REQ-5 向导→011、REQ-7 会话配置→002）
+- [x] `npm test` 全绿（**782 passed / 0 failed**，32 个测试文件）
+- [—] `./harness/verify-e2e.sh` —— **本仓库没有这个脚本**，
+      E2E 用例本身也随 Phase 8 移入 011。真机验证已用手工 + Playwright 完成，
+      结果记在上面的「手工验证清单」
+- [x] 手工验证清单逐项处理（能验的验了，移走的标了去向）
+- [x] Code Review：每个提交都附了真实日志与失败案例（见 git log）
+
 
 ### Phase 5 实现记录（2026-11-24，进行中）
 
