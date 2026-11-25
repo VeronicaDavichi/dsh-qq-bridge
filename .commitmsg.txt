@@ -1,75 +1,79 @@
-refactor(010): 人设卡拆成「账号只做关联」+「独立管理大栏」
+refactor: 配置改为由 DSH settings 管理 —— 界面终于能改了
 
-主人 2026-11-25 重新划分职责：
-  ① 在「显示全部」那边加一个大栏做人设卡管理（真删时会把它从所有已选中删光）
-  ② 账号这边可以添加删除人设（只做关联），但不会删除人设卡本身
+主人 2026-11-25：「我觉得可以，因为我们的配置相当麻烦」。
 
-## UI 拆分
+## 背景
 
-**账号表格里的 PersonaCardPicker（只做关联）**
-- 「＋ 新建并关联」：建一张并挂上
-- 「＋ 关联已有」：把已存在的卡挂上
-- 点 tag → 看/改正文
-- tag 的 × → **只解除这个账号的关联**，文件保留
-- **去掉了**「删除这张卡」按钮
-- 底部提示「要新建 / 编辑 / 删除卡片本身，展开上面的『显示全部』→『人设卡管理』」
+原来 qq-bridge 的 entry 是**我们自己写在 cordis.patch.yml 里**的：
+  - insert:
+      - id: qq-bridge
+        name: '@local/dsh-qq-bridge'
+        config: { accounts: [...], wake: {...}, ... }
 
-**新增 PersonaCardManager（独立大栏，只在显示全部时出现）**
-- 列出所有卡片：名字 / 大小 / 「有账号在用」标记
-- 「＋ 新建卡片」「编辑」「删除」
-- 编辑弹框里才有「彻底删除」
-- 底部显示卡片目录的绝对路径
-- 删除前 confirm 说清两件事：
-  ① 会删掉 personas/<名字>.md 文件，不能撤销
-  ② 会自动把它从**所有账号**的关联里摘掉
-  并且提示「如果只是不想让某个账号用它，别在这里删 —— 去账号那边点 ×」
+DSH 的规则：`Configuration for "qq-bridge" is overridden by a home patch`
+—— **只要 entry 是 patch 里 insert 定义的，settings.update 一律拒绝**。
+所以配置页看得见、改不了（点保存必然报 patch-overridden）。
 
-## 挖出来的真 bug：删除时引用同步静默失败
+## 怎么改的（试了三次才对）
 
-`renameInAccounts` 用 `settings.update` 写配置。配置在 `cordis.patch.yml` 里时，
-DSH 会拒绝（patch 优先级最高），异常被 try/catch 吞掉只记日志。
+① 把 config 改成 `config: {}` → 仍然被拒（entry 本身还是 patch 定义的）
+② 把整个 config 行删掉 → 仍然被拒
+③ **把整个 entry 从 profile patch 里删掉** → ✅ 能写了
 
-后果：**卡片文件删了，但账号里还引用着它** → 人设静默退到内置兜底，用户毫不知情。
+删掉后 DSH 用 bundle 自己的 patch 建 entry（`@local/dsh-qq-bridge`
+本来就在 package.json 的 dsh.profile.bundles 里），
+这个 entry 归 settings 管，`settings.update` 就能写。
 
-真机复现：
-  删「测试卡」→ ok=true deleted=true
-  patch 里 personaCards 仍是 ['测试卡']
+配置搬家流程：
+  1. 备份 patch
+  2. 从 patch 抠出 qq-bridge 的 config 块（54 行 YAML）
+  3. 手写成 JSON（结构简单，不值得写 YAML 解析器）
+  4. 删掉 patch 里的整个 qq-bridge entry
+  5. 重启 → 配置为空但插件起来了
+  6. POST /qq-bridge/config 写入 → ok=true revision=1
+  7. 验证：status 显示 1 个账号已连接、白名单生效
 
-修法（两层）：
+## 挖出并修掉的死锁
 
-1. **抽成纯函数** `src/persona-sync.js`：
-   stripCardFromAccounts / renameCardInAccounts / accountsUsingCard
-   —— 原来埋在 index.js 闭包里，从来没法测
-   Test: `test/persona-sync.test.mjs` 18 passed
-   （含「没改的账号保持同一对象引用，避免无意义的配置 diff」）
+配置清空后 preflight 会 blocked。原来的代码 `if (pre.blocked) return;`
+—— **直接退出，`/qq-bridge/config` 路由也不挂载**。
+而配置页正是用户唯一能把账号填回来的地方 → **死锁，永远填不回去**。
 
-2. **失败必须让用户看到**：
-   renameInAccounts 现在返回 { synced, reason, stillUsed, message }
-   deletePersona / writePersona 把它作为 `warn` 放进响应
-   前端收到 warn 后：弹 alert + 在区块里留红字提示
+真机现象：清空配置后重启 → GET /qq-bridge/config 返回 404。
 
-   真机验证（patch 里引用着不存在的卡时删它）：
-     ok=true deleted=false
-     stillUsed: 2751722562
-     warn:
-       卡片文件已删除，但**配置写在 cordis.patch.yml 里改不动**。
-       账号 2751722562 的 personaCards 里还引用着「测试卡」。
-       请手工编辑 patch 文件把它删掉，否则这个账号会退回到内置兜底人设。
+修：blocked 时**不接管消息，但照样挂状态与配置路由**。
+同理 `accountList.length === 0` 时也不再 return。
 
-## 顺带修
+## 顺带修的真 bug
 
-- **文件不存在时也清引用**：原来只在 `deleted === true` 时调 renameInAccounts，
-  但「引用一张早就不存在的卡」本身就该被清掉（实测就撞上了这种脏数据）
-- 字节数 < 1KB 显示 B（一张 3 字节的卡原来显示「0KB」）
-- 删掉 qqtest patch 里的测试残留
+`/qq-bridge/status` 报 `b is not defined` ——
+上次把 dryRun 移到账号级时，`dryRun: !!b.account.dryRun` 留在了 `bots.map` 外面。
+现在：
+  accounts[].dryRun    每个账号自己的
+  dryRun（顶层）        只在「所有账号都是演练模式」时为 true
+
+## 现在配置存哪
+
+DSH 的 settings.update **持久化目标就是 cordis.patch.yml**，
+但 entry 现在是 settings 建的，所以能改。patch 里长这样：
+
+  - id: qq-bridge
+    name: "@local/dsh-qq-bridge"
+    config:
+      accounts: [...]      ← settings 写的，不是我们手写的
+      wake: {...}
 
 ## 测试
 
-test/persona-sync.test.mjs 新增 18 passed（新文件）
-test/client.test.mjs 更新断言：
-  「账号那边只做关联：picker 里不该有删文件的入口」
-  「管理区块才有彻底删除」
-  「删除确认文案说清会影响所有账号」
-  「管理区块只在显示全部时渲染」
+718 passed / 0 failed
+plugin-boot.test.mjs 的「没有账号 → 直接返回」改成
+  「没有账号 → 仍然挂载状态与配置页（否则用户没法把配置填回来）」
 
-全量 700 → 718 passed / 0 failed
+## 真机验证
+
+① 配置空 + 重启 → /config 可用（死锁已解）
+② POST 配置 → ok=true revision=1
+③ /status → accounts=1 connected=true groups=914841492
+④ 再改 wake.probability 0.5 → ok=true，回读 0.5 ✅
+⑤ 改回 1 → ok=true
+⑥ 日志：配置检查通过、WS 已连接、白名单正确忽略非白名单群

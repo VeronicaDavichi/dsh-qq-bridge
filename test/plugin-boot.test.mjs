@@ -130,9 +130,12 @@ await t('**没有「总开关」了：不再有 enabled=false 这条短路**', a
   assert.strictEqual(r.bots.length, 1);
 });
 
-await t('没有账号 → 直接返回', async () => {
+await t('**没有账号 → 仍然挂载状态与配置页**（否则用户没法把配置填回来）', async () => {
+  // 2026-11-25 修死锁：原来这里会 return，导致 /qq-bridge/config 挂不上，
+  // 而配置页正是用户唯一能把账号填回来的地方。
   const r = apply(mockCtx(), baseConfig({ accounts: [] }));
-  assert.strictEqual(r, undefined);
+  assert.ok(r, '不该返回 undefined');
+  assert.strictEqual(r.bots.length, 0, '没有可接管的账号');
 });
 
 await t('正常配置 → 返回内部句柄', async () => {

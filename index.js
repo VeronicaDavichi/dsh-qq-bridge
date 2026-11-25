@@ -77,15 +77,20 @@ export function apply(ctx, rawConfig) {
   // 「字段类型都对，但组合起来就是跑不起来 / 不是你要的」。
   const pre = preflight(config);
   logPreflight(pre, log);
+
+  // ⚠️ 2026-11-25 修一个死锁：
+  //   配置清空后 preflight 会 blocked，如果这时就 `return`，
+  //   `/qq-bridge/config` 路由也不会挂载 —— 用户就**没有任何办法把配置填回来**。
+  //   所以：blocked 时**不接管消息**（accounts 为空 ⇒ 没有 transport ⇒ 本来也收不到），
+  //   但**照样挂状态与配置路由**，让用户能去修。
   if (pre.blocked) {
-    log('[preflight] 有错误级问题，按当前配置无法工作，退出（配置页/健康页可见详情）');
-    return;
+    log('[preflight] 有错误级问题，暂不接管消息（配置页与状态页仍然可用，去那里修）');
   }
 
   const accountList = (config.accounts ?? []).filter((a) => a?.qq);
   if (accountList.length === 0) {
-    log('没有配置账号（accounts[].qq 全为空），退出');
-    return;
+    // ⚠️ 同样不能直接 return —— 否则配置页挂不上，用户填不了账号。
+    log('没有配置账号（accounts[].qq 全为空）—— 状态与配置页仍会挂载，去那里填');
   }
 
   /** 每个账号一套 { account, transport } */
@@ -777,13 +782,18 @@ export function apply(ctx, rawConfig) {
       qq: b.account.qq,
       connected: b.transport.connected,
       groups: b.account.groups ?? [],
+      // 每个账号自己的演练模式
+      dryRun: !!b.account.dryRun,
       // 只暴露「凭证从哪来」，绝不含真值
       tokenMode: b.secrets?.mode ?? 'unknown',
       preset: registeredPresets.has(accountPresetId(b.account.qq))
         ? accountPresetId(b.account.qq)
         : String(config.llm?.agentPreset ?? '').trim() || null,
     })),
-    dryRun: !!b.account.dryRun,
+    // ⚠️ dryRun 现在是**账号级**的（2026-11-25 从全局移到账号里），
+    // 这里只在「所有账号都是演练模式」时为 true，方便一眼判断整体姿势。
+    // 单个账号的真实值在上面的 accounts[].dryRun。
+    dryRun: bots.length > 0 && bots.every((b) => !!b.account.dryRun),
     sessions: state.size,
   });
 
