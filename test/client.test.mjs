@@ -503,9 +503,43 @@ t('重建描述要二次确认（耗时且计费）', () => {
 t('三个动作都接了接口', () => {
   const src = loadSrc();
   for (const op of ['sync', 'retag', 'redesc']) {
-    assert.ok(src.includes(`run('${op}')`), `缺少 ${op} 的触发`);
+    assert.ok(src.includes(`run('${op}'`), `缺少 ${op} 的触发`);
   }
   assert.ok(src.includes('/qq-bridge/sticker'), '要打到 sticker 路由');
+});
+
+t('**多账号：有账号切换器**（原来只取 bots[0]，多账号没法管）', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('renderSwitcher'), '缺账号切换器');
+  assert.ok(src.includes('-acc-'), '切换按钮要有 testid');
+});
+
+t('**多账号：sync/retag 传空 account = 全部**', () => {
+  const src = loadSrc();
+  assert.ok(src.includes("run('sync', multi ? '' :"), '多账号时同步应该跑全部');
+  assert.ok(src.includes("run('retag', multi ? '' :"), '多账号时重建分类应该跑全部');
+});
+
+t('**重建描述只针对当前账号**（按图计费，不许误批量）', () => {
+  const src = loadSrc();
+  assert.ok(src.includes("run('redesc', current.account)"), '必须传具体账号');
+  assert.ok(src.includes('只处理 '), '确认文案要说清处理哪个账号');
+});
+
+t('只有一个账号时不显示切换器', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('if (!multi) return null'), '单账号不该有切换器');
+});
+
+t('多账号时有「全部账号」摘要', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('-all'), '要有全账号摘要');
+  assert.ok(src.includes('全部账号'));
+});
+
+t('账号读库失败时单独报错，不让整页空白', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('读库失败'), '单个账号失败要单独显示');
 });
 
 t('探测失败时给「手动覆盖」开关', () => {
@@ -522,6 +556,34 @@ t('表情区块也只在「显示全部」时渲染', () => {
 t('表情系统关闭时给出警告（动作仍可手动跑）', () => {
   const src = loadSrc();
   assert.ok(src.includes('表情系统总开关是关闭的'));
+});
+
+console.log('\n=== 配置文件位置提示（2026-11-25 修误导）===');
+
+t('**不再说「界面保存会被拒绝」**（配置已改由 settings 管，能存了）', () => {
+  const src = loadSrc();
+  // 只检查「渲染出来的文案」—— 注释里保留历史说明是允许的，
+  // 所以要先把注释块剥掉再判断。
+  const codeOnly = src
+    .split('\n')
+    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+    .join('\n');
+  assert.ok(
+    !codeOnly.includes('界面保存会被拒绝'),
+    '这句在新架构下是错的 —— 会让用户以为改不了、跑去手抠 yml',
+  );
+  assert.ok(!codeOnly.includes("'配置写在 patch 文件里'"), '标题也要改掉');
+});
+
+t('改成中性的「配置文件位置」', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('配置文件位置'));
+  assert.ok(src.includes('DSH settings 保存'), '要说清是 settings 在管');
+});
+
+t('仍然提示「手工编辑需重启」', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('改完需重启 DSH'), '手工改仍要重启');
 });
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);

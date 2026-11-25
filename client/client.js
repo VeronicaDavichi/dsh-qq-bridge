@@ -1482,6 +1482,22 @@ window.__ModuleLoader__.load({
      * 「重建描述」按主人要求**条件显示**：探测不到视觉能力就不出现。
      * 探测失败（自定义 provider 未必填 inputModalities）时给一个手动覆盖开关。
      */
+    /**
+     * 表情维护区块（007 REQ-10 / Task 5.7）。
+     *
+     * **多账号**（2026-11-25 主人问「多个账户时表情描述长什么样」时发现：
+     * 原来 status 只取 bots[0]，多账号下只能管第一个账号的表情库）。
+     *
+     * 现在的结构：
+     *   顶部：账号切换（一个账号时完全不显示切换器）
+     *   中部：当前账号的概览 + 三个动作
+     *   底部：每个账号一行摘要（一眼看全，不用逐个点）
+     *
+     * 三个动作代价差 1000 倍：
+     *   同步表情      秒级   批量（每个账号拉自己的）
+     *   重建分类      毫秒级 批量
+     *   重建描述      30~60s **必须指定单个账号**（按图计费，不许误批量）
+     */
     function StickerPanel() {
       const testid = 'sticker-panel';
 
@@ -1500,6 +1516,10 @@ window.__ModuleLoader__.load({
       const ackSt = react.useState(false);
       const ack = ackSt[0];
       const setAck = ackSt[1];
+      // 当前选中的账号（null = 还没选，自动落第一个）
+      const selSt = react.useState(null);
+      const sel = selSt[0];
+      const setSel = selSt[1];
 
       const reload = () => {
         fetch('/qq-bridge/sticker', { headers: { accept: 'application/json' } })
@@ -1515,13 +1535,24 @@ window.__ModuleLoader__.load({
         reload();
       }, []);
 
-      const run = (op) => {
+      const accounts = (state.data && state.data.accounts) || [];
+      // 选中的账号：显式选过就用它；否则第一个；账号列表变了要能自愈
+      const current =
+        accounts.find((a) => a.account === sel) || accounts[0] || null;
+      const multi = accounts.length > 1;
+
+      /**
+       * 跑一个动作。
+       * @param {string} op
+       * @param {string} account 目标账号（空 = 全部，仅 sync/retag 允许）
+       */
+      const run = (op, account) => {
         setBusy(op);
         setMsg('');
         fetch('/qq-bridge/sticker', {
           method: 'POST',
           headers: { 'content-type': 'application/json', accept: 'application/json' },
-          body: JSON.stringify({ op, force }),
+          body: JSON.stringify({ op, account: account || '', force }),
         })
           .then((r) => r.json())
           .then((j) => {
@@ -1530,23 +1561,40 @@ window.__ModuleLoader__.load({
               setMsg(`失败：${j.error}`);
               return;
             }
+            const lines = [];
             if (op === 'sync') {
-              setMsg(
-                `同步完成：新增 ${j.added} / 更新 ${j.updated} / 移除 ${j.removed}，共 ${j.total} 张` +
-                  (j.warn ? `\n⚠️ ${j.warn}` : ''),
-              );
+              for (const x of j.results || []) {
+                lines.push(
+                  x.ok
+                    ? `✅ ${x.account}：新增 ${x.added} / 更新 ${x.updated} / 移除 ${x.removed}，共 ${x.total} 张` +
+                        (x.warn ? `\n   ⚠️ ${x.warn}` : '')
+                    : `❌ ${x.account}：${x.error}`,
+                );
+              }
+              if ((j.results || []).length > 1 && j.totals) {
+                lines.push(`合计：新增 ${j.totals.added} / 更新 ${j.totals.updated} / 移除 ${j.totals.removed}`);
+              }
             } else if (op === 'retag') {
-              setMsg(`重建分类完成：${j.total} 张里 ${j.changed} 张有变化（组别 ${j.groupName}）`);
+              for (const x of j.results || []) {
+                lines.push(
+                  x.ok
+                    ? `✅ ${x.account}：${x.total} 张里 ${x.changed} 张有变化`
+                    : `❌ ${x.account}：${x.error}`,
+                );
+              }
+              lines.push(`（组别「${j.groupName}」）`);
             } else if (op === 'redesc') {
-              setMsg(
-                `重建描述完成：成功 ${j.done} / 跳过 ${j.skipped} / 失败 ${j.failed}，` +
-                  `耗时 ${Math.round((j.ms ?? 0) / 1000)}s（模型 ${j.model}）` +
-                  (j.errors && j.errors.length
-                    ? `\n前几条失败原因：\n${j.errors.map((x) => `· ${x.reason}`).join('\n')}`
-                    : ''),
+              lines.push(
+                `✅ ${j.account}：成功 ${j.done} / 跳过 ${j.skipped} / 失败 ${j.failed}，` +
+                  `耗时 ${Math.round((j.ms ?? 0) / 1000)}s（模型 ${j.model}）`,
               );
+              if (j.errors && j.errors.length) {
+                lines.push('前几条失败原因：');
+                for (const x of j.errors) lines.push(`· ${x.reason}`);
+              }
               setAck(false);
             }
+            setMsg(lines.join('\n'));
             reload();
           })
           .catch((e) => {
@@ -1557,8 +1605,95 @@ window.__ModuleLoader__.load({
 
       const d = state.data;
       const visionReady = d && d.vision && d.vision.ready === true;
-      const canRedesc = visionReady || (force && d && d.vision);
+      const canRedesc = visionReady || Boolean(force && d && d.vision);
       const fmt = (n) => Number(n) || 0;
+
+      /** 账号切换器（只有一个账号时不显示） */
+      const renderSwitcher = () => {
+        if (!multi) return null;
+        return h(
+          'div',
+          {
+            'data-testid': `${testid}-accounts`,
+            style: { display: 'flex', gap: '6px', flexWrap: 'wrap' },
+          },
+          accounts.map((a) => {
+            const on = current && a.account === current.account;
+            return h(
+              'button',
+              {
+                key: a.account,
+                type: 'button',
+                'data-testid': `${testid}-acc-${a.account}`,
+                style: {
+                  padding: '3px 10px',
+                  borderRadius: '999px',
+                  border: `1px solid ${on ? 'var(--dsw-alias-button-primary-fill)' : 'var(--dsw-alias-border-l3)'}`,
+                  background: on ? 'var(--dsw-alias-button-primary-fill)' : 'transparent',
+                  color: on ? 'var(--dsw-alias-label-primary-foreground)' : 'inherit',
+                  font: 'inherit',
+                  fontSize: '11px',
+                  cursor: 'pointer',
+                },
+                onClick: () => {
+                  setSel(a.account);
+                  setMsg('');
+                  setAck(false);
+                },
+              },
+              `${a.account}${a.nickname ? `（${a.nickname}）` : ''} · ${fmt(a.total)} 张`,
+            );
+          }),
+        );
+      };
+
+      /** 当前账号的详情块 */
+      const renderCurrent = () => {
+        if (!current) {
+          return h(
+            'div',
+            { style: { ...S.hint, color: 'var(--dsw-alias-state-warn-primary)' } },
+            '还没有配置账号 —— 去上面的「账号」组里加一条，回来就能同步表情库了',
+          );
+        }
+        if (current.error) {
+          return h(
+            'div',
+            { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } },
+            `账号 ${current.account} 读库失败：${current.error}`,
+          );
+        }
+        return h(
+          'div',
+          { 'data-testid': `${testid}-stats`, style: { ...S.hint, lineHeight: '1.8' } },
+          h(
+            'div',
+            null,
+            `共 ${fmt(current.total)} 张` +
+              (current.connected ? ' · WS 已连接' : ' · ⚠️ WS 未连接（同步会失败）'),
+          ),
+          h(
+            'div',
+            null,
+            `已标注：自动 ${fmt(current.source && current.source.auto)} / 人工 ${fmt(current.source && current.source.manual)} / 未标 ${fmt(current.source && current.source.none)}`,
+          ),
+          h(
+            'div',
+            null,
+            `已分类 ${fmt(current.coverage && current.coverage.tagged)} / ${fmt(current.coverage && current.coverage.total)}` +
+              ` · 组别「${d.lexiconGroup}」共 ${(d.groupTags || []).length} 类`,
+          ),
+          h(
+            'div',
+            null,
+            `快问快答能选：${
+              current.categories && current.categories.length
+                ? current.categories.join(' / ')
+                : '（无 —— 库里没有可用的分类）'
+            }`,
+          ),
+        );
+      };
 
       return h(
         'div',
@@ -1582,7 +1717,11 @@ window.__ModuleLoader__.load({
             { style: { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary)' } },
             '表情维护',
           ),
-          h('span', { style: { ...S.hint, fontSize: '11px' } }, '同步 / 重建分类 / 重建描述'),
+          h(
+            'span',
+            { style: { ...S.hint, fontSize: '11px' } },
+            multi ? `${accounts.length} 个账号 · 表情库按账号隔离` : '同步 / 重建分类 / 重建描述',
+          ),
           h(
             'button',
             {
@@ -1607,37 +1746,13 @@ window.__ModuleLoader__.load({
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
 
-                // 概览
-                h(
-                  'div',
-                  { 'data-testid': `${testid}-stats`, style: { ...S.hint, lineHeight: '1.8' } },
-                  h('div', null, `账号 ${d.account} · 共 ${fmt(d.total)} 张`),
-                  h(
-                    'div',
-                    null,
-                    `已标注：自动 ${fmt(d.source && d.source.auto)} / 人工 ${fmt(d.source && d.source.manual)} / 未标 ${fmt(d.source && d.source.none)}`,
-                  ),
-                  h(
-                    'div',
-                    null,
-                    `已分类 ${fmt(d.coverage && d.coverage.tagged)} / ${fmt(d.coverage && d.coverage.total)}` +
-                      ` · 组别「${d.lexiconGroup}」共 ${(d.groupTags || []).length} 类`,
-                  ),
-                  h(
-                    'div',
-                    null,
-                    `快问快答能选：${d.categories && d.categories.length ? d.categories.join(' / ') : '（无 —— 库里没有可用的分类）'}`,
-                  ),
-                  d.enabled === false
-                    ? h(
-                        'div',
-                        { style: { color: 'var(--dsw-alias-state-warn-primary)' } },
-                        '⚠️ 表情系统总开关是关闭的 —— 下面三个动作仍可手动执行，但机器人不会自动发表情',
-                      )
-                    : null,
-                ),
+                // 账号切换
+                renderSwitcher(),
 
-                // 视觉能力
+                // 当前账号概览
+                renderCurrent(),
+
+                // 视觉能力（全局）
                 d.vision
                   ? h(
                       'div',
@@ -1655,7 +1770,6 @@ window.__ModuleLoader__.load({
                           ? `✅ 视觉可用（${(d.vision.model || {}).provider} / ${(d.vision.model || {}).model}）`
                           : `⚠️ 视觉不可用：${d.vision.reason}`,
                       ),
-                      // 探测失败时给手动覆盖（自定义 provider 未必填 inputModalities）
                       !visionReady && d.vision.code === 'probe-failed'
                         ? h(
                             'label',
@@ -1680,21 +1794,34 @@ window.__ModuleLoader__.load({
                     )
                   : null,
 
+                d.enabled === false
+                  ? h(
+                      'div',
+                      { style: { ...S.hint, fontSize: '11px', color: 'var(--dsw-alias-state-warn-primary)' } },
+                      '⚠️ 表情系统总开关是关闭的 —— 下面三个动作仍可手动执行，但机器人不会自动发表情',
+                    )
+                  : null,
+
                 // 三个动作
                 h(
                   'div',
                   { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
 
+                  // 同步：多账号时可选「全部」
                   h(
                     'button',
                     {
                       type: 'button',
                       'data-testid': `${testid}-sync`,
                       style: busy ? { ...S.button, opacity: 0.5 } : S.button,
-                      disabled: !!busy,
-                      onClick: () => run('sync'),
+                      disabled: !!busy || accounts.length === 0,
+                      onClick: () => run('sync', multi ? '' : current && current.account),
                     },
-                    busy === 'sync' ? '同步中…' : '同步表情',
+                    busy === 'sync'
+                      ? '同步中…'
+                      : multi
+                        ? '同步全部账号'
+                        : '同步表情',
                   ),
                   h(
                     'button',
@@ -1702,14 +1829,18 @@ window.__ModuleLoader__.load({
                       type: 'button',
                       'data-testid': `${testid}-retag`,
                       style: { ...S.ghost },
-                      disabled: !!busy,
-                      onClick: () => run('retag'),
+                      disabled: !!busy || accounts.length === 0,
+                      onClick: () => run('retag', multi ? '' : current && current.account),
                     },
-                    busy === 'retag' ? '重建中…' : '重建分类',
+                    busy === 'retag'
+                      ? '重建中…'
+                      : multi
+                        ? '重建全部分类'
+                        : '重建分类',
                   ),
 
-                  // 重建描述：**只在视觉可用时出现**（没视觉就别想了）
-                  canRedesc
+                  // 重建描述：只在视觉可用时出现，且**只针对当前账号**
+                  canRedesc && current
                     ? h(
                         'span',
                         { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
@@ -1731,7 +1862,7 @@ window.__ModuleLoader__.load({
                             checked: ack,
                             onChange: (e) => setAck(e.target.checked),
                           }),
-                          '我确认（约 30~60 秒，按图计费）',
+                          `我确认只处理 ${current.account}（约 30~60 秒，按图计费）`,
                         ),
                         h(
                           'button',
@@ -1743,7 +1874,7 @@ window.__ModuleLoader__.load({
                                 ? S.button
                                 : { ...S.button, opacity: 0.45, cursor: 'not-allowed' },
                             disabled: !ack || !!busy,
-                            onClick: () => run('redesc'),
+                            onClick: () => run('redesc', current.account),
                           },
                           busy === 'redesc' ? '重建中…' : '重建描述',
                         ),
@@ -1758,8 +1889,36 @@ window.__ModuleLoader__.load({
                 h(
                   'div',
                   { style: { ...S.hint, fontSize: '11px' } },
-                  '「重建分类」只改 tags、不动正文，毫秒级；「重建描述」会调视觉模型，只覆盖自动生成的，人工标注永不覆盖。',
+                  '「重建分类」只改 tags、不动正文，毫秒级；「重建描述」调视觉模型，只覆盖自动生成的，人工标注永不覆盖。',
                 ),
+
+                // 全账号摘要：多账号时一眼看全，不用逐个点
+                multi
+                  ? h(
+                      'div',
+                      {
+                        'data-testid': `${testid}-all`,
+                        style: {
+                          ...S.hint,
+                          fontSize: '11px',
+                          lineHeight: '1.8',
+                          borderTop: '1px solid var(--dsw-alias-border-l3)',
+                          paddingTop: '8px',
+                        },
+                      },
+                      h('div', { style: { fontWeight: 600 } }, '全部账号'),
+                      accounts.map((a) =>
+                        h(
+                          'div',
+                          { key: a.account },
+                          a.error
+                            ? `${a.account} —— 读库失败：${a.error}`
+                            : `${a.account}：${fmt(a.total)} 张，已分类 ${fmt(a.coverage && a.coverage.tagged)}，` +
+                              `可选分类 ${a.categories && a.categories.length ? a.categories.join('/') : '无'}`,
+                        ),
+                      ),
+                    )
+                  : null,
               ),
 
         msg
@@ -1780,6 +1939,7 @@ window.__ModuleLoader__.load({
           : null,
       );
     }
+
 
     function QQBridgeConfigForm() {
       const { loading, data, error } = useConfigData();
@@ -1888,8 +2048,13 @@ window.__ModuleLoader__.load({
             )
           : null,
 
-        // 配置写在 patch 文件里时，界面改不动（DSH 硬约束：patch 优先级最高）。
-        // 提前说清楚，别让用户改了半天点保存才失败。
+        // 配置文件位置。
+        //
+        // ⚠️ 2026-11-25 改：原来这里写「DSH 里 patch 优先级最高，界面保存会被拒绝」。
+        // 那是把配置写在 profile patch 里时的结论。现在 entry 由 settings 管，
+        // **界面能改、也能保存**（已真机验证：POST 返回 ok=true）。
+        // 再那么写就是误导 —— 用户会以为改不了、直接去手抠 yml。
+        // 所以现在只说「改动落在哪」，两种情况都不会骗人。
         data?.patchPath
           ? h(
               'div',
@@ -1904,11 +2069,11 @@ window.__ModuleLoader__.load({
                   color: 'var(--dsw-alias-label-secondary)',
                 },
               },
-              h('div', { style: { fontWeight: 600, marginBottom: '2px' } }, '配置写在 patch 文件里'),
+              h('div', { style: { fontWeight: 600, marginBottom: '2px' } }, '配置文件位置'),
               h(
                 'div',
                 null,
-                'DSH 里 patch 的优先级最高，界面保存会被拒绝。要改请编辑下面这个文件，然后重启 DSH：',
+                '这里的改动用 DSH settings 保存，会写进下面这个文件。也可以手工编辑它（改完需重启 DSH）：',
               ),
               h(
                 'div',

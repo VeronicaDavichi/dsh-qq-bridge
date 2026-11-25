@@ -1,77 +1,94 @@
-feat(007): 表情维护 Phase 5 完成 —— 真机 16 张全部标注成功
+feat(007): 表情维护支持多账号 + 修掉「保存会被拒绝」的误导提示
 
-Phase 5 的 8 个任务全部完成。表情系统整条链路在 qqtest profile 上
-用真实 QQ 账号 + 真实视觉模型跑通了。
+主人 2026-11-25 问「有多个账户的时候表情描述长什么样？」
+—— 一查发现多账号下**根本没法用**。
 
-## 新增 src/sticker-adapter.js（真实服务包装层）
+## 挖出的真缺陷
 
-分工：sticker-db 纯数据、sticker-describe 纯流程（可 mock）、
-这个文件把真实服务包成 describe 需要的那几个 deps。
+`findBot(qq)` 在不传 qq 时取 `bots[0]`：
+  const bot = want ? bots.find(...) : bots[0];
 
-- makeDownloader：SSRF 防护 + 大小上限 + 超时
-  · 拦截必须在发请求**之前**（有测试断言 fetch 一次都没被调）
-  · Content-Length 先挡一道，再流式读边读边统计（防 CL 撒谎/缺失）
-  · 默认 8MB 上限、15s 超时
-- makeImageSaver：包 attachments.saveImage
-- makeDescriber：包 llm.stream，消息里 { type:'image', attachment } + 文本
-- fetchStickerList：OneBot 动作 fetch_custom_face_detail
-  · data 不是数组时抛错 —— **绝不拿空数组去清库**
-  · complete = data.length < count（拿满了就不能认为其他已删）
+所以：
+- status 永远只显示第一个账号的表情库
+- sync / retag / redesc 全都作用在第一个账号上
+- 第二个及以后的账号**完全没法管**
 
-Test: test/sticker-adapter.test.mjs 31 passed
+## 后端改动
 
-## 路由 GET/POST /qq-bridge/sticker
+1. **status 返回多账号结构**（字段语义也整理了）
+   {
+     ok, enabled, lexiconGroup, groupTags,   ← 全局（sticker 是全局配置组）
+     vision: { ready, code, reason, model },  ← 全局
+     accounts: [                              ← 每账号一份，库按账号隔离
+       { account, nickname, connected, total, source, coverage, categories },
+       ...
+     ]
+   }
+   · 单个账号读库失败时该条带 error，不影响其他账号
+   · 一个账号都没有时 accounts=[]（UI 据此提示「去配置账号」）
+   · vision 探测失败也不影响返回结构
 
-一条 exact 路由 + body.op，四个动作：
-  status  概览（含视觉探测结果，UI 据此决定按钮显隐）
-  sync    秒级
-  retag   毫秒级
-  redesc  30~60s
+2. **sync / retag 支持批量**：不传 account = 全部账号
+   返回 { ok, results: [{account, ok, ...}], totals, ...单账号时平铺 }
+   · 一个账号失败不影响其他账号
+   · 单账号时把数值平铺到顶层，兼容旧调用
 
-Test: web-routes +6 passed
+3. **redesc 必须指定单个账号**（targetBots 的 requireOne）
+   理由：按图计费、一张 1 秒多。多账号时不允许「不小心批量跑了」，
+   直接报错「这个动作太贵，必须明确指定一个账号（不能批量跑）」。
 
-## UI: StickerPanel
+4. 删掉没人调用的 findBot，换成 targetBots（找不到账号时报错并列出可用账号，
+   不再静默回落到第一个）。
 
-- 概览：总数 / 自动·人工·未标 / 已分类比例 / 组别 / 快问快答可选分类
-- 视觉能力行：可用就显示 ✅ + 模型名；不可用显示原因
-- 探测失败时给「我的模型能看图」手动覆盖开关
-- **「重建描述」只在视觉可用时出现**（没视觉就别想了）
-- 重建描述前要勾「我确认（约 30~60 秒，按图计费）」
-- 表情系统总开关关闭时给黄色警告（动作仍可手动跑）
-- 整个区块只在「显示全部」时渲染（运维动作，不占必配视图）
+## UI 改动（StickerPanel 重写）
 
-Test: client +7 passed
+- 顶部账号切换器（chip 风格）：`2751722562（阿图）· 16 张`
+  · **只有一个账号时完全不显示**
+  · 切换时清空上一条操作结果与确认勾选
+- 当前账号概览：张数 + WS 状态 + 标注分布 + 分类覆盖 + 可选分类
+  · WS 未连接时提示「同步会失败」
+- 视觉能力行（全局）
+- 三个动作：
+  · 多账号时按钮文案变「同步全部账号」「重建全部分类」
+  · 重建描述的确认文案变成「我确认只处理 <QQ>（约 30~60 秒，按图计费）」
+- 底部「全部账号」摘要：多账号时每账号一行，一眼看全不用逐个点
+- 账号读库失败单独报错，不让整页空白
 
-## 挖出并修掉的真 bug
+## 顺带修：一条会误导人的文案
 
-快问快答里 `stickerCategoriesFor(account.qq)` **没传 deps**，
-所以永远拿到 []，提示词里从来没有表情选项 —— 这个能力从来没生效过。
-现在接入真实 db 与组别。
+配置页顶部原来写着：
+  「配置写在 patch 文件里 / DSH 里 patch 的优先级最高，界面保存会被拒绝」
 
-## 真机实测（qqtest profile，真实账号 2751722562）
+那是**把配置写在 profile patch 里时**的结论。现在 entry 由 settings 管、
+界面能改也能存（已真机验证 POST ok=true）—— 再这么写就是骗人，
+用户会以为改不了、跑去手抠 yml。
 
-① GET /qq-bridge/sticker
-   ok=true 视觉 ready=true 模型 hongwang/deepseek-flash
+改成中性说法：
+  「配置文件位置 / 这里的改动用 DSH settings 保存，会写进下面这个文件。
+    也可以手工编辑它（改完需重启 DSH）」
 
-② POST { op:'sync' }
-   新增 16 更新 0 移除 0，complete=true
-   —— 跟 spec 005 记录的「16 个收藏表情」完全对上
+两种情况都不会误导。测试里加了一条断言：**渲染文案里不许再出现
+「界面保存会被拒绝」**（注释里保留历史说明是允许的，所以断言会先剥掉注释）。
 
-③ POST { op:'retag' }  → 75ms，0 变化
-   （预期：note 都为空，没有关键词可命中）
+## 真机验证（多账号渲染）
 
-④ POST { op:'redesc' } → **22 秒，16/16 全部成功，0 失败**
-   模型生成的场景描述质量很高，例如：
-     「朋友发了很离谱或很搞笑的话时用来表达无语又觉得好笑」→ 乐+麻
-     「朋友提出离谱要求时用它装傻卖萌表示无辜」→ 麻+装死
-     「群里有人开始吹牛时发这张图表示懒得理你」→ 未分类
+临时加一个假账号 1234567890 做了实测（截完图已删除，db 里 16 条记录也清了）：
 
-⑤ 再 POST { op:'retag' } → 已分类 9/16，可选分类「乐 / 麻 / 装死」
+  GET /qq-bridge/sticker → accounts=2
+    2751722562（阿图）    connected=true  16 张  已分类 9/16  可选 乐/麻/装死
+    1234567890（测试小号） connected=true  16 张  已分类 0/16  可选 无
 
-## 已知限制（记在 tasks.md 里）
+  POST { op:'sync' }（不传 account = 全部）
+    results=2
+    2751722562: added=0  total=16
+    1234567890: added=16 total=16
+    totals: {added:16, updated:0, removed:0}
 
-16 张里 7 张没归上类。这是**词表覆盖**问题：
-那些描述里「调侃 / 嫌弃 / 围观 / 吹牛」之类的词不在 abstract 组别的
-关键词表里。可选做法：换 emotion 组别，或往词表里补词。
+  UI：两张截图存 docs/shots/
+    sticker-multi-account.png    选中账号 1（有描述、已分类）
+    sticker-multi-account-2.png  切到账号 2（未标注、无可选分类）
 
-全量测试 718 → 762 passed / 0 failed
+截图时踩了个坑：系统 DPR=1.1，element.screenshot() 会把底部约 30px 裁掉
+（元素 368px 高，图只有 335px）。改用 page.screenshot({clip}) 多留 40px 余量才对。
+
+全量测试 762 → 771 passed / 0 failed

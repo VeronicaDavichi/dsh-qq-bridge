@@ -1102,191 +1102,283 @@ export function apply(ctx, rawConfig) {
     return stickerDb.db;
   };
 
-  /** 找一个账号的 bot（顺便校验 QQ） */
-  const findBot = (qq) => {
-    const want = String(qq ?? '').trim();
-    const bot = want ? bots.find((b) => String(b.account.qq) === want) : bots[0];
-    if (!bot) {
-      throw new Error(
-        bots.length === 0 ? '还没有配置账号，先去配置页填一个' : `找不到账号「${want}」`,
-      );
-    }
-    return bot;
-  };
-
-  /** 表情库概览（给 UI 显示「多少张 / 多少已标注 / 库里有哪些分类」） */
-  const stickerStatus = async (qq) => {
-    try {
-      const bot = findBot(qq);
-      const db = await getStickerDb();
-      const { listStickers, noteSourceStats, countStickers } = await import('./src/sticker-db.js');
-      const { coverage, tagsOfGroup } = await import('./src/sticker-lexicon.js');
-      const rows = listStickers(db, bot.account.qq);
-      const groupId = String(config.sticker?.lexiconGroup ?? 'abstract');
-
-      // 视觉能力也一起给 —— UI 据此决定「重建描述」要不要显示，
-      // 免得用户点了才发现不支持（那就是「没视觉就别想了」的反面）
-      let probe = null;
-      try {
-        const { probeVision } = await import('./src/vision.js');
-        probe = await probeVision({ ctx, config });
-      } catch (e) {
-        probe = { ready: false, code: 'probe-failed', reason: String(e?.message ?? e) };
-      }
-
-      return {
-        ok: true,
-        account: String(bot.account.qq),
-        enabled: config.sticker?.enabled === true,
-        total: countStickers(db, bot.account.qq),
-        source: noteSourceStats(db, bot.account.qq),
-        coverage: coverage(rows),
+  /**
+   * 单账号的表情概览。
+   *
+   * ⚠️ 2026-11-25 抽出：原来 status 只取 bots[0]，多账号时
+   * 用户只能看到第一个账号的表情库，其它账号完全没法管。
+   */
+  const stickerOverviewFor = async (bot, db) => {
+    const { listStickers, noteSourceStats, countStickers } = await import('./src/sticker-db.js');
+    const { coverage } = await import('./src/sticker-lexicon.js');
+    const acc = String(bot.account.qq);
+    const groupId = String(config.sticker?.lexiconGroup ?? 'abstract');
+    const rows = listStickers(db, acc);
+    return {
+      account: acc,
+      nickname: String(bot.account.nickname ?? ''),
+      connected: Boolean(bot.transport?.connected),
+      total: countStickers(db, acc),
+      source: noteSourceStats(db, acc),
+      coverage: coverage(rows),
+      categories: await stickerCategoriesFor(acc, {
+        listStickers: async (a) => listStickers(db, a),
         lexiconGroup: groupId,
-        groupTags: tagsOfGroup(groupId),
-        // 快问快答真正能选的分类（= 组别里有、且库里有图的）
-        categories: await stickerCategoriesFor(bot.account.qq, {
-          listStickers: async (acc) => listStickers(db, acc),
-          lexiconGroup: groupId,
-        }),
-        vision: probe
-          ? { ready: probe.ready, code: probe.code, reason: probe.reason, model: probe.target }
-          : null,
-      };
-    } catch (e) {
-      return { ok: false, error: String(e?.message ?? e) };
-    }
+      }),
+    };
   };
 
-  /** op=sync：拉 QQ 收藏表情，增量合并 */
-  const stickerSync = async (qq) => {
+  /**
+   * 表情库概览（**多账号**：每个账号一份，单个失败不影响其他）。
+   *
+   * vision / lexiconGroup 是全局的（sticker 是全局配置组），提到顶层；
+   * 库数据按账号隔离，放 accounts[]。
+   */
+  const stickerStatus = async () => {
+    const groupId = String(config.sticker?.lexiconGroup ?? 'abstract');
+    const { tagsOfGroup } = await import('./src/sticker-lexicon.js');
+
+    // 视觉能力是全局的，先探（UI 据此决定「重建描述」要不要显示）
+    let probe = null;
     try {
-      const bot = findBot(qq);
-      const db = await getStickerDb();
-      const { fetchStickerList } = await import('./src/sticker-adapter.js');
-      const { syncStickers, countStickers } = await import('./src/sticker-db.js');
-
-      const list = await fetchStickerList(bot.transport, 500);
-      const r = syncStickers(db, bot.account.qq, list.items, { complete: list.complete });
-      log(
-        `[sticker] 同步完成：新增 ${r.added} / 更新 ${r.updated} / 移除 ${r.removed}，共 ${r.total} 张` +
-          `（${list.complete ? '完整快照' : '部分结果，未删任何记录'}）`,
-      );
-      return {
-        ok: true,
-        ...r,
-        complete: list.complete,
-        // 部分快照时提醒用户「可能还有更多」
-        ...(list.complete ? {} : { warn: '拿到的条数达到了上限，本次未删除任何记录（可能还有更多表情没拉到）' }),
-      };
-    } catch (e) {
-      return { ok: false, error: String(e?.message ?? e) };
-    }
-  };
-
-  /** op=retag：本地词典重算分类（毫秒级） */
-  const stickerRetag = async (qq) => {
-    try {
-      const bot = findBot(qq);
-      const db = await getStickerDb();
-      const { retagStickers } = await import('./src/sticker-db.js');
-      const { deriveTagsFromNote, getLexiconGroup } = await import('./src/sticker-lexicon.js');
-
-      const groupId = String(config.sticker?.lexiconGroup ?? 'abstract');
-      const group = getLexiconGroup(groupId);
-      const r = retagStickers(db, bot.account.qq, (note) =>
-        deriveTagsFromNote(note, group.tags),
-      );
-      log(
-        `[sticker] 重建分类完成：${r.total} 张里 ${r.changed} 张有变化` +
-          `（组别 ${group.name}，耗时毫秒级）`,
-      );
-      return { ok: true, ...r, lexiconGroup: groupId, groupName: group.name };
-    } catch (e) {
-      return { ok: false, error: String(e?.message ?? e) };
-    }
-  };
-
-  /** op=redesc：调视觉模型重算 note（慢，且只在有视觉能力时可用） */
-  const stickerRedesc = async (qq, { force = false } = {}) => {
-    try {
-      const bot = findBot(qq);
-      const db = await getStickerDb();
       const { probeVision } = await import('./src/vision.js');
-      const { makeDownloader, makeImageSaver, makeDescriber } = await import(
-        './src/sticker-adapter.js'
-      );
-      const { redecorateStickers } = await import('./src/sticker-describe.js');
-      const { deriveTagsFromNote, getLexiconGroup } = await import('./src/sticker-lexicon.js');
-
-      // ① 探测：模型能看图 + attachments 可用（缺一不可）
-      const probe = await probeVision({ ctx, config, force });
-      if (!probe.ready) {
-        return {
-          ok: false,
-          code: probe.code,
-          error: probe.reason,
-          // 把探测详情给前端，UI 据此决定要不要显示「手动覆盖」
-          probe,
-        };
-      }
-
-      const attachments = ctx.get('attachments');
-      const llm = ctx.get('llm');
-      const groupId = String(config.sticker?.lexiconGroup ?? 'abstract');
-      const group = getLexiconGroup(groupId);
-
-      const r = await redecorateStickers({
-        db,
-        account: bot.account.qq,
-        deps: {
-          download: makeDownloader({}),
-          saveImage: makeImageSaver(attachments),
-          describe: makeDescriber({
-            llm,
-            provider: probe.target.provider,
-            model: probe.target.model,
-          }),
-          deriveTagsFromNote: (note) => deriveTagsFromNote(note, group.tags),
-        },
-        onProgress: (done, total, id) => {
-          // 只在首尾和每 5 张打一条，别把日志刷满
-          if (done === 1 || done === total || done % 5 === 0) {
-            log(`[sticker] 重建描述 ${done}/${total}…`);
-          }
-        },
-      });
-
-      log(
-        `[sticker] 重建描述完成：成功 ${r.done} / 跳过 ${r.skipped} / 失败 ${r.failed}，` +
-          `耗时 ${Math.round(r.ms / 1000)}s`,
-      );
-      const summary = {
-        ok: true,
-        ...r,
-        probeCode: probe.code,
-        model: `${probe.target.provider} / ${probe.target.model}`,
-      };
-      // 有失败项时把前几条原因带上（全部 16 张都失败时也不至于刷屏）
-      if (r.errors.length) summary.errors = r.errors.slice(0, 5);
-      return summary;
+      probe = await probeVision({ ctx, config });
     } catch (e) {
-      return { ok: false, error: String(e?.message ?? e) };
+      probe = { ready: false, code: 'probe-failed', reason: String(e?.message ?? e), target: {} };
     }
+
+    const base = {
+      ok: true,
+      enabled: config.sticker?.enabled === true,
+      lexiconGroup: groupId,
+      groupTags: tagsOfGroup(groupId),
+      vision: {
+        ready: probe?.ready === true,
+        code: probe?.code ?? 'probe-failed',
+        reason: probe?.reason ?? '',
+        model: probe?.target ?? null,
+      },
+    };
+
+    // 一个账号都没有 —— 仍然返回可用的结构，UI 显示「去配置账号」
+    if (bots.length === 0) return { ...base, accounts: [] };
+
+    let db;
+    try {
+      db = await getStickerDb();
+    } catch (e) {
+      return { ...base, accounts: [], error: `表情库打不开：${e?.message ?? e}` };
+    }
+
+    const accounts = [];
+    for (const bot of bots) {
+      try {
+        accounts.push(await stickerOverviewFor(bot, db));
+      } catch (e) {
+        // 单个账号读失败（库损坏 / 权限）不该让整页空白
+        accounts.push({
+          account: String(bot.account.qq),
+          nickname: String(bot.account.nickname ?? ''),
+          connected: Boolean(bot.transport?.connected),
+          error: String(e?.message ?? e),
+        });
+      }
+    }
+    return { ...base, accounts };
   };
 
-  /** 统一入口：POST /qq-bridge/sticker */
+
+
+  /**
+   * 哪些账号要处理。
+   *
+   * - 传了 account → 只处理它（找不到就报错，不静默回落到第一个）
+   * - 没传 → **全部账号**（sync/retag 便宜，批量才有用）
+   *
+   * ⚠️ 2026-11-25 改：原来没传时取 bots[0]，多账号场景下等于
+   * 「点同步永远只同步第一个账号，其它账号没人管」。
+   *
+   * @param {string} qq
+   * @param {{requireOne?: boolean}} [opts] requireOne=true 时不允许批量（redesc 太贵）
+   * @returns {Array<object>}
+   */
+  const targetBots = (qq, opts = {}) => {
+    const want = String(qq ?? '').trim();
+    if (bots.length === 0) {
+      throw new Error('还没有配置账号，先去配置页填一个');
+    }
+    if (want) {
+      const bot = bots.find((b) => String(b.account.qq) === want);
+      if (!bot) {
+        throw new Error(`找不到账号「${want}」（当前有 ${bots.map((b) => b.account.qq).join(', ')}）`);
+      }
+      return [bot];
+    }
+    if (opts.requireOne && bots.length > 1) {
+      throw new Error('这个动作太贵，必须明确指定一个账号（不能批量跑）');
+    }
+    return bots;
+  };
+
+  /** op=sync：拉 QQ 收藏表情，增量合并（支持批量） */
+  const stickerSync = async (qq) => {
+    const targets = targetBots(qq);
+    const db = await getStickerDb();
+    const { fetchStickerList } = await import('./src/sticker-adapter.js');
+    const { syncStickers } = await import('./src/sticker-db.js');
+
+    const results = [];
+    for (const bot of targets) {
+      const acc = String(bot.account.qq);
+      try {
+        const list = await fetchStickerList(bot.transport, 500);
+        const r = syncStickers(db, acc, list.items, { complete: list.complete });
+        log(
+          `[sticker] ${acc} 同步完成：新增 ${r.added} / 更新 ${r.updated} / 移除 ${r.removed}，共 ${r.total} 张` +
+            `（${list.complete ? '完整快照' : '部分结果，未删任何记录'}）`,
+        );
+        results.push({
+          account: acc,
+          ok: true,
+          ...r,
+          complete: list.complete,
+          ...(list.complete
+            ? {}
+            : { warn: '拿到的条数达到上限，本次未删除任何记录（可能还有更多表情没拉到）' }),
+        });
+      } catch (e) {
+        // 一个账号失败不该让其它账号的同步也失败
+        log(`[sticker] ${acc} 同步失败：${e?.message ?? e}`);
+        results.push({ account: acc, ok: false, error: String(e?.message ?? e) });
+      }
+    }
+
+    const totals = results.reduce(
+      (a, r) => ({
+        added: a.added + (r.added ?? 0),
+        updated: a.updated + (r.updated ?? 0),
+        removed: a.removed + (r.removed ?? 0),
+      }),
+      { added: 0, updated: 0, removed: 0 },
+    );
+    // 单账号时把数值平铺到顶层（兼容只关心一个账号的调用方 / 旧 UI）
+    const flat = results.length === 1 && results[0].ok ? results[0] : {};
+    return { ok: results.every((r) => r.ok), results, totals, ...flat };
+  };
+
+  /** op=retag：本地词典重算分类（毫秒级，支持批量） */
+  const stickerRetag = async (qq) => {
+    const targets = targetBots(qq);
+    const db = await getStickerDb();
+    const { retagStickers } = await import('./src/sticker-db.js');
+    const { deriveTagsFromNote, getLexiconGroup } = await import('./src/sticker-lexicon.js');
+
+    const groupId = String(config.sticker?.lexiconGroup ?? 'abstract');
+    const group = getLexiconGroup(groupId);
+    const derive = (note) => deriveTagsFromNote(note, group.tags);
+
+    const results = [];
+    for (const bot of targets) {
+      const acc = String(bot.account.qq);
+      try {
+        const r = retagStickers(db, acc, derive);
+        log(`[sticker] ${acc} 重建分类：${r.total} 张里 ${r.changed} 张有变化（组别 ${group.name}）`);
+        results.push({ account: acc, ok: true, ...r });
+      } catch (e) {
+        log(`[sticker] ${acc} 重建分类失败：${e?.message ?? e}`);
+        results.push({ account: acc, ok: false, error: String(e?.message ?? e) });
+      }
+    }
+    const flat = results.length === 1 && results[0].ok ? results[0] : {};
+    return {
+      ok: results.every((r) => r.ok),
+      results,
+      lexiconGroup: groupId,
+      groupName: group.name,
+      ...flat,
+    };
+  };
+
+  /** op=redesc：调视觉模型重算 note（慢且贵，**必须指定单个账号**） */
+  const stickerRedesc = async (qq, { force = false } = {}) => {
+    // 这个动作按图计费、一张要 1 秒多 —— 多账号时不允许「不小心批量跑了」
+    const targets = targetBots(qq, { requireOne: true });
+    const bot = targets[0];
+    const acc = String(bot.account.qq);
+
+    const db = await getStickerDb();
+    const { probeVision } = await import('./src/vision.js');
+    const { makeDownloader, makeImageSaver, makeDescriber } = await import('./src/sticker-adapter.js');
+    const { redecorateStickers } = await import('./src/sticker-describe.js');
+    const { deriveTagsFromNote, getLexiconGroup } = await import('./src/sticker-lexicon.js');
+
+    // ① 探测：模型能看图 + attachments 可用（缺一不可）
+    const probe = await probeVision({ ctx, config, force });
+    if (!probe.ready) {
+      return { ok: false, account: acc, code: probe.code, error: probe.reason, probe };
+    }
+
+    const attachments = ctx.get('attachments');
+    const llm = ctx.get('llm');
+    const groupId = String(config.sticker?.lexiconGroup ?? 'abstract');
+    const group = getLexiconGroup(groupId);
+
+    const r = await redecorateStickers({
+      db,
+      account: acc,
+      deps: {
+        download: makeDownloader({}),
+        saveImage: makeImageSaver(attachments),
+        describe: makeDescriber({
+          llm,
+          provider: probe.target.provider,
+          model: probe.target.model,
+        }),
+        deriveTagsFromNote: (note) => deriveTagsFromNote(note, group.tags),
+      },
+      onProgress: (done, total) => {
+        if (done === 1 || done === total || done % 5 === 0) {
+          log(`[sticker] ${acc} 重建描述 ${done}/${total}…`);
+        }
+      },
+    });
+
+    log(
+      `[sticker] ${acc} 重建描述完成：成功 ${r.done} / 跳过 ${r.skipped} / 失败 ${r.failed}，` +
+        `耗时 ${Math.round(r.ms / 1000)}s`,
+    );
+    const summary = {
+      ok: true,
+      account: acc,
+      ...r,
+      probeCode: probe.code,
+      model: `${probe.target.provider} / ${probe.target.model}`,
+    };
+    if (r.errors.length) summary.errors = r.errors.slice(0, 5);
+    return summary;
+  };
+
+  /** 统一入口：GET/POST /qq-bridge/sticker */
   const stickerAction = async (body) => {
     const op = String(body?.op ?? '').trim();
     const qq = String(body?.account ?? '').trim();
-    if (op === 'status') return stickerStatus(qq);
-    if (op === 'sync') return stickerSync(qq);
-    if (op === 'retag') return stickerRetag(qq);
-    if (op === 'redesc') return stickerRedesc(qq, { force: body?.force === true });
-    return { ok: false, error: `未知操作「${op}」（只支持 status / sync / retag / redesc）` };
+    try {
+      if (op === 'status') return await stickerStatus();
+      if (op === 'sync') return await stickerSync(qq);
+      if (op === 'retag') return await stickerRetag(qq);
+      if (op === 'redesc') return await stickerRedesc(qq, { force: body?.force === true });
+      return { ok: false, error: `未知操作「${op}」（只支持 status / sync / retag / redesc）` };
+    } catch (e) {
+      // 参数类错误（没账号 / 找不到账号 / 不支持批量）在这里统一翻成 ok:false
+      return { ok: false, error: String(e?.message ?? e) };
+    }
   };
 
+
+
   /** GET /qq-bridge/config → 表单字段 + 当前值 + revision */
-  const readConfig = async () => {    const settings = ctx.get('settings');
+  const readConfig = async () => {
+    const settings = ctx.get('settings');
     if (!settings) return { ok: false, error: 'settings 服务还没就绪，稍后重试' };
     try {
       const mine = findSettingsEntry(settings);
