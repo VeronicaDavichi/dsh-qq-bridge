@@ -153,6 +153,48 @@
 
 **Priority**: P1 · **依赖**: [009 故障可见性](../009-fault-visibility/README.md)
 
+### REQ-8: 调试视图（每轮真实 prompt 与返回）
+
+**User Story**: As a 主人, I want 看到每轮到底给模型喂了什么、它吐了什么、调了哪些工具, so that 机器人答得怪时我能定位是提示词问题还是模型问题。
+
+> 2026-11-25 新增。设计见 [design-debug.md](./design-debug.md)。
+
+**Acceptance Criteria**:
+1. GIVEN 一个 QQ 会话 WHEN 打开「QQ 配置」THEN SHALL 有「配置」与「调试」两栏，默认停在「配置」
+2. GIVEN 调试栏 WHEN 有记录 THEN SHALL 按时间倒序列出每轮，每行显示轮次/步、模型、角色序列、工具名、finish 原因、token 数、耗时
+3. GIVEN 点击某一行 WHEN 展开 THEN SHALL 显示该轮**真实**的 `system` / `messages`（按角色分色）/ 模型返回 / 工具调用参数
+4. GIVEN 某轮发生了工具调用 WHEN 看该行 THEN SHALL 用明显标记区分「模型返回文本」与「工具调用过程」，并显示工具名与参数
+5. GIVEN `finish.reason` 是 `tool-calls` / `max-tokens` / `error` WHEN 看该行 THEN SHALL 分别标出（不是一律显示「完成」）
+6. GIVEN 记录来自别的会话 WHEN 看列表 THEN SHALL NOT 混入（按 `sessionId` 过滤）
+
+**Priority**: P1 · **依赖**: 无
+
+**交互控件清单**：
+
+| 控件 | data-testid | 触发行为 | 副作用（可观察） |
+|---|---|---|---|
+| 栏切换·配置 | `tab-config` | 切到配置栏 | 表单出现，调试列表消失 |
+| 栏切换·调试 | `tab-debug` | 切到调试栏 | 列表出现 |
+| 记录行 | `llm-call-row` | 展开/收起 | 详情区出现，含 system/messages/返回 |
+| 刷新 | `btn-debug-refresh` | 重新拉列表 | 列表更新 |
+| 清空本会话记录 | `btn-debug-clear` | 删除该会话全部记录 | 列表变空（需二次确认） |
+| 级别选择 | `select-debug-level` | 改 `debugLevel` | 影响后续轮次是否落库 |
+
+### REQ-9: 调试级别四档（会话级，落库按粒度）
+
+**User Story**: As a 主人, I want 按需选择记录多细, so that 平时不占地方、排查时能拿到全文。
+
+**Acceptance Criteria**:
+1. GIVEN 会话配置表单 WHEN 渲染 THEN SHALL 有 `debugLevel` 选择，取值 `off` / `info` / `debug` / `trace`，默认 `off`
+2. GIVEN `off` WHEN 发生 LLM 调用 THEN SHALL NOT 记录任何行，且 SHALL NOT 对流做包装（零开销）
+3. GIVEN `info` WHEN 记录 THEN SHALL 只有结构（角色序列/工具名/finish 原因/token），SHALL NOT 含任何原文
+4. GIVEN `debug` WHEN 记录 THEN SHALL 含摘要：`system` 存哈希+长度，`messages` 与返回截断到 500 字符
+5. GIVEN `trace` WHEN 记录 THEN SHALL 含 `system` 全文、`messages` 全文、返回全文、工具参数全文
+6. GIVEN 任意级别 WHEN 写库失败 THEN SHALL 只记日志，SHALL NOT 影响该轮 LLM 调用
+7. GIVEN `trace` 且单会话累计 payload 超 50MB WHEN 记录 THEN SHALL 自动降到 `debug` 并在调试栏顶部提示
+
+**Priority**: P1
+
 ## Non-Functional Requirements
 
 - WHEN 打开配置视图 THEN 首屏 SHALL 在 500ms 内完成渲染（本地 SQLite 读取，不联网）
@@ -162,8 +204,10 @@
 
 ## Success Criteria
 
-- [ ] 所有 Acceptance Criteria 通过
-- [ ] `npm test` 全绿（含 `test/session-config.test.mjs`）
+- [ ] 所有 Acceptance Criteria 通过（REQ-1 ~ REQ-9）
+- [ ] `npm test` 全绿（含 `test/session-config.test.mjs`、`test/llm-tap.test.mjs`）
 - [ ] `./harness/verify-e2e.sh session-config headless` 跑绿
+- [ ] `./harness/verify-e2e.sh session-debug headless` 跑绿
 - [ ] 非 QQ 会话里确认没有「QQ 配置」入口（负向断言）
 - [ ] 真机：改会话 probability 后下一条群消息立刻唤醒
+- [ ] 真机：调试栏能看到一轮带工具调用的 system/messages/返回/工具参数

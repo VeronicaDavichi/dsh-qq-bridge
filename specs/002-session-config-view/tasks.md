@@ -175,6 +175,52 @@
     同时把「改之前 `/status`」「改之后 `/status`」「群消息与回复的时间戳」三条证据贴进记录
   - Refs: REQ-3
 
+## Phase 7: 调试视图（2026-11-25 新增）
+
+> 设计见 [design-debug.md](./design-debug.md)。依赖 Phase 1（`debugLevel` 字段）与 Phase 3（两栏 UI 骨架）。
+
+- [ ] **Task 7.1** `src/llm-tap.js` —— `llm/stream` 旁路捕获器
+  - `ctx.on('llm/stream', (options, next) => ...)`，waterfall 形态
+  - `off` 级别**直接 `return next()`**，不做包装
+  - 其他级别包装流：逐 chunk 原样 `yield`，边收边攒，`finish` 时落库
+  - **三条硬要求**：原样透传 / 记录失败只记日志不影响调用 / 不缓冲整条流
+  - Test: `test/llm-tap.test.mjs` —— 用假流断言（a）chunk 序列完全一致
+    （b）写库抛错时流仍正常走完（c）`off` 时零包装
+  - Refs: REQ-8, REQ-9
+
+- [ ] **Task 7.2** 四档粒度的落库策略
+  - `off` 不记录；`info` 只结构；`debug` 摘要+截断；`trace` 全量
+  - **按粒度决定存什么**，不是「先存全量再截断」
+  - `debug` 的 system 存 `sha256:… len=…`；`messages`/`response` 截断到 500 字符
+  - Test: 同一轮请求分别以四档跑一遍，断言落库字段与长度符合预期
+  - Refs: REQ-9
+
+- [ ] **Task 7.3** `llm_call` + `llm_call_payload` 建表与读写
+  - 拆两张表：结构给列表，payload 点开才读
+  - `turn`/`step` 从 `agent/pre-step` 维护的 `Map<sessionId,{turn,step}>` 里取；
+    取不到记 `null` 而不是丢整条记录
+  - 保留策略：每会话最近 500 轮；`trace` 单会话 payload > 50MB 自动降级并标记
+  - Test: 建表/写入/按 `session_id` 过滤/超限清理/降级标记
+  - Refs: REQ-8, REQ-9
+
+- [ ] **Task 7.4** 调试栏 UI（配置栏内部第二栏）
+  - 组件内 tab：`tab-config` / `tab-debug`，默认停在配置
+  - 列表行（`llm-call-row`）：轮次/步 · 模型 · 角色序列 · 工具名 · finish 原因 · token · 耗时
+  - 展开详情：`system` / `messages`（按角色分色）/ 返回 / 工具调用参数
+  - **工具调用过程要跟文本返回明显区分**（不同底色 + 工具名 + 参数），
+    `finish.reason` 为 `tool-calls` / `max-tokens` / `error` 时分别标出
+  - 控件：`btn-debug-refresh` / `btn-debug-clear`（二次确认）/ `select-debug-level`
+  - Test: E2E 断言两栏切换、列表渲染、展开可见 system/messages、工具调用有标记
+  - E2E: `e2e/session-debug.spec.ts` → `./harness/verify-e2e.sh session-debug headless` 跑绿
+  - Refs: REQ-8
+
+- [ ] **Task 7.5** 按 `sessionId` 隔离 + 真机验证
+  - 记录里 `session_id` 必须来自 `options.sessionId`；缺失则不记录（不猜）
+  - 真机：在测试群里让机器人跑一轮带工具调用的对话，
+    确认调试栏能看到 system/messages/返回/工具参数四样
+  - Test: 真机截图存 `docs/shots/`；断言别的会话的记录不串进来
+  - Refs: REQ-8, REQ-9
+
 ## Verification Checklist
 
 - [ ] Phase 0 的技术前提成立（否则方案已改）

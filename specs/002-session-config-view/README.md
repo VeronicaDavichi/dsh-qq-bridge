@@ -20,13 +20,15 @@ tags:
 
 | 文件 | 内容 |
 |---|---|
-| [design.md](./design.md) | 技术设计：Slot 落点、三层继承、数据模型、API、决策与取舍、待验证项 |
-| [requirements.md](./requirements.md) | 从设计反推的 7 条需求（含 `docs/` 全量扫描摘要与交互控件清单） |
-| [tasks.md](./tasks.md) | 6 个 Phase、16 个任务、E2E 与手工验证清单 |
+| [design.md](./design.md) | 技术设计：Slot 落点、三层继承、数据模型、API、决策与取舍 |
+| [design-debug.md](./design-debug.md) | **调试视图**设计：`llm/stream` 捕获、四档粒度、表拆分 |
+| [requirements.md](./requirements.md) | 从设计反推的 **9 条需求**（含 `docs/` 扫描摘要与控件清单） |
+| [tasks.md](./tasks.md) | **7 个 Phase、23 个任务**、E2E 与手工验证清单 |
+| [notes.md](./notes.md) | 2026-11-23 原始调研（已实测确认 / 风险 / 已决议），决策依据 |
 
 > 2026-11-25：原单文件 README（464 行）按 lean-spec 的 Design-First 结构
-> 拆成上面三份。此前散落在 README 里的「从 007 并入的任务清单」「插槽实测结论」
-> 「前置条件」「两个要注意的坑」已分别并入 design.md 与 tasks.md。
+> 拆成上面几份。**新增需求**：配置页要分两栏，第二栏是「每轮真实丢进去的
+> system / user / assistant 和实际返回」，用来调试（见 design-debug.md）。
 
 ## 一句话
 
@@ -38,6 +40,9 @@ tags:
 
 002 让**每个 QQ 会话有自己的配置页**，入口在会话的「轨迹」之后，
 改完**立即生效**，不用重启桥接。
+
+同一个入口里还有**第二栏「调试」**：看每轮真实发给模型的 `system` / `messages`、
+模型实际返回的内容、以及它调了哪些工具、参数是什么。
 
 ## 要解决什么
 
