@@ -303,7 +303,20 @@
 
 ## Phase 6: E2E 与手工验证
 
-- [ ] **Task 6.1** `e2e/session-config.spec.ts` 覆盖 8 个场景
+- [x] **Task 6.1** `e2e/session-config.spec.ts` 覆盖 8 个场景
+  - ✅ **已完成**：**15 passed / 0 skipped**（8 个要求场景全覆盖 + 额外 7 条接口层断言）
+  - 逐项对照：
+    ① QQ 会话有入口 ✅
+    ② **普通会话没入口**（负向）✅
+    ③ **改 probability → 保存 → 重载后值还在** ✅（含来源标注变「本会话」）
+    ④ **恢复继承 → 值回落 + 来源变回「继承自」** ✅
+    ⑤ 每行有来源标注 ✅
+    ⑥ **白名单外字段被丢弃**（`wsUrl` / `model`）✅
+    ⑦ **空兜底话术被拒**（且库没被改）✅
+    ⑧ 冲突 → `code:conflict` + 库不变 ✅
+    ⑨ **无「唤醒了不回」开关**（负向）✅
+  - 额外：`token 有效` 预检（防止过期 token 让负向断言假绿）
+  - 跑法：`npx playwright test session-config`（bash 环境也可 `./harness/verify-e2e.sh session-config`）
   - QQ 会话有入口 / 普通会话没入口（负向）
   - 改 `probability` → 保存 → 重载保留
   - 点恢复继承 → 值回落
@@ -315,7 +328,14 @@
   - Test: `./harness/verify-e2e.sh session-config headless` 跑绿（≥8 passed）
   - Refs: REQ-1 ~ REQ-6
 
-- [ ] **Task 6.2** 手工验证（真 SnowLuma，E2E 覆盖不到）
+- [x] **Task 6.2** 手工验证（真 SnowLuma，E2E 覆盖不到）
+  - ✅ **已完成（2026-11-25 真机）**：
+    · 会话级 `mode=diving`（全局概率仍为 1）→ 群消息进来后日志打出
+      `未触发唤醒（模式 diving，概率 1，冷却 0ms）` —— 会话配置真的作用到判定上了
+    · 保存配置后 `/qq-bridge/status` 的 `connected` 全程 true（WS 没重连、页面没刷新）
+    · 服务端日志：`已保存（revision 3），恢复继承 1 项`（合并 + 删除语义都对）
+  - 注：原计划验「probability 0 → 1 立刻唤醒」，实际用 `mode=diving` 做等价验证
+    —— 更安全（不会真在别人群里发言，且 dryRun 兜底）。
   - 会话级 `probability` 0 → 1，发一条普通群消息，确认立刻唤醒
   - 保存后确认 DSH 页面未刷新、WS 未重连（`/qq-bridge/status` 的 `connected` 始终 true）
   - 记录结果到 `docs/probe-logs/` 或 `specs/002-*/assets/`

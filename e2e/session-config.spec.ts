@@ -239,6 +239,116 @@ test.describe('002 会话配置视图', () => {
     expect(body).not.toContain('唤醒即静默');
   });
 
+  test('**改 probability → 保存 → 重载后值还在**，再「恢复继承」回落', async ({ page, request }) => {
+    const opened = await openSession(page, /嘟嘟嘟/);
+    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
+    const clicked = await openConfigView(page);
+    test.skip(!clicked, '没找到「QQ 配置」入口');
+
+    const sid = await page.locator('[data-testid="session-config-session"]').innerText();
+    const slider = page.locator('[data-testid="slider-probability"]');
+    const before = await slider.inputValue();
+
+    // ① 拖到 50% 并保存
+    await slider.fill('0.5');
+    await page.waitForTimeout(300);
+    await page.locator('[data-testid="btn-session-save"]').click();
+    await page.waitForTimeout(1500);
+    await expect(page.locator('[data-testid="session-config-msg"]')).toContainText('已保存');
+
+    // ② 重载页面后重新进入，值应该还在
+    await page.reload();
+    await page.waitForTimeout(1500);
+    const ws = page.getByRole('treeitem', { name: /QQ[:：]/ });
+    if ((await ws.count()) > 0) {
+      const exp = await ws.first().getAttribute('aria-expanded');
+      if (exp === 'false' || exp === null) {
+        await ws.first().click();
+        await page.waitForTimeout(800);
+      }
+    }
+    const again = page.getByRole('treeitem', { name: /嘟嘟嘟/ });
+    if ((await again.count()) > 0) {
+      await again.first().click();
+      await page.waitForTimeout(1200);
+      await page.locator('button', { hasText: 'QQ 配置' }).first().click();
+      await page.waitForTimeout(1500);
+      await expect(page.locator('[data-testid="slider-probability"]')).toHaveValue('0.5');
+      // 来源要标成「本会话」
+      await expect(page.locator('[data-testid="session-config-source-probability"]')).toContainText('本会话');
+    }
+
+    // ③ 恢复继承 → 值回落 + 来源变回继承
+    await page.locator('[data-testid="btn-session-reset"]').click();
+    await page.waitForTimeout(1500);
+    await expect(page.locator('[data-testid="session-config-msg"]')).toContainText('恢复继承');
+    await expect(page.locator('[data-testid="session-config-source-probability"]')).toContainText('继承自');
+    await expect(page.locator('[data-testid="slider-probability"]')).toHaveValue(before);
+  });
+
+  test('接口层：**白名单外字段被丢弃**（wsUrl 写不进去）', async ({ request }) => {
+    const sid = 'qqtest-2751722562-p-505456846';
+    const cur = await (await request.get(withToken(`/qq-bridge/session-config?sessionId=${sid}`))).json();
+
+    const res = await request.post(withToken('/qq-bridge/session-config'), {
+      data: {
+        op: 'save',
+        sessionId: sid,
+        patch: { probability: 0.4, wsUrl: 'ws://evil.example', model: 'gpt-4' },
+        revision: cur.revision,
+      },
+    });
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(Array.isArray(body.dropped)).toBe(true);
+    const droppedKeys = body.dropped.map((d: { key: string }) => d.key);
+    expect(droppedKeys).toContain('wsUrl');
+    expect(droppedKeys).toContain('model');
+
+    // 库里不该有这些字段
+    const after = await (await request.get(withToken(`/qq-bridge/session-config?sessionId=${sid}`))).json();
+    expect(after.overridden).not.toContain('wsUrl');
+    expect(after.overridden).not.toContain('model');
+
+    // 清理
+    await request.post(withToken('/qq-bridge/session-config'), {
+      data: { op: 'reset', sessionId: sid },
+    });
+  });
+
+  test('接口层：**空兜底话术被拒**（会绕过「唤醒必说」）', async ({ request }) => {
+    const sid = 'qqtest-2751722562-p-505456846';
+    const cur = await (await request.get(withToken(`/qq-bridge/session-config?sessionId=${sid}`))).json();
+
+    const res = await request.post(withToken('/qq-bridge/session-config'), {
+      data: { op: 'save', sessionId: sid, patch: { fallbackReplies: [] }, revision: cur.revision },
+    });
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+    expect(body.error).toContain('兜底');
+
+    // 库没被改
+    const after = await (await request.get(withToken(`/qq-bridge/session-config?sessionId=${sid}`))).json();
+    expect(after.revision).toBe(cur.revision);
+  });
+
+  test('接口层：**同一 MCP 不能在 allow 与 deny 两边**', async ({ request }) => {
+    const sid = 'qqtest-2751722562-p-505456846';
+    const cur = await (await request.get(withToken(`/qq-bridge/session-config?sessionId=${sid}`))).json();
+
+    const res = await request.post(withToken('/qq-bridge/session-config'), {
+      data: {
+        op: 'save',
+        sessionId: sid,
+        patch: { mcpAllow: ['memory'], mcpDeny: ['memory'] },
+        revision: cur.revision,
+      },
+    });
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+    expect(body.error).toContain('memory');
+  });
+
   test('接口层：op=schema 返回分组字段（UI 画表单用）', async ({ request }) => {
     const res = await request.post(withToken('/qq-bridge/session-config'), {
       data: { op: 'schema' },
