@@ -141,7 +141,15 @@
   - E2E: `e2e/session-config.spec.ts` → `./harness/verify-e2e.sh session-config headless` 跑绿
   - Refs: REQ-1
 
-- [ ] **Task 3.2** 完整表单（6 个 Section）
+- [x] **Task 3.2** 完整表单（10 个分组）
+  - ✅ **已完成**：字段定义来自后端 `op=schema`（前端**不硬编码**字段清单，
+    以后加字段只改 `src/session-config.js`，UI 自动跟着变）。
+  - 实测渲染出 10 组：触发 / 关键词 / 概率 / 成员 / 节奏 / 潜水 / 响应 / 工具 / 上下文 / 调试
+  - 每行带来源标注 + 「恢复继承」按钮（只在真有覆盖时出现）
+  - 控件 testid 按 requirements 的控件清单：`sw-<key>` / `slider-<key>` /
+    `select-<key>` / `input-<key>`（给 `renderField` 加了 `field.testid` 覆盖能力）
+  - 只用 `--dsw-alias-*` token，无硬编码颜色
+  - E2E: 11 passed
   - 按 design.md 的 UI 结构：唤醒触发 / 关键词 / 节奏 / 潜水 / 响应方式 / 上下文
   - **每行标注来源**：`← 继承自账号` / `← 本会话` + 「恢复继承」按钮
   - 只用 `--dsw-alias-*` token，不写死颜色（照 007 的 StickerPanel 写法）
@@ -150,7 +158,16 @@
   - E2E: 同上
   - Refs: REQ-2, REQ-6
 
-- [ ] **Task 3.3** 保存 / 恢复继承 / 冲突处理
+- [x] **Task 3.3** 保存 / 恢复继承 / 冲突处理
+  - ✅ **已完成**：`btn-session-save` / `btn-session-reset` /
+    单字段 `btn-inherit-<key>` / 冲突后 `btn-session-reload`
+  - **合并语义**（真机验证）：先存 atMention → 再存 burstMax →
+    `overridden=["atMention","burstMax"]`，前一个覆盖**没被冲掉**
+  - **删除语义**：点单字段「恢复继承」→ 提交 `null` → 保存后
+    `overridden=["burstMax"]`、atMention 回落 `global`
+  - 冲突：返回 `code:'conflict'`，UI 提示「已被别处修改，请刷新后重试」并提供「重新读取」
+  - 负向断言：页面里**没有**「唤醒后是否回复」类开关（REQ-6）
+  - E2E: 11 passed（含冲突不改库、负向无开关）
   - `btn-session-save` → POST `op:'save'`；成功显示「已保存」，失败按 `error` 原样展示
   - `btn-session-reset` → POST `op:'reset'`；所有行回落并重新标注
   - `code:'conflict'` → 提示「已被别处修改，请刷新后重试」+ 提供刷新按钮
@@ -158,6 +175,19 @@
   - Test: E2E 改一个值 → 保存 → 重载后值还在；点恢复继承 → 值回落
   - E2E: 同上
   - Refs: REQ-2, REQ-5, REQ-6
+
+### Phase 3 修掉的真 bug（Phase 2 遗留）
+
+**保存是「整体替换」而不是「合并」**：库里已有 `{probability:0.5}`，
+用户只改了 `burstMax`，前端提交 `{burstMax:3}`，写库时把 json 整个换掉
+—— **probability 的覆盖就静默丢了**。
+
+修法：
+1. `sanitize` 支持 `null` = 删除该字段的覆盖（JSON 里没有 `undefined`，
+   前端 `JSON.stringify({a:undefined})` 得到 `"{}"`，后端根本看不到意图）
+2. `saveSessionPatch` 先读出现有 patch → 合成本次改动 → 应用删除标记 → 写回
+
+已加 5 条断言锁住（纯函数层 2 条 null 语义 + DB 层 3 条合并/删除语义）。
 
 ## Phase 4: 判定链路接入
 

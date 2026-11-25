@@ -201,20 +201,30 @@ export function listSessionConfigs(db) {
 }
 
 /**
- * 便捷封装：sanitize + 写库。
+ * 便捷封装：sanitize + **合并** + 写库。
  *
- * UI 侧永远走这个，就不会漏掉白名单校验。
+ * ⚠️ 2026-11-25 修了一个真 bug：原来是「整体替换」——
+ * 库里已有 `{probability:0.5}`，用户只改了 `burstMax`，前端提交 `{burstMax:3}`，
+ * 写库时把 json 整个换掉，**probability 的覆盖就丢了**。
+ * 现在改成：读出现有 patch → 合成本次改动 → 应用删除标记 → 写回。
+ *
+ * UI 侧永远走这个，就不会漏掉白名单校验与合并语义。
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} sessionId
- * @param {object} rawPatch 用户提交的 patch（可能含非法字段）
+ * @param {object} rawPatch 用户提交的 patch（可含非法字段；`null` 值表示删除该覆盖）
  * @param {number} expectedRevision
- * @returns {{ revision: number, patch: object, dropped: Array, errors: string[] }}
+ * @returns {{ revision: number|null, patch: object, merged: object, deletions: string[], dropped: Array, errors: string[] }}
  */
 export function saveSessionPatch(db, sessionId, rawPatch, expectedRevision) {
-  const { patch, dropped, errors } = sanitize(rawPatch);
+  const { patch, deletions, dropped, errors } = sanitize(rawPatch);
   // 有「必须整包拒绝」的问题时直接返回，不写库
-  if (errors.length) return { revision: null, patch, dropped, errors };
-  const { revision } = writeSessionConfig(db, sessionId, patch, expectedRevision);
-  return { revision, patch, dropped, errors: [] };
+  if (errors.length) return { revision: null, patch, merged: {}, deletions, dropped, errors };
+
+  const cur = readSessionConfig(db, sessionId);
+  const merged = { ...cur.patch, ...patch };
+  for (const k of deletions) delete merged[k];
+
+  const { revision } = writeSessionConfig(db, sessionId, merged, expectedRevision);
+  return { revision, patch, merged, deletions, dropped, errors: [] };
 }

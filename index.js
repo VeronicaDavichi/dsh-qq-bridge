@@ -1274,11 +1274,13 @@ export function apply(ctx, rawConfig) {
         sessionConfigCache.delete(sessionId);
         log(
           `[session-config] ${sessionId} 已保存（revision ${r.revision}）` +
+            (r.deletions.length ? `，恢复继承 ${r.deletions.length} 项` : '') +
             (r.dropped.length ? `，丢弃 ${r.dropped.length} 个非法字段` : ''),
         );
         return {
           ok: true,
           revision: r.revision,
+          ...(r.deletions.length ? { deletions: r.deletions } : {}),
           ...(r.dropped.length ? { dropped: r.dropped } : {}),
         };
       }

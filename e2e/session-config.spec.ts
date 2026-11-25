@@ -29,25 +29,40 @@ function withToken(path = '/'): string {
 /**
  * 打开某个会话。
  *
- * 侧边栏的工作区可能是**折叠**的（新开的浏览器上下文里默认收起），
- * 所以先尝试把「QQ:…」工作区点开，再找会话。
+ * 坑（2026-11-25 实测）：Playwright 每个 test 都是**全新浏览器上下文**，
+ * DSH 侧边栏的展开状态存在 localStorage 里、没有继承，所以工作区默认是**折叠**的
+ * —— `getByRole('treeitem', {name: /嘟嘟嘟/})` 直接找不到，4 个 UI 用例全 skip。
+ *
+ * 所以这里：先直接找；找不到就逐个点开「看起来像 QQ 工作区」的 treeitem 再找。
  */
 async function openSession(page: Page, matcher: RegExp): Promise<boolean> {
   await page.goto(withToken('/'));
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(2000);
 
-  // 展开可能折叠的 QQ 工作区（点一次即可；已展开的点了会收起，所以只点没 expanded 的）
-  const workspace = page.getByRole('treeitem', { name: /QQ[:：]/ });
-  if ((await workspace.count()) > 0) {
-    const el = workspace.first();
-    const expanded = await el.getAttribute('aria-expanded');
-    if (expanded === 'false' || expanded === null) {
-      await el.click();
-      await page.waitForTimeout(900);
-    }
+  let item = page.getByRole('treeitem', { name: matcher });
+  if ((await item.count()) > 0) {
+    await item.first().click();
+    await page.waitForTimeout(1300);
+    return true;
   }
 
-  const item = page.getByRole('treeitem', { name: matcher });
+  // 逐个点开含「QQ」的 treeitem（工作区），每次点完重试
+  const all = page.getByRole('treeitem');
+  const n = await all.count();
+  for (let i = 0; i < n; i++) {
+    const el = all.nth(i);
+    const text = await el.innerText().catch(() => '');
+    if (!/QQ/.test(text)) continue;
+    await el.click();
+    await page.waitForTimeout(900);
+    item = page.getByRole('treeitem', { name: matcher });
+    if ((await item.count()) > 0) break;
+    // 点错了（本来就是展开的，被我收起了）→ 再点回来
+    await el.click();
+    await page.waitForTimeout(400);
+  }
+
+  item = page.getByRole('treeitem', { name: matcher });
   if ((await item.count()) === 0) return false;
   await item.first().click();
   await page.waitForTimeout(1300);
@@ -65,6 +80,28 @@ async function openConfigView(page: Page): Promise<boolean> {
 
 test.describe('002 会话配置视图', () => {
   test.skip(!TOKEN, '未提供 DSH_TOKEN（DSH 重启会换 token），跳过界面断言');
+
+  /**
+   * ⚠️ token 有效性预检（2026-11-25 踩过）。
+   *
+   * DSH 每次重启都换 token，而且**页面鉴权比 `/qq-bridge/*` 路由严**：
+   * 拿过期 token 时接口测试照样过，但页面返回 401、DOM 全空 ——
+   * 于是「普通会话没有 QQ 配置入口」这条负向断言会**假绿**
+   * （页面空白当然没有入口），UI 用例则全 skip。
+   *
+   * 所以先把它做成一条**会失败**的断言：token 过期就红，别静默放过。
+   */
+  test('token 有效（否则界面断言会假绿）', async ({ page }) => {
+    const u = new URL('/', BASE.endsWith('/') ? BASE : BASE + '/');
+    u.searchParams.set('token', TOKEN);
+    const resp = await page.goto(u.toString(), { waitUntil: 'domcontentloaded' });
+    expect(
+      resp?.status(),
+      'token 过期了 —— DSH 每次重启都换 token，去启动日志里复制 `dsh web: ...?token=` 那一行',
+    ).not.toBe(401);
+    const text = await page.evaluate(() => document.body.innerText || '');
+    expect(text).not.toContain('authentication required');
+  });
 
   test('QQ 会话里有「QQ 配置」视图入口', async ({ page }) => {
     const opened = await openSession(page, /嘟嘟嘟/);
@@ -168,6 +205,38 @@ test.describe('002 会话配置视图', () => {
     for (const k of ['probability', 'cooldownMs', 'burstMax']) {
       expect(['session', 'account', 'global']).toContain(body.sources[k]);
     }
+  });
+
+  test('接口层：并发冲突返回 code:conflict 且不改库', async ({ request }) => {
+    const sid = 'qqtest-2751722562-p-505456846';
+    // 先读当前 revision
+    const cur = await (await request.get(withToken(`/qq-bridge/session-config?sessionId=${sid}`))).json();
+
+    // 用一个离谱的 revision 提交
+    const res = await request.post(withToken('/qq-bridge/session-config'), {
+      data: { op: 'save', sessionId: sid, patch: { probability: 0.99 }, revision: 9999 },
+    });
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+    expect(body.code).toBe('conflict');
+
+    // 库不能被改
+    const after = await (await request.get(withToken(`/qq-bridge/session-config?sessionId=${sid}`))).json();
+    expect(after.revision).toBe(cur.revision);
+  });
+
+  test('**没有「唤醒了但不说话」的开关**（负向，REQ-6）', async ({ page }) => {
+    const opened = await openSession(page, /嘟嘟嘟/);
+    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
+    const clicked = await openConfigView(page);
+    test.skip(!clicked, '没找到「QQ 配置」入口');
+
+    // 唤醒必说：不允许有「醒来是否回复」这类配置
+    const body = await page.locator('[data-testid="session-config"]').innerText();
+    expect(body).not.toContain('是否回复');
+    expect(body).not.toContain('唤醒后不说话');
+    expect(body).not.toContain('唤醒即静默');
   });
 
   test('接口层：op=schema 返回分组字段（UI 画表单用）', async ({ request }) => {

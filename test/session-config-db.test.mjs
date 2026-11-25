@@ -189,6 +189,35 @@ t('**有整包错误时不写库**（空兜底话术）', () => withDb((db) => {
   assert.strictEqual(readSessionConfig(db, SID).exists, false, '有错误时不该落库');
 }));
 
+t('**保存是合并而不是整体替换**（2026-11-25 修的真 bug）', () => withDb((db) => {
+  // 库里先有 probability 的覆盖
+  writeSessionConfig(db, SID, { probability: 0.5 }, 0);
+
+  // 用户只改了 burstMax，前端只提交这一项
+  const r = saveSessionPatch(db, SID, { burstMax: 3 }, 1);
+  assert.strictEqual(r.revision, 2);
+
+  const back = readSessionConfig(db, SID);
+  assert.strictEqual(back.patch.burstMax, 3, '新改动要进去');
+  assert.strictEqual(back.patch.probability, 0.5, '**原有的覆盖被冲掉了** —— 这就是那个 bug');
+}));
+
+t('**null 删除单个字段的覆盖**（恢复继承）', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.5, burstMax: 3 }, 0);
+  saveSessionPatch(db, SID, { probability: null }, 1);
+  const back = readSessionConfig(db, SID);
+  assert.strictEqual(back.patch.probability, undefined, 'probability 的覆盖该被删掉');
+  assert.strictEqual(back.patch.burstMax, 3, '别的覆盖要留着');
+}));
+
+t('删到空对象时记录还在，但 patch 为空', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.5 }, 0);
+  saveSessionPatch(db, SID, { probability: null }, 1);
+  const back = readSessionConfig(db, SID);
+  assert.deepStrictEqual(back.patch, {});
+  assert.strictEqual(back.exists, true);
+}));
+
 t('冲突时 saveSessionPatch 抛错（不吞掉）', () => withDb((db) => {
   writeSessionConfig(db, SID, { probability: 0.3 }, 0);
   assert.throws(() => saveSessionPatch(db, SID, { probability: 0.9 }, 99), (e) => e.code === 'conflict');

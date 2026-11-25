@@ -105,9 +105,21 @@ t('string[] 去空去重保序', () => {
   assert.deepStrictEqual(r.patch.keywords, ['芙芙', '芙宁娜']);
 });
 
-t('**显式 undefined = 删除该覆盖**（不进 patch）', () => {
+t('显式 undefined 当没传（不进 patch）', () => {
   const r = sanitize({ probability: undefined, burstMax: 2 });
   assert.deepStrictEqual(r.patch, { burstMax: 2 });
+});
+
+t('**null = 明确删除该覆盖**（JSON 里没有 undefined，只能靠 null 表达）', () => {
+  const r = sanitize({ probability: 0.5, burstMax: null });
+  assert.deepStrictEqual(r.patch, { probability: 0.5 });
+  assert.deepStrictEqual(r.deletions, ['burstMax'], 'null 要进 deletions');
+});
+
+t('null 也走白名单（不能删全局字段）', () => {
+  const r = sanitize({ wsUrl: null });
+  assert.deepStrictEqual(r.deletions, []);
+  assert.ok(r.dropped.some((d) => d.key === 'wsUrl'));
 });
 
 t('非对象输入不崩', () => {

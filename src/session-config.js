@@ -147,17 +147,24 @@ const ALLOWED = new Set(Object.keys(SESSION_FIELDS));
  *   2. 类型不符 → 丢弃该字段并记录（不整包拒绝，避免一个手误全丢）
  *   3. 越界数字 → **夹紧**而不是丢弃（用户拖到 1.5 应该得到 1，不是被无视）
  *
+ * **删除语义**：`null` 表示「删掉这个字段的会话覆盖」（恢复继承）。
+ * 为什么用 `null` 而不是 `undefined`：JSON 里没有 `undefined`，
+ * 前端 `JSON.stringify({a: undefined})` 得到 `"{}"` —— 字段会静默消失，
+ * 后端根本看不到「用户想删 a」。用 `null` 才能明确表达意图。
+ *
  * @param {object} patch
- * @returns {{ patch: object, dropped: Array<{key:string,reason:string}>, errors: string[] }}
+ * @returns {{ patch: object, deletions: string[], dropped: Array<{key:string,reason:string}>, errors: string[] }}
  *   `errors` 是**必须整包拒绝**的问题（空兜底话术、MCP 重叠）
  */
 export function sanitize(patch) {
   const out = {};
+  /** 要删除的覆盖（本次提交里写了 null 的白名单字段） */
+  const deletions = [];
   const dropped = [];
   const errors = [];
 
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
-    return { patch: out, dropped, errors: ['提交的 patch 不是对象'] };
+    return { patch: out, deletions, dropped, errors: ['提交的 patch 不是对象'] };
   }
 
   for (const [key, raw] of Object.entries(patch)) {
@@ -166,8 +173,12 @@ export function sanitize(patch) {
       dropped.push({ key, reason: '不在会话级白名单里（可能是全局或账号级字段）' });
       continue;
     }
-    // ② 显式 undefined = 删除该覆盖（恢复继承）
-    //    注意：不能放进 out，否则会变成「有值但值非法」
+    // ② null = 删掉该字段的覆盖（恢复继承）
+    if (raw === null) {
+      deletions.push(key);
+      continue;
+    }
+    // ③ 显式 undefined 当没传（兼容旧前端）
     if (raw === undefined) continue;
 
     const spec = SESSION_FIELDS[key];
@@ -194,7 +205,7 @@ export function sanitize(patch) {
     }
   }
 
-  return { patch: out, dropped, errors };
+  return { patch: out, deletions, dropped, errors };
 }
 
 /**

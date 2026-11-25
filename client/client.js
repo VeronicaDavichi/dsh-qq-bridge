@@ -186,7 +186,9 @@ window.__ModuleLoader__.load({
     /** 把一个字段渲染成控件 */
     function renderField(field, value, onChange) {
       const id = `fld-${field.path.replace(/\./g, '-')}`;
-      const testid = `field-${field.path.replace(/\./g, '-')}`;
+      // testid 允许调用方覆盖：会话配置页要用更有语义的名字
+      // （`slider-probability` / `sw-atMention`），那是 requirements.md 登记的控件契约。
+      const testid = field.testid || `field-${field.path.replace(/\./g, '-')}`;
 
       const label = h(
         'label',
@@ -2725,6 +2727,39 @@ window.__ModuleLoader__.load({
       const draft = draftState[0];
       const setDraft = draftState[1];
 
+      // 字段定义（来自后端 op=schema）——前端不硬编码字段清单，
+      // 以后加字段只改 src/session-config.js，UI 自动跟着变
+      const schemaState = react.useState([]);
+      const schemaGroups = schemaState[0];
+      const setSchemaGroups = schemaState[1];
+
+      const loadSchema = function () {
+        fetch('/qq-bridge/session-config', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ op: 'schema' }),
+        })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (j) {
+            if (j.ok && Array.isArray(j.groups)) setSchemaGroups(j.groups);
+          })
+          .catch(function () {
+            /* 字段定义拿不到就只显示错误提示，不影响已读出的值 */
+          });
+      };
+
+      // 单字段恢复继承：提交 null 表示「删掉这个字段的会话覆盖」
+      const inheritField = function (key) {
+        setDraft(function (d) {
+          const next = {};
+          for (const k of Object.keys(d)) next[k] = d[k];
+          next[key] = null;
+          return next;
+        });
+      };
+
       const load = function () {
         if (!sessionId) {
           setLoading(false);
@@ -2759,6 +2794,9 @@ window.__ModuleLoader__.load({
           });
       };
 
+      // 只跟 sessionId：同一次会话内切 tab 不该重新拉
+      // 字段定义只拉一次（与会话无关）；值每次会话变都重拉
+      react.useEffect(loadSchema, []);
       // 只跟 sessionId：同一次会话内切 tab 不该重新拉
       react.useEffect(load, [sessionId]);
 
@@ -2814,6 +2852,7 @@ window.__ModuleLoader__.load({
             }
             setMsg(
               '已保存（第 ' + j.revision + ' 版）' +
+                (j.deletions && j.deletions.length ? '，恢复继承 ' + j.deletions.length + ' 项' : '') +
                 (j.dropped && j.dropped.length ? '，丢弃 ' + j.dropped.length + ' 个非法字段' : ''),
             );
             load();
@@ -2899,40 +2938,52 @@ window.__ModuleLoader__.load({
           : h(
               'div',
               { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
-              // ⚠️ Task 3.1 只渲染「概率」一个字段，先把读写闭环打通；
-              // Task 3.2 会把 10 个分组全部铺开（含来源标注与单字段恢复）。
-              h(
-                'div',
-                {
-                  'data-testid': testid + '-group-概率',
-                  style: {
-                    border: '1px solid var(--dsw-alias-border-l3)',
-                    borderRadius: 'var(--dsw-radius-sm, 8px)',
-                    padding: '10px 12px',
-                  },
-                },
-                h(
-                  'div',
-                  {
-                    style: {
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      marginBottom: '8px',
-                      color: 'var(--dsw-alias-label-secondary)',
-                    },
-                  },
-                  '概率',
-                ),
-                renderSessionField(
-                  { key: 'probability', type: 'number', min: 0, max: 1, step: 1, say: '普通消息被随机接话的概率' },
-                  valueOf('probability'),
-                  sourceOf('probability'),
-                  function (v) {
-                    setValue('probability', v);
-                  },
-                  testid,
-                ),
-              ),
+              // Task 3.2：按 schema 的 10 个分组铺开全部字段。
+              // 字段定义来自后端 op=schema（唯一真相源），前端不硬编码字段清单
+              // —— 以后加字段只改 src/session-config.js，UI 自动跟着变。
+              schemaGroups.length === 0
+                ? h('div', { style: S.hint }, '正在加载字段定义…')
+                : schemaGroups.map(function (g) {
+                    return h(
+                      'div',
+                      {
+                        key: g.group,
+                        'data-testid': testid + '-group-' + g.group,
+                        style: {
+                          border: '1px solid var(--dsw-alias-border-l3)',
+                          borderRadius: 'var(--dsw-radius-sm, 8px)',
+                          padding: '10px 12px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '10px',
+                        },
+                      },
+                      h(
+                        'div',
+                        {
+                          style: {
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            color: 'var(--dsw-alias-label-secondary)',
+                          },
+                        },
+                        g.group,
+                      ),
+                      g.fields.map(function (f) {
+                        return renderSessionField(
+                          f,
+                          valueOf(f.key),
+                          sourceOf(f.key),
+                          function (v) {
+                            setValue(f.key, v);
+                          },
+                          testid,
+                          data.overridden.indexOf(f.key) >= 0 || draft[f.key] !== undefined,
+                          inheritField,
+                        );
+                      }),
+                    );
+                  }),
             ),
 
         tab === 'config'
@@ -2960,6 +3011,21 @@ window.__ModuleLoader__.load({
                   onClick: reset,
                 },
                 '恢复继承值',
+              ),
+              // 冲突后必须能「重新读取」——否则用户卡在一个永远存不进去的页面上
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': 'btn-session-reload',
+                  style: S.ghost,
+                  disabled: busy,
+                  onClick: function () {
+                    setMsg('');
+                    load();
+                  },
+                },
+                '重新读取',
               ),
               h(
                 'span',
@@ -3019,13 +3085,33 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 渲染一个会话配置字段（带「来源」标注）。
+     * 渲染一个会话配置字段（带「来源」标注 + 单字段恢复继承）。
      *
      * 复用 007 的 `renderField` 让控件外观与全局配置页一致
      * （滑块/开关/下拉都长一样，用户不用学两套），所以要适配一下形状。
+     *
+     * @param {object} spec        SESSION_FIELDS 里的字段定义
+     * @param {*} value            当前生效值
+     * @param {string} source      'session' | 'account' | 'global'
+     * @param {Function} onChange
+     * @param {string} testid      外层容器前缀
+     * @param {boolean} overridden 库里是否真有这个字段的覆盖（决定要不要显示「恢复继承」）
+     * @param {Function} onInherit 点「恢复继承」时调用
      */
-    function renderSessionField(spec, value, source, onChange, testid) {
+    function renderSessionField(spec, value, source, onChange, testid, overridden, onInherit) {
       const isRatio = spec.type === 'number' && spec.min === 0 && spec.max === 1;
+      const isBool = spec.type === 'boolean';
+
+      // 控件 testid 按 requirements.md 的控件清单命名：
+      //   开关 → sw-<key>；概率滑块 → slider-<key>；其它 → input-<key> / select-<key>
+      const controlTestid = isBool
+        ? 'sw-' + spec.key
+        : isRatio
+          ? 'slider-' + spec.key
+          : spec.type === 'enum'
+            ? 'select-' + spec.key
+            : 'input-' + spec.key;
+
       const formField = {
         path: 'session.' + spec.key,
         // string[] 用 tag 输入（关键词 / MCP 名单 / 兜底话术都是这种）
@@ -3036,12 +3122,16 @@ window.__ModuleLoader__.load({
         max: spec.max,
         step: spec.step,
         unit: spec.unit,
+        testid: controlTestid,
         choices: spec.values
           ? spec.values.map(function (v) {
               return { value: v, label: enumLabelOf(spec.key, v) };
             })
           : undefined,
       };
+
+      const sourceLabel =
+        source === 'session' ? '← 本会话' : source === 'account' ? '← 继承自账号' : '← 继承自全局';
 
       return h(
         'div',
@@ -3053,8 +3143,39 @@ window.__ModuleLoader__.load({
         renderField(formField, value, onChange),
         h(
           'div',
-          { 'data-testid': testid + '-source-' + spec.key, style: { ...S.hint, fontSize: '11px' } },
-          source === 'session' ? '← 本会话' : source === 'account' ? '← 继承自账号' : '← 继承自全局',
+          {
+            style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' },
+          },
+          h(
+            'span',
+            { 'data-testid': testid + '-source-' + spec.key, style: { ...S.hint, fontSize: '11px' } },
+            sourceLabel,
+          ),
+          // 只有「本会话真的有覆盖」时才给恢复按钮 ——
+          // 继承状态下的字段没什么可恢复的，摆个按钮只会让人以为能点。
+          overridden
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': 'btn-inherit-' + spec.key,
+                  style: {
+                    padding: '0 6px',
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--dsw-alias-label-tertiary)',
+                    font: 'inherit',
+                    fontSize: '11px',
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                  },
+                  onClick: function () {
+                    onInherit(spec.key);
+                  },
+                },
+                '恢复继承',
+              )
+            : null,
         ),
       );
     }
