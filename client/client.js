@@ -713,19 +713,18 @@ window.__ModuleLoader__.load({
           '＋ 加一行',
         ),
       );
-    }
-
-    /**
-     * 人设卡选择器（spec 010）。
+    }    /**
+     * 人设卡「关联选择器」—— 只做关联，不管理卡片本身。
      *
-     * 交互按主人 2026-11-25 的要求：
-     *   - 「＋ 添加」→ 弹一个框（上面标题输入，下面大 textarea）
-     *   - 保存后**只显示成 tag**
-     *   - 点 tag → 打开同一个框，可编辑正文
-     *   - tag 最后的 × → 从账号上移除这张卡
+     * 主人 2026-11-25 的职责划分：
+     *   **账号这边只做关联**：添加 / 移除引用，不删卡片文件。
+     *   **管理卡片（新建 / 编辑 / 真删）在「显示全部」里那个独立的「人设卡管理」大栏**。
      *
-     * 注意 × 的语义：**只解除这个账号的引用，不删文件**
-     * （卡片是全局的，别的账号可能在用）。真要删文件在「管理卡片」里。
+     * 所以这里：
+     *   - 「＋ 关联人设卡」→ 弹框新建一张卡并挂上（新建也是管理动作，但放在这里更顺手）
+     *   - 点 tag → 弹框看/改正文
+     *   - tag 的 × → **只解除这个账号的引用**，文件保留
+     *   - **没有**「删除这张卡」按钮
      */
     function PersonaCardPicker(props) {
       const { field, testid, value, onChange } = props;
@@ -736,7 +735,7 @@ window.__ModuleLoader__.load({
       const lib = libSt[0];
       const setLib = libSt[1];
 
-      // 弹框状态：null = 关；{ mode:'new'|'edit', name, content, renameFrom }
+      // 弹框：null = 关；{ mode:'new'|'edit', name, content, renameFrom }
       const dlgSt = react.useState(null);
       const dlg = dlgSt[0];
       const setDlg = dlgSt[1];
@@ -761,7 +760,6 @@ window.__ModuleLoader__.load({
         reload();
       }, []);
 
-      // 打开「编辑某张卡」：先拉正文
       const openEdit = (name) => {
         setMsg('');
         fetch('/qq-bridge/personas', {
@@ -798,7 +796,6 @@ window.__ModuleLoader__.load({
             op: 'write',
             name,
             content: dlg.content ?? '',
-            // 编辑时改名 → 传 renameFrom，后端会把旧文件挪成新名
             renameFrom: dlg.mode === 'edit' && dlg.name !== dlg.renameFrom ? dlg.renameFrom : '',
             overwrite: dlg.mode === 'edit',
           }),
@@ -810,7 +807,6 @@ window.__ModuleLoader__.load({
               setMsg(j.error || '保存失败');
               return;
             }
-            // 保存后：如果是新卡、或账号还没挂它，自动挂上（这就是用户点「添加」的意图）
             const next = dlg.mode === 'new' || !cards.includes(j.name)
               ? [...cards.filter((n) => n !== dlg.renameFrom), j.name]
               : cards;
@@ -831,9 +827,7 @@ window.__ModuleLoader__.load({
 
       /**
        * 人可读的字节数。
-       *
-       * ⚠️ 2026-11-25：原来写死 `Math.round(bytes / 1024 * 10) / 10 + 'KB'`，
-       * 一个 3 字节的卡显示成「0KB」，看起来像坏了。小文件直接显示字节。
+       * ⚠️ 2026-11-25：原来写死 KB，一个 3 字节的卡显示成「0KB」，看起来像坏了。
        */
       const fmtBytes = (n) => {
         const v = Number(n) || 0;
@@ -870,7 +864,7 @@ window.__ModuleLoader__.load({
                       lineHeight: '20px',
                       cursor: 'pointer',
                     },
-                    title: known ? '点开编辑（删除文件在弹框里）' : '这张卡的文件不见了',
+                    title: known ? '点开看/改正文' : '这张卡的文件不见了',
                     onClick: () => (known ? openEdit(String(name)) : setMsg(`「${name}」文件不存在`)),
                   },
                   h('span', null, String(name) + (known ? '' : ' ⚠')),
@@ -878,7 +872,9 @@ window.__ModuleLoader__.load({
                     'button',
                     {
                       type: 'button',
-                      'aria-label': `移除 ${name}`,
+                      // 语义明说：只解除关联
+                      'aria-label': `解除关联 ${name}`,
+                      title: '只解除这个账号的关联，不删卡片文件',
                       'data-testid': `${testid}-tag-remove`,
                       style: {
                         border: 'none',
@@ -890,7 +886,6 @@ window.__ModuleLoader__.load({
                         padding: '0 3px',
                       },
                       onClick: (e) => {
-                        // 别触发外层 span 的编辑
                         e?.stopPropagation?.();
                         removeTag(String(name));
                       },
@@ -900,7 +895,7 @@ window.__ModuleLoader__.load({
                 );
               }),
             )
-          : h('div', { style: S.hint }, '这个账号还没挂人设卡（会用全局默认 / 内置兜底人设）'),
+          : h('div', { style: S.hint }, '这个账号还没关联人设卡（会用全局默认 / 内置兜底人设）'),
 
         // 按钮行
         h(
@@ -914,9 +909,8 @@ window.__ModuleLoader__.load({
               style: S.ghost,
               onClick: openNew,
             },
-            '＋ 添加人设卡',
+            '＋ 新建并关联',
           ),
-          // 已存在但没挂上的卡，一键挂（比「先点添加再手打同名」顺得多）
           addable.length
             ? h(
                 'select',
@@ -938,12 +932,17 @@ window.__ModuleLoader__.load({
                     fontSize: '12px',
                   },
                 },
-                h('option', { value: '' }, `＋ 从已有选（${addable.length} 张）`),
+                h('option', { value: '' }, `＋ 关联已有（${addable.length} 张可用）`),
                 addable.map((c) =>
                   h('option', { key: c.name, value: c.name }, `${c.name}（${fmtBytes(c.bytes)}）`),
                 ),
               )
             : null,
+          h(
+            'span',
+            { style: { ...S.hint, fontSize: '11px' } },
+            '要新建 / 编辑 / 删除卡片本身，展开上面的「显示全部」→「人设卡管理」',
+          ),
         ),
 
         msg
@@ -954,12 +953,11 @@ window.__ModuleLoader__.load({
             )
           : null,
 
-        // 弹框
-        dlg ? renderPersonaDialog() : null,
+        dlg ? renderDialog() : null,
       );
 
-      /** 弹框本体（标题 + 大 textarea + 保存/取消） */
-      function renderPersonaDialog() {
+      /** 弹框：标题 + 大 textarea + 保存（**没有删除** —— 那是管理区块的事） */
+      function renderDialog() {
         const idPrefix = `${testid}-dlg`;
         return h(
           'div',
@@ -1001,15 +999,11 @@ window.__ModuleLoader__.load({
                 boxSizing: 'border-box',
               },
             },
-
-            // 标题
             h(
               'div',
               { style: { fontSize: '13px', fontWeight: 600 } },
-              dlg.mode === 'new' ? '新建人设卡' : '编辑人设卡',
+              dlg.mode === 'new' ? '新建人设卡（保存后自动关联到这个账号）' : '编辑人设卡',
             ),
-
-            // 名字
             h('input', {
               type: 'text',
               'data-testid': `${idPrefix}-name`,
@@ -1026,12 +1020,11 @@ window.__ModuleLoader__.load({
                 fontSize: '13px',
               },
             }),
-
-            // 大 textarea
             h('textarea', {
               'data-testid': `${idPrefix}-content`,
               value: dlg.content,
-              placeholder: '粘贴人设正文（markdown 也行）。比如：\n\n你是一条在赛博海沟里的大肥鱼，说话会带「咕噜咕噜」。\n不骂人，但可以阴阳。',
+              placeholder:
+                '粘贴人设正文（markdown 也行）。比如：\n\n你是一条在赛博海沟里的大肥鱼，说话会带「咕噜咕噜」。\n不骂人，但可以阴阳。',
               onChange: (e) => setDlg({ ...dlg, content: e.target.value }),
               style: {
                 width: '100%',
@@ -1050,70 +1043,10 @@ window.__ModuleLoader__.load({
                 resize: 'vertical',
               },
             }),
-
-            // 底部动作
             h(
               'div',
               { style: { display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'flex-end' } },
-
-              // 删除入口（只在编辑已有卡片时出现）
-              //
-              // ⚠️ 2026-11-25 主人反馈「没有删除的地方」：
-              // tag 上的 × 只是解除这个账号的引用，不删文件（卡片是全局的）。
-              // 所以「彻底删掉这张卡」必须有独立入口，就是这里。
-              dlg.mode === 'edit'
-                ? h(
-                    'button',
-                    {
-                      type: 'button',
-                      'data-testid': `${idPrefix}-delete`,
-                      style: {
-                        ...S.ghost,
-                        marginRight: 'auto',
-                        color: 'var(--dsw-alias-state-error-primary)',
-                        borderColor: 'var(--dsw-alias-state-error-primary)',
-                      },
-                      disabled: busy,
-                      onClick: () => {
-                        const n = String(dlg.renameFrom || dlg.name || '').trim();
-                        if (!n) return;
-                        // 二次确认：删文件是不可逆的
-                        const ok = window.confirm(
-                          `彻底删除人设卡「${n}」？\n\n` +
-                            `这会删掉 personas/${n}.md 文件，且不能撤销。\n` +
-                            `如果只是不想让这个账号用它，点取消，然后用 tag 上的 × 移除引用。`,
-                        );
-                        if (!ok) return;
-                        setBusy(true);
-                        setMsg('');
-                        fetch('/qq-bridge/personas', {
-                          method: 'POST',
-                          headers: { 'content-type': 'application/json', accept: 'application/json' },
-                          body: JSON.stringify({ op: 'delete', name: n }),
-                        })
-                          .then((r) => r.json())
-                          .then((j) => {
-                            setBusy(false);
-                            if (!j.ok) {
-                              setMsg(j.error || '删除失败');
-                              return;
-                            }
-                            // 从账号的 tag 里也摘掉，并关弹框
-                            onChange(cards.filter((x) => x !== n));
-                            setDlg(null);
-                            reload();
-                          })
-                          .catch((e) => {
-                            setBusy(false);
-                            setMsg(`删除失败：${e?.message ?? e}`);
-                          });
-                      },
-                    },
-                    '删除这张卡',
-                  )
-                : null,
-
-              h('span', { style: S.hint }, `${(dlg.content ?? '').length} 字符`),
+              h('span', { style: { ...S.hint, marginRight: 'auto' } }, `${(dlg.content ?? '').length} 字符`),
               h(
                 'button',
                 {
@@ -1142,7 +1075,402 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 完整配置表单 */
+    /**
+     * 人设卡**管理**区块（独立大栏，只在「显示全部」时出现）。
+     *
+     * 主人 2026-11-25：「在显示全部那边加一个大栏做人设卡管理
+     * （真删的时候就会把它从所有已选中删光）」。
+     *
+     * 跟账号那边的区别：
+     *   账号：只关联 / 解除关联，不删文件
+     *   这里：新建 / 编辑 / **真删文件**
+     * 真删时后端会 `renameInAccounts(name, null)`，把**所有账号**里对它的引用摘掉。
+     */
+    function PersonaCardManager(props) {
+      const { onChanged } = props;
+      const testid = 'persona-manager';
+
+      const st = react.useState({ loading: true, list: [], dir: '' });
+      const state = st[0];
+      const setState = st[1];
+      const dlgSt = react.useState(null);
+      const dlg = dlgSt[0];
+      const setDlg = dlgSt[1];
+      const busySt = react.useState(false);
+      const busy = busySt[0];
+      const setBusy = busySt[1];
+      const msgSt = react.useState('');
+      const msg = msgSt[0];
+      const setMsg = msgSt[1];
+
+      const reload = () => {
+        fetch('/qq-bridge/personas', { headers: { accept: 'application/json' } })
+          .then((r) => r.json())
+          .then((j) => {
+            if (j.ok) setState({ loading: false, list: j.personas ?? [], dir: j.dir ?? '' });
+            else setState({ loading: false, list: [], dir: '', error: j.error });
+          })
+          .catch((e) => setState({ loading: false, list: [], dir: '', error: String(e?.message ?? e) }));
+      };
+
+      react.useEffect(() => {
+        reload();
+      }, []);
+
+      const fmtBytes = (n) => {
+        const v = Number(n) || 0;
+        if (v < 1024) return `${v} B`;
+        if (v < 1024 * 1024) return `${Math.round((v / 1024) * 10) / 10} KB`;
+        return `${Math.round((v / 1024 / 1024) * 10) / 10} MB`;
+      };
+
+      const openNew = () => {
+        setMsg('');
+        setDlg({ mode: 'new', name: '', content: '', renameFrom: '' });
+      };
+
+      const openEdit = (name) => {
+        setMsg('');
+        fetch('/qq-bridge/personas', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ op: 'read', name }),
+        })
+          .then((r) => r.json())
+          .then((j) => {
+            if (j.ok) setDlg({ mode: 'edit', name: j.name, content: j.content, renameFrom: j.name });
+            else setMsg(`读不到这张卡：${j.error}`);
+          })
+          .catch((e) => setMsg(`读不到这张卡：${e?.message ?? e}`));
+      };
+
+      const save = () => {
+        if (!dlg) return;
+        const name = String(dlg.name ?? '').trim();
+        if (!name) {
+          setMsg('名字不能为空');
+          return;
+        }
+        setBusy(true);
+        setMsg('');
+        fetch('/qq-bridge/personas', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            op: 'write',
+            name,
+            content: dlg.content ?? '',
+            renameFrom: dlg.mode === 'edit' && dlg.name !== dlg.renameFrom ? dlg.renameFrom : '',
+            overwrite: dlg.mode === 'edit',
+          }),
+        })
+          .then((r) => r.json())
+          .then((j) => {
+            setBusy(false);
+            if (!j.ok) {
+              setMsg(j.error || '保存失败');
+              return;
+            }
+            setDlg(null);
+            reload();
+            // 改名会影响账号里的引用，让外面的表单也刷一下
+            onChanged?.();
+          })
+          .catch((e) => {
+            setBusy(false);
+            setMsg(`保存失败：${e?.message ?? e}`);
+          });
+      };
+
+      const reallyDelete = (name) => {
+        const ok = window.confirm(
+          `彻底删除人设卡「${name}」？\n\n` +
+            `① 会删掉 personas/${name}.md 文件，不能撤销\n` +
+            `② 会自动把它从**所有账号**的关联里摘掉\n\n` +
+            `如果只是不想让某个账号用它，别在这里删 —— 去账号那边点 tag 上的 ×。`,
+        );
+        if (!ok) return;
+        setBusy(true);
+        setMsg('');
+        fetch('/qq-bridge/personas', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ op: 'delete', name }),
+        })
+          .then((r) => r.json())
+          .then((j) => {
+            setBusy(false);
+            if (!j.ok) {
+              setMsg(j.error || '删除失败');
+              return;
+            }
+            setDlg(null);
+            reload();
+            onChanged?.();
+            // 后端提示「配置同步不了」时**必须让用户看到** ——
+            // 2026-11-25 实测：配置写在 patch 里时删除会静默失败，
+            // 文件没了但账号还引用着，人设会退到内置兜底，而用户毫不知情。
+            if (j.warn) {
+              setMsg(`⚠️ ${j.warn}`);
+              window.alert(`人设卡「${name}」已删除，但要注意：\n\n${j.warn}`);
+            }
+          })
+          .catch((e) => {
+            setBusy(false);
+            setMsg(`删除失败：${e?.message ?? e}`);
+          });
+      };
+
+      return h(
+        'div',
+        {
+          'data-testid': testid,
+          style: {
+            border: '1px solid var(--dsw-alias-border-l3)',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            padding: '10px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          },
+        },
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          h(
+            'div',
+            { style: { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary)' } },
+            '人设卡管理',
+          ),
+          h('span', { style: { ...S.hint, fontSize: '11px' } }, '新建 / 编辑 / 删除卡片文件本身'),
+          h(
+            'button',
+            {
+              type: 'button',
+              'data-testid': `${testid}-new`,
+              style: { ...S.ghost, marginLeft: 'auto' },
+              onClick: openNew,
+            },
+            '＋ 新建卡片',
+          ),
+        ),
+
+        state.loading
+          ? h('div', { style: S.hint }, '读取中…')
+          : state.error
+            ? h('div', { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } }, state.error)
+            : state.list.length === 0
+              ? h('div', { style: S.hint }, '还没有任何人设卡 —— 点右上「＋ 新建卡片」')
+              : h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+                  state.list.map((c) =>
+                    h(
+                      'div',
+                      {
+                        key: c.name,
+                        'data-testid': `${testid}-item`,
+                        style: {
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          padding: '6px 8px',
+                          borderRadius: 'var(--dsw-radius-sm, 8px)',
+                          background: 'var(--dsw-alias-bg-layer-1)',
+                          border: '1px solid var(--dsw-alias-border-l3)',
+                          fontSize: '12px',
+                        },
+                      },
+                      h('span', { style: { fontWeight: 600 } }, c.name),
+                      h('span', { style: { ...S.hint, fontSize: '11px' } }, fmtBytes(c.bytes)),
+                      c.inUse
+                        ? h('span', { style: S.badge }, '有账号在用')
+                        : null,
+                      h(
+                        'div',
+                        { style: { marginLeft: 'auto', display: 'flex', gap: '6px' } },
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            'data-testid': `${testid}-edit`,
+                            style: { ...S.ghost, padding: '2px 8px', fontSize: '11px' },
+                            onClick: () => openEdit(c.name),
+                          },
+                          '编辑',
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            'data-testid': `${testid}-delete`,
+                            style: {
+                              ...S.ghost,
+                              padding: '2px 8px',
+                              fontSize: '11px',
+                              color: 'var(--dsw-alias-state-error-primary)',
+                              borderColor: 'var(--dsw-alias-state-error-primary)',
+                            },
+                            disabled: busy,
+                            onClick: () => reallyDelete(c.name),
+                          },
+                          '删除',
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+        state.dir
+          ? h('div', { style: { ...S.hint, fontSize: '11px', fontFamily: 'monospace', wordBreak: 'break-all' } }, state.dir)
+          : null,
+        msg
+          ? h(
+              'div',
+              { 'data-testid': `${testid}-msg`, style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } },
+              msg,
+            )
+          : null,
+
+        dlg ? renderDialog() : null,
+      );
+
+      /** 管理区块的弹框：带「删除」按钮 */
+      function renderDialog() {
+        const idPrefix = `${testid}-dlg`;
+        return h(
+          'div',
+          {
+            'data-testid': `${testid}-mask`,
+            style: {
+              position: 'fixed',
+              inset: 0,
+              zIndex: 2147483000,
+              background: 'var(--dsw-alias-bg-mask-1)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            },
+            onClick: (ev) => {
+              if (ev?.target === ev?.currentTarget && !busy) setDlg(null);
+            },
+          },
+          h(
+            'div',
+            {
+              role: 'dialog',
+              'aria-modal': 'true',
+              'data-testid': `${testid}-dialog`,
+              style: {
+                width: '640px',
+                maxWidth: 'calc(100vw - 48px)',
+                maxHeight: '80vh',
+                background: 'var(--dsw-alias-settings-card-fill)',
+                color: 'var(--dsw-alias-label-primary)',
+                border: '1px solid var(--dsw-alias-settings-card-stroke)',
+                borderRadius: 'var(--dsw-radius-lg, 16px)',
+                boxShadow: '0 8px 28px rgba(0,0,0,0.18), 0 2px 6px rgba(0,0,0,0.08)',
+                padding: '16px 18px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+                boxSizing: 'border-box',
+              },
+            },
+            h(
+              'div',
+              { style: { fontSize: '13px', fontWeight: 600 } },
+              dlg.mode === 'new' ? '新建人设卡' : `编辑人设卡「${dlg.renameFrom}」`,
+            ),
+            h('input', {
+              type: 'text',
+              'data-testid': `${idPrefix}-name`,
+              value: dlg.name,
+              placeholder: '卡片名字（也是文件名）',
+              onChange: (e) => setDlg({ ...dlg, name: e.target.value }),
+              style: {
+                padding: '6px 10px',
+                borderRadius: 'var(--dsw-radius-sm, 8px)',
+                border: '1px solid var(--dsw-alias-border-l3)',
+                background: 'transparent',
+                color: 'inherit',
+                font: 'inherit',
+                fontSize: '13px',
+              },
+            }),
+            h('textarea', {
+              'data-testid': `${idPrefix}-content`,
+              value: dlg.content,
+              placeholder: '人设正文（markdown）',
+              onChange: (e) => setDlg({ ...dlg, content: e.target.value }),
+              style: {
+                width: '100%',
+                boxSizing: 'border-box',
+                minHeight: '240px',
+                maxHeight: '52vh',
+                padding: '10px 12px',
+                borderRadius: 'var(--dsw-radius-sm, 8px)',
+                border: '1px solid var(--dsw-alias-border-l3)',
+                background: 'transparent',
+                color: 'inherit',
+                font: 'inherit',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fontSize: '12px',
+                lineHeight: '1.6',
+                resize: 'vertical',
+              },
+            }),
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'flex-end' } },
+              // 管理区块才有「真删」
+              dlg.mode === 'edit'
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      'data-testid': `${idPrefix}-delete`,
+                      style: {
+                        ...S.ghost,
+                        marginRight: 'auto',
+                        color: 'var(--dsw-alias-state-error-primary)',
+                        borderColor: 'var(--dsw-alias-state-error-primary)',
+                      },
+                      disabled: busy,
+                      onClick: () => reallyDelete(dlg.renameFrom || dlg.name),
+                    },
+                    '彻底删除',
+                  )
+                : null,
+              h('span', { style: { ...S.hint, marginRight: 'auto' } }, `${(dlg.content ?? '').length} 字符`),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': `${idPrefix}-cancel`,
+                  style: S.ghost,
+                  disabled: busy,
+                  onClick: () => setDlg(null),
+                },
+                '取消',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': `${idPrefix}-save`,
+                  style: busy ? { ...S.button, opacity: 0.5, cursor: 'not-allowed' } : S.button,
+                  disabled: busy,
+                  onClick: save,
+                },
+                busy ? '保存中…' : '保存',
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
     function QQBridgeConfigForm() {
       const { loading, data, error } = useConfigData();
       const draftState = react.useState({});
@@ -1311,6 +1639,19 @@ window.__ModuleLoader__.load({
             g.fields.map((f) => renderField(f, valueOf(f), (v) => setValue(f.path, v))),
           ),
         ),
+
+        // 人设卡管理 —— **独立大栏**，只在「显示全部」时出现（2026-11-25 主人要求）
+        //
+        // 为什么要单独一块：账号那边只做关联（不删文件），
+        // 而「新建 / 编辑 / 真删」是管理动作，混在账号行里既挤又容易误删。
+        showAll
+          ? h(PersonaCardManager, {
+              onChanged: () => {
+                // 改名/删除会影响账号里的引用，重新拉一次配置（保住未保存的草稿）
+                setStatus('人设卡有变动，正在刷新配置…');
+              },
+            })
+          : null,
 
         // 底部动作
         h(

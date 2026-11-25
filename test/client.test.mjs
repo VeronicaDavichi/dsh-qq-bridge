@@ -434,9 +434,31 @@ t('**表格单元格里也渲染 PersonaCardPicker**（否则会退化成文本�
   );
 });
 
-t('**弹框里有「删除这张卡」**（tag 上的 × 只是解除引用，不删文件）', () => {
+t('**账号那边只做关联**：picker 里不该有删文件的入口', () => {
   const src = loadSrc();
-  assert.ok(src.includes('删除这张卡'), '必须有彻底删除文件的入口');
+  const start = src.indexOf('function PersonaCardPicker');
+  const end = src.indexOf('function PersonaCardManager');
+  assert.ok(start > 0 && end > start, '找不到两个组件');
+  const picker = src.slice(start, end);
+  assert.ok(!picker.includes('彻底删除'), '账号那边不该能删文件');
+  assert.ok(!picker.includes("op: 'delete'"), '账号那边不该发 delete 请求');
+});
+
+t('**管理区块才有「彻底删除」**（独立大栏）', () => {
+  const src = loadSrc();
+  const mgr = src.slice(src.indexOf('function PersonaCardManager'));
+  assert.ok(mgr.includes('彻底删除'), '管理区块要有删除入口');
+  assert.ok(mgr.includes("op: 'delete'"), '管理区块要发 delete 请求');
+});
+
+t('删除确认文案说清「会从所有账号摘掉」', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('所有账号'), '要说清影响面');
+});
+
+t('**管理区块只在「显示全部」时渲染**', () => {
+  const src = loadSrc();
+  assert.ok(/showAll\s*\?\s*h\(PersonaCardManager/.test(src), '应该在 showAll 分支里');
 });
 
 t('删除要二次确认（不可逆操作）', () => {

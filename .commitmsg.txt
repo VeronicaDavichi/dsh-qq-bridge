@@ -1,64 +1,75 @@
-fix(010): 人设卡在配置页根本看不见 + 没有删除入口
+refactor(010): 人设卡拆成「账号只做关联」+「独立管理大栏」
 
-主人 2026-11-25 连着报了两个问题：
-  ① 「我没找到你的 ui 上配置这个人设卡的地方！！！！」
-  ② 「没有删除的地方，给一个」
+主人 2026-11-25 重新划分职责：
+  ① 在「显示全部」那边加一个大栏做人设卡管理（真删时会把它从所有已选中删光）
+  ② 账号这边可以添加删除人设（只做关联），但不会删除人设卡本身
 
-## 问题 ① 的根因：渲染退化了
+## UI 拆分
 
-`RowTable` 的 `cellInput` 只认识 boolean / number / list|tags，
-`personaCards` 落到了最后的**纯文本输入框**分支 ——
-所以那一列是一行逗号分隔的文字，没有按钮、没有 tag、没有弹框。
+**账号表格里的 PersonaCardPicker（只做关联）**
+- 「＋ 新建并关联」：建一张并挂上
+- 「＋ 关联已有」：把已存在的卡挂上
+- 点 tag → 看/改正文
+- tag 的 × → **只解除这个账号的关联**，文件保留
+- **去掉了**「删除这张卡」按钮
+- 底部提示「要新建 / 编辑 / 删除卡片本身，展开上面的『显示全部』→『人设卡管理』」
 
-这不是「找不到」，是**根本没渲染出来**。
+**新增 PersonaCardManager（独立大栏，只在显示全部时出现）**
+- 列出所有卡片：名字 / 大小 / 「有账号在用」标记
+- 「＋ 新建卡片」「编辑」「删除」
+- 编辑弹框里才有「彻底删除」
+- 底部显示卡片目录的绝对路径
+- 删除前 confirm 说清两件事：
+  ① 会删掉 personas/<名字>.md 文件，不能撤销
+  ② 会自动把它从**所有账号**的关联里摘掉
+  并且提示「如果只是不想让某个账号用它，别在这里删 —— 去账号那边点 ×」
 
-修：cellInput 加 `personaCards` 分支，渲染完整的 PersonaCardPicker。
+## 挖出来的真 bug：删除时引用同步静默失败
 
-## 问题 ① 的深层原因：15 个字段全平铺
+`renameInAccounts` 用 `settings.update` 写配置。配置在 `cordis.patch.yml` 里时，
+DSH 会拒绝（patch 优先级最高），异常被 try/catch 吞掉只记日志。
 
-修好渲染后还有第二层问题：accounts 表格 15 个字段一路往下排，
-「人设卡」和「私聊白名单」要滚很久才看得到。
+后果：**卡片文件删了，但账号里还引用着它** → 人设静默退到内置兜底，用户毫不知情。
 
-修：给列加 `essential` 标记，关键字段直接显示，其余收进「更多设置」折叠。
+真机复现：
+  删「测试卡」→ ok=true deleted=true
+  patch 里 personaCards 仍是 ['测试卡']
 
-  关键（6）：qq / httpTokenRef / wsTokenRef / groups / privateAllow / personaCards
-  折叠（9）：nickname / wsUrl / httpUrl / httpToken / wsToken /
-            dryRun / sessionPrefix / workspaceRoot / plugins
+修法（两层）：
 
-判断标准写进代码注释：不配就跑不起来或跑错的那几个。
+1. **抽成纯函数** `src/persona-sync.js`：
+   stripCardFromAccounts / renameCardInAccounts / accountsUsingCard
+   —— 原来埋在 index.js 闭包里，从来没法测
+   Test: `test/persona-sync.test.mjs` 18 passed
+   （含「没改的账号保持同一对象引用，避免无意义的配置 diff」）
 
-## 问题 ②：删除文件的入口
+2. **失败必须让用户看到**：
+   renameInAccounts 现在返回 { synced, reason, stillUsed, message }
+   deletePersona / writePersona 把它作为 `warn` 放进响应
+   前端收到 warn 后：弹 alert + 在区块里留红字提示
 
-tag 上的 × 只**解除这个账号的引用**，不删文件（卡片是全局的，别的账号可能在用）。
-这个取舍本身对，但缺了「彻底删掉这张卡」的入口 —— 是我的遗漏。
+   真机验证（patch 里引用着不存在的卡时删它）：
+     ok=true deleted=false
+     stillUsed: 2751722562
+     warn:
+       卡片文件已删除，但**配置写在 cordis.patch.yml 里改不动**。
+       账号 2751722562 的 personaCards 里还引用着「测试卡」。
+       请手工编辑 patch 文件把它删掉，否则这个账号会退回到内置兜底人设。
 
-修：编辑弹框里加「删除这张卡」按钮（只在编辑已有卡片时出现）：
-  - 红色描边（破坏性操作）
-  - 二次确认，文案说清「会删掉 personas/<名字>.md 文件，且不能撤销」
-  - 并提示「如果只是不想让这个账号用它，点取消，用 tag 上的 ×」
-  - 删成功后自动从账号的 tag 里摘掉，并关弹框
+## 顺带修
 
-## 顺带修：小文件显示成 0KB
-
-下拉里那张 3 字节的卡显示「132（0KB）」，看起来像坏了。
-原来写死 `Math.round(bytes / 1024 * 10) / 10 + 'KB'`。
-加 fmtBytes：< 1KB 显示 B，< 1MB 显示 KB，再大显示 MB。
+- **文件不存在时也清引用**：原来只在 `deleted === true` 时调 renameInAccounts，
+  但「引用一张早就不存在的卡」本身就该被清掉（实测就撞上了这种脏数据）
+- 字节数 < 1KB 显示 B（一张 3 字节的卡原来显示「0KB」）
+- 删掉 qqtest patch 里的测试残留
 
 ## 测试
 
-test/config-form.test.mjs +4：关键字段/折叠字段/personaCards 类型/essential 不能是 undefined
-test/client.test.mjs +5：
-  「表格单元格里也渲染 PersonaCardPicker」
-  「弹框里有删除这张卡」
-  「删除要二次确认」
-  「字节数 1KB 以下显示 B」
-  「次要字段收进更多设置」
+test/persona-sync.test.mjs 新增 18 passed（新文件）
+test/client.test.mjs 更新断言：
+  「账号那边只做关联：picker 里不该有删文件的入口」
+  「管理区块才有彻底删除」
+  「删除确认文案说清会影响所有账号」
+  「管理区块只在显示全部时渲染」
 
-全量 688 → 697 passed / 0 failed
-
-## 真机验证
-
-GET  /qq-bridge/config → accounts 关键字段 6 个、折叠 9 个
-POST { op:'delete', name:'132' } → ok，目录变 0 个文件
-
-（那张 3 字节的「132」是之前测试残留，已清掉）
+全量 700 → 718 passed / 0 failed

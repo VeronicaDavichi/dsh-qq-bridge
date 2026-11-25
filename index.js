@@ -952,10 +952,17 @@ export function apply(ctx, rawConfig) {
 
       // 改名时要同步更新所有账号里引用的旧名字，否则账号会指向一张不存在的卡
       const from = String(renameFrom ?? '').trim();
+      let sync = null;
       if (from && from !== r.name) {
-        await renameInAccounts(from, r.name);
+        sync = await renameInAccounts(from, r.name);
       }
-      return { ok: true, name: r.name, bytes: r.bytes };
+      return {
+        ok: true,
+        name: r.name,
+        bytes: r.bytes,
+        // 同步失败时把 warn 一起给前端（否则用户完全不知道配置没跟上）
+        ...(sync && !sync.synced ? { warn: sync.message, stillUsed: sync.stillUsed } : {}),
+      };
     } catch (e) {
       return { ok: false, error: humanizeFsError(e) };
     }
@@ -970,10 +977,17 @@ export function apply(ctx, rawConfig) {
       const r = await deleteCard(dir, name);
       if (r.deleted) {
         log(`[persona] 已删除人设卡「${name}」`);
-        // 从所有账号的引用里摘掉（否则会指向不存在的卡）
-        await renameInAccounts(name, null);
       }
-      return { ok: true, deleted: r.deleted };
+      // ⚠️ 不管文件在不在，都要清引用。
+      // 2026-11-25 实测：文件早就不存在了（用户手工删过），
+      // 但 patch 里还引用着它 —— 那种「指向不存在的卡」本身就该被清掉。
+      const sync = await renameInAccounts(name, null);
+      return {
+        ok: true,
+        deleted: r.deleted,
+        // 同步失败时把 warn 一起给前端
+        ...(sync && !sync.synced ? { warn: sync.message, stillUsed: sync.stillUsed } : {}),
+      };
     } catch (e) {
       return { ok: false, error: humanizeFsError(e) };
     }
@@ -982,31 +996,64 @@ export function apply(ctx, rawConfig) {
   /**
    * 把账号配置里引用的卡片名从 `from` 改成 `to`（to 为 null 则删掉）。
    *
-   * 改的是配置（settings），所以走 settings.update —— 和 /config 的保存同一条路。
-   * 失败只记日志：卡片文件已经动完了，配置没跟上不该让用户看到「保存失败」。
+   * ⚠️ 2026-11-25 发现的真问题：配置在 `cordis.patch.yml` 里时，
+   * `settings.update` 会被 DSH 拒绝（patch 优先级最高）。异常被吞掉只记日志，
+   * 于是「删卡片时从所有账号摘掉引用」会**静默失败**，账号指向一张不存在的卡。
+   *
+   * 所以这里失败时必须留下**可操作的提示**（不是默默吞掉）：
+   * 告诉用户哪些账号还引用着这张卡，让他手工去 patch 里删。
    */
   const renameInAccounts = async (from, to) => {
     const settings = ctx.get('settings');
-    if (!settings) return;
+    if (!settings) return { synced: false, reason: 'settings 服务不可用' };
     try {
       const mine = findSettingsEntry(settings);
-      if (!mine) return;
+      if (!mine) return { synced: false, reason: '找不到插件的配置项' };
       const accounts = Array.isArray(mine.value?.accounts) ? mine.value.accounts : [];
-      let changed = false;
-      const next = accounts.map((a) => {
-        const cards = Array.isArray(a?.personaCards) ? a.personaCards : [];
-        if (!cards.includes(from)) return a;
-        changed = true;
-        const replaced = to
-          ? cards.map((n) => (n === from ? to : n))
-          : cards.filter((n) => n !== from);
-        return { ...a, personaCards: replaced };
-      });
-      if (!changed) return;
-      await settings.update('qq-bridge', { accounts: next }, mine.revision);
+
+      const { renameCardInAccounts, stripCardFromAccounts, accountsUsingCard } = await import(
+        './src/persona-sync.js'
+      );
+      const r = to
+        ? renameCardInAccounts(accounts, from, to)
+        : stripCardFromAccounts(accounts, from);
+      if (!r.changed) return { synced: true, changed: false };
+
+      await settings.update('qq-bridge', { accounts: r.accounts }, mine.revision);
       log(`[persona] 账号配置里引用的「${from}」已${to ? `改为「${to}」` : '移除'}`);
+      return { synced: true, changed: true };
     } catch (e) {
-      log(`[persona] 同步账号引用失败（卡片文件已改，配置需手动调整）：${e?.message ?? e}`);
+      const msg = String(e?.message ?? e);
+      // patch 覆盖是**最常见**的情况 —— 这时必须把「还有谁在引用」告诉用户，
+      // 因为他得手工去 patch 文件里删（2026-11-25 实测：默认只记日志，用户完全不知道）
+      const isPatchOverridden = /overridden by a home patch|patch/i.test(msg);
+      let stillUsed = [];
+      try {
+        const mine = findSettingsEntry(settings);
+        const accounts = Array.isArray(mine?.value?.accounts) ? mine.value.accounts : [];
+        const { accountsUsingCard } = await import('./src/persona-sync.js');
+        stillUsed = accountsUsingCard(accounts, from);
+      } catch {
+        /* 查不到就算了 */
+      }
+
+      if (isPatchOverridden) {
+        log(
+          `[persona] ⚠️ 配置写在 cordis.patch.yml 里改不动 —— ` +
+            `账号 ${stillUsed.join(', ') || '（未知）'} 仍引用着「${from}」，需要手工去 patch 里删`,
+        );
+        return {
+          synced: false,
+          reason: 'patch-overridden',
+          stillUsed,
+          message:
+            `卡片文件已${to ? '改名' : '删除'}，但**配置写在 cordis.patch.yml 里改不动**。\n` +
+            `账号 ${stillUsed.join(', ') || '（未知）'} 的 personaCards 里还引用着「${from}」。\n` +
+            `请手工编辑 patch 文件把它删掉，否则这个账号会退回到内置兜底人设。`,
+        };
+      }
+      log(`[persona] ⚠️ 同步账号引用失败：${msg}`);
+      return { synced: false, reason: 'error', stillUsed, message: `同步账号引用失败：${msg}` };
     }
   };
 
