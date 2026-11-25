@@ -357,7 +357,11 @@ export function apply(ctx, rawConfig) {
     // 诊断日志：先确认「收到了」，再判断「为什么不处理」
     log(`[in] ${who} ${msg.scope}:${msg.targetId} from ${msg.senderId} at=${msg.atSelf} "${msg.text.slice(0, 30)}"`);
 
-    if (!msg.text) return; // 纯图片/表情先不处理（P0）
+    // 纯表情/纯转发（既没文字也没图片）才跳过。
+    // ⚠️ 2026-11-25 修：原来写的是 `if (!msg.text) return` ——
+    // 一旦某条消息只有图片段、transport 又没拼 `[图片]` 占位符，图就被直接丢了。
+    // 有图就必须放行，否则模型永远看不到图。
+    if (!msg.text && !(Array.isArray(msg.images) && msg.images.length)) return;
     if (!isAllowedFor(account, msg, config)) {
       // 诊断日志要能回答「为什么这条没被处理」：
       // 2026-11-25 起白名单在账号级，所以要打这个账号自己的名单
@@ -459,10 +463,60 @@ export function apply(ctx, rawConfig) {
       const finalText =
         repeatPlan.offer && !layered ? `${triggerText}\n\n${repeatPlan.hint}` : triggerText;
 
+      // ── 图片：下载 → 存附件 → 塞进 message.content（2026-11-25 修）──
+      //
+      // 修之前的表现：群里发图，机器人回「除了图啥也没有啊 / 我瞎，天生的」
+      // —— 因为 transport 只拼了 `[图片]` 占位文字，图片本体从未交给模型。
+      //
+      // 两个前提缺一不可（与 src/vision.js 的判定一致）：
+      //   ① 模型声明支持图片（inputModalities 含 image）
+      //   ② attachments 服务可用（有地方存图）
+      // 任一不满足就退回「只发文字」，并在日志里说清原因，别让用户以为模型瞎。
+      const imageBlocks = [];
+      const imageUrls = Array.isArray(msg.images) ? msg.images.map((x) => x?.url).filter(Boolean) : [];
+      if (imageUrls.length) {
+        try {
+          const attachments = ctx.get('attachments');
+          if (!attachments) {
+            log(`[${key}] 收到 ${imageUrls.length} 张图，但 attachments 服务不可用 —— 只能当文字处理`);
+          } else {
+            const { probeVision } = await import('./src/vision.js');
+            const probe = await probeVision({ ctx, config });
+            if (!probe.ready) {
+              log(
+                `[${key}] 收到 ${imageUrls.length} 张图，但当前模型看不了图（${probe.code}：${probe.reason}）` +
+                  ` —— 只能当文字处理。想让它看图：在配置里选一个支持图片的模型`,
+              );
+            } else {
+              const { makeDownloader, makeImageSaver } = await import('./src/sticker-adapter.js');
+              const download = makeDownloader({});
+              const saveImage = makeImageSaver(attachments);
+              // 最多 4 张：防有人一次甩 20 张把上下文和钱包打穿
+              for (const url of imageUrls.slice(0, 4)) {
+                try {
+                  const dl = await download(url);
+                  const ref = await saveImage(dl);
+                  imageBlocks.push({ type: 'image', attachment: ref });
+                } catch (e) {
+                  // 单张失败不影响其它张，也不影响文字
+                  log(`[${key}] 图片下载/存附件失败（跳过这张）：${String(e?.message ?? e).slice(0, 120)}`);
+                }
+              }
+              if (imageBlocks.length) {
+                log(`[${key}] 已把 ${imageBlocks.length} 张图交给模型（模型 ${probe.target?.model ?? '?'}）`);
+              }
+            }
+          }
+        } catch (e) {
+          log(`[${key}] 图片处理链路异常（退回纯文字）：${String(e?.message ?? e).slice(0, 120)}`);
+        }
+      }
+
       const message = {
         id: `qq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         role: 'user',
-        content: [{ type: 'text', text: finalText }],
+        // 图片在文本**之前**：多数模型的惯例是「先看图再读要求」
+        content: [...imageBlocks, { type: 'text', text: finalText || '[发来一张图片]' }],
         source: { kind: 'user' },
       };
 

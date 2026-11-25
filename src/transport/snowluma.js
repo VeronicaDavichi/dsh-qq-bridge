@@ -307,7 +307,7 @@ export class SnowLumaTransport {
  * OneBot v11 消息 → 内部结构。
  * 只提取 P0 需要的：文本、@、引用。
  */
-function toInbound(payload, selfId) {
+export function toInbound(payload, selfId) {
   const scope = payload.message_type === 'group' ? 'group' : 'private';
   const targetId = scope === 'group' ? String(payload.group_id ?? '') : String(payload.user_id ?? '');
   const senderId = String(payload.user_id ?? '');
@@ -317,6 +317,9 @@ function toInbound(payload, selfId) {
   let text = '';
   let atSelf = false;
   let quoteSelf = false;
+  // 图片 URL 单独收集（2026-11-25 修：原来只拼 '[图片]' 占位文字，
+  // 图片本体被丢掉，模型只能说「我看不到图」）
+  const images = [];
   for (const seg of segments) {
     if (seg?.type === 'text') text += seg.data?.text ?? '';
     else if (seg?.type === 'at') {
@@ -329,6 +332,9 @@ function toInbound(payload, selfId) {
       text += '[表情]';
     } else if (seg?.type === 'image') {
       text += '[图片]';
+      // OneBot v11：图片段带 url（部分实现放 file / path）
+      const url = String(seg.data?.url ?? seg.data?.file ?? seg.data?.path ?? '').trim();
+      if (/^https?:\/\//i.test(url)) images.push({ url });
     }
   }
 
@@ -341,6 +347,8 @@ function toInbound(payload, selfId) {
     messageId: String(payload.message_id ?? ''),
     atSelf,
     quoteSelf,
+    // 空数组表示这条消息没有图片
+    images,
     time: Number(payload.time ?? Math.floor(Date.now() / 1000)) * 1000,
   };
 }
