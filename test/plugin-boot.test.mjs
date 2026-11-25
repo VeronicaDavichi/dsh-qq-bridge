@@ -101,6 +101,11 @@ const baseConfig = (over = {}) => ({
       httpTokenRef: 'QQ_H',
       wsTokenRef: 'QQ_W',
       groups: ['914841492'],
+      privateAllow: ['505456846'],
+      // 2026-11-25：运行范围移到账号级
+      dryRun: true,
+      sessionPrefix: 'test-',
+      workspaceRoot: '',
       plugins: [],
       personPrefix: '',
     },
@@ -112,7 +117,6 @@ const baseConfig = (over = {}) => ({
   context: { thresholdRatio: 0.75, targetRatio: 0.3, thresholdTokensOverride: 0 },
   emergency: { contactQQ: '505456846', cooldownMs: 300000 },
   server: { enabled: false },
-  runtime: { groupAllow: [], privateAllow: ['505456846'], dryRun: true, sessionPrefix: 'test-', workspaceRoot: '' },
   ...over,
 });
 

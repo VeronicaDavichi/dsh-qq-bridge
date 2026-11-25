@@ -1,109 +1,187 @@
-// 多账号路由的纯函数测试。
+// 会话 key / 白名单判定的测试。
+//
+// ⚠️ 2026-11-25 重构：运行范围从全局移到**账号级**。
+//   原来是 `runtime.groupAllow` / `runtime.privateAllow` 一套管所有账号，
+//   现在每个账号有自己的 `groups` / `privateAllow`。
+//   这个文件的断言全部按新结构重写。
+//
 // 跑法：node test/accounts.test.mjs
 import assert from 'node:assert';
-import { sessionKeyOf, encodeSessionId, isAllowedFor } from '../src/accounts.js';
+import {
+  sessionKeyOf,
+  encodeSessionId,
+  isAllowedFor,
+  privateAllowList,
+  groupAllowList,
+} from '../src/accounts.js';
 
 let pass = 0;
 let fail = 0;
 function t(name, fn) {
-  try { fn(); console.log(`  ✅ ${name}`); pass++; }
-  catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
+  try {
+    const ret = fn();
+    if (ret && typeof ret.then === 'function') throw new Error('本文件用同步 t()');
+    console.log(`  ✅ ${name}`); pass++;
+  } catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
 }
 
-const acc = (qq, groups) => ({ qq, groups });
-const gmsg = (tid) => ({ scope: 'group', targetId: String(tid), senderId: '111' });
-const pmsg = (sid) => ({ scope: 'private', targetId: String(sid), senderId: String(sid) });
-const cfg = (over = {}) => ({ runtime: { privateAllow: ['505456846'], groupAllow: [], ...over } });
+/** 造一个账号（默认配置齐全） */
+const acc = (qq = '1', over = {}) => ({
+  qq,
+  groups: ['914841492'],
+  privateAllow: ['505456846'],
+  ...over,
+});
+
+/** 群消息 */
+const gmsg = (targetId, over = {}) => ({ scope: 'group', targetId: String(targetId), senderId: '999', ...over });
+/** 私聊消息 */
+const pmsg = (senderId) => ({ scope: 'private', senderId: String(senderId), targetId: String(senderId) });
 
 console.log('=== sessionKeyOf ===');
 
-t('带账号前缀', () => {
-  assert.strictEqual(sessionKeyOf(acc('2751722562'), gmsg(914841492)), '2751722562:group:914841492');
+t('群聊 key = QQ:group:群号', () => {
+  assert.strictEqual(sessionKeyOf(acc('2751722562'), gmsg('914841492')), '2751722562:group:914841492');
 });
 
-t('私聊也带账号', () => {
-  assert.strictEqual(sessionKeyOf(acc('2751722562'), pmsg(505456846)), '2751722562:private:505456846');
-});
-
-t('不同账号同一个群 → 不同 key（关键）', () => {
-  const a = sessionKeyOf(acc('111'), gmsg(999));
-  const b = sessionKeyOf(acc('222'), gmsg(999));
-  assert.notStrictEqual(a, b);
+t('私聊 key 用 senderId（targetId 可能是机器人自己）', () => {
+  assert.strictEqual(
+    sessionKeyOf(acc('2751722562'), { scope: 'private', senderId: '505456846', targetId: '2751722562' }),
+    '2751722562:private:505456846',
+  );
 });
 
 console.log('\n=== encodeSessionId ===');
 
-t('新格式：账号-g-群号', () => {
-  assert.strictEqual(encodeSessionId('2751722562:group:914841492'), 'qqb-2751722562-g-914841492');
+t('群 → <prefix><QQ>-g-<群号>', () => {
+  assert.strictEqual(encodeSessionId('2751722562:group:914841492', 'qqb-'), 'qqb-2751722562-g-914841492');
 });
 
-t('新格式：账号-p-QQ号', () => {
-  assert.strictEqual(encodeSessionId('2751722562:private:505456846'), 'qqb-2751722562-p-505456846');
+t('私聊 → <prefix><QQ>-p-<QQ号>', () => {
+  assert.strictEqual(encodeSessionId('2751722562:private:505456846', 'qqb-'), 'qqb-2751722562-p-505456846');
 });
 
-t('旧格式仍兼容（没有账号前缀）', () => {
-  assert.strictEqual(encodeSessionId('group:914841492'), 'qqb-g-914841492');
+t('能换前缀', () => {
+  assert.strictEqual(encodeSessionId('1:group:2', 'qqtest-'), 'qqtest-1-g-2');
 });
 
-t('自定义前缀', () => {
-  assert.strictEqual(encodeSessionId('111:group:1', 'qqtest-'), 'qqtest-111-g-1');
+t('坏 key 不崩，返回 invalid', () => {
+  assert.strictEqual(encodeSessionId('坏掉', 'qqb-'), 'qqb-invalid');
+  assert.strictEqual(encodeSessionId(null, 'qqb-'), 'qqb-invalid');
 });
 
-t('不同账号同一群 → 不同 session id', () => {
-  assert.notStrictEqual(
-    encodeSessionId('111:group:999'),
-    encodeSessionId('222:group:999'),
-  );
+console.log('\n=== 群白名单（账号级）===');
+
+t('群在白名单里 → 接管', () => {
+  assert.strictEqual(isAllowedFor(acc(), gmsg('914841492')), true);
 });
 
-console.log('\n=== isAllowedFor ===');
-
-t('群名单为空 → 不接管', () => {
-  assert.strictEqual(isAllowedFor(acc('1'), gmsg(999), cfg()), false);
+t('群不在白名单 → 拒绝', () => {
+  assert.strictEqual(isAllowedFor(acc(), gmsg('485490399')), false);
 });
 
-t('全局群名单命中 → 接管', () => {
-  assert.strictEqual(isAllowedFor(acc('1'), gmsg(999), cfg({ groupAllow: ['999'] })), true);
+t('**白名单为空 → 一个群都不接管**（安全默认）', () => {
+  assert.strictEqual(isAllowedFor(acc('1', { groups: [] }), gmsg('914841492')), false);
 });
 
-t('账号级名单覆盖全局', () => {
-  const c = cfg({ groupAllow: ['999'] });
-  // 账号只接 888，所以 999 不该接
-  assert.strictEqual(isAllowedFor(acc('1', ['888']), gmsg(999), c), false);
-  assert.strictEqual(isAllowedFor(acc('1', ['888']), gmsg(888), c), true);
+t('白名单有多个群 → 都放行', () => {
+  const a = acc('1', { groups: ['1', '2', '3'] });
+  assert.strictEqual(isAllowedFor(a, gmsg('1')), true);
+  assert.strictEqual(isAllowedFor(a, gmsg('3')), true);
+  assert.strictEqual(isAllowedFor(a, gmsg('4')), false);
 });
 
-t('账号级名单为空数组 → 退回全局', () => {
-  const c = cfg({ groupAllow: ['999'] });
-  assert.strictEqual(isAllowedFor(acc('1', []), gmsg(999), c), true);
+t('数字/字符串混用也能匹配', () => {
+  assert.strictEqual(isAllowedFor(acc('1', { groups: ['914841492'] }), gmsg(914841492)), true);
 });
 
-t('私聊：只有私聊白名单里的号能触发', () => {
-  assert.strictEqual(isAllowedFor(acc('1'), pmsg('505456846'), cfg()), true);
+t('**不同账号各自的白名单互不影响**（这次重构的核心）', () => {
+  const a = acc('111', { groups: ['1'] });
+  const b = acc('222', { groups: ['2'] });
+  assert.strictEqual(isAllowedFor(a, gmsg('1')), true);
+  assert.strictEqual(isAllowedFor(a, gmsg('2')), false);
+  assert.strictEqual(isAllowedFor(b, gmsg('2')), true);
+  assert.strictEqual(isAllowedFor(b, gmsg('1')), false);
 });
 
-t('私聊：陌生人拒绝', () => {
-  assert.strictEqual(isAllowedFor(acc('1'), pmsg('999'), cfg()), false);
+t('白名单里的空白项被忽略', () => {
+  const a = acc('1', { groups: ['  ', '914841492', ''] });
+  assert.strictEqual(isAllowedFor(a, gmsg('914841492')), true);
+  assert.strictEqual(isAllowedFor(a, gmsg('  ')), false);
 });
 
-t('私聊：白名单为空时全拒（安全默认）', () => {
-  assert.strictEqual(isAllowedFor(acc('1'), pmsg('505456846'), cfg({ privateAllow: [] })), false);
+console.log('\n=== 私聊白名单（账号级）===');
+
+t('私聊号在白名单里 → 接管', () => {
+  assert.strictEqual(isAllowedFor(acc(), pmsg('505456846')), true);
 });
 
-t('私聊：白名单有多个号时都放行', () => {
-  const c = cfg({ privateAllow: ['505456846', '111'] });
-  assert.strictEqual(isAllowedFor(acc('1'), pmsg('505456846'), c), true);
-  assert.strictEqual(isAllowedFor(acc('1'), pmsg('111'), c), true);
-  assert.strictEqual(isAllowedFor(acc('1'), pmsg('999'), c), false);
+t('陌生人 → 拒绝', () => {
+  assert.strictEqual(isAllowedFor(acc(), pmsg('999')), false);
 });
 
-t('**ownerQQ 字段已彻底删除**（不做兼容）', () => {
-  // 传了也不会生效：privateAllow 为空就是全拒
-  assert.strictEqual(isAllowedFor(acc('1'), pmsg('505456846'), cfg({ privateAllow: [], ownerQQ: '505456846' })), false);
+t('**白名单为空 → 私聊全拒**（不是「谁都回」）', () => {
+  assert.strictEqual(isAllowedFor(acc('1', { privateAllow: [] }), pmsg('505456846')), false);
 });
 
-t('群号数字/字符串都能匹配', () => {
-  assert.strictEqual(isAllowedFor(acc('1', [999]), gmsg(999), cfg()), true);
+t('白名单有多个号 → 都放行', () => {
+  const a = acc('1', { privateAllow: ['505456846', '111'] });
+  assert.strictEqual(isAllowedFor(a, pmsg('505456846')), true);
+  assert.strictEqual(isAllowedFor(a, pmsg('111')), true);
+  assert.strictEqual(isAllowedFor(a, pmsg('999')), false);
+});
+
+t('**私聊白名单不影响群聊**', () => {
+  const a = acc('1', { privateAllow: [] });
+  assert.strictEqual(isAllowedFor(a, gmsg('914841492')), true, '群聊该照常');
+});
+
+t('**群白名单不影响私聊**', () => {
+  const a = acc('1', { groups: [] });
+  assert.strictEqual(isAllowedFor(a, pmsg('505456846')), true, '私聊该照常');
+});
+
+t('不同账号的私聊白名单互不影响', () => {
+  const a = acc('111', { privateAllow: ['1'] });
+  const b = acc('222', { privateAllow: ['2'] });
+  assert.strictEqual(isAllowedFor(a, pmsg('1')), true);
+  assert.strictEqual(isAllowedFor(a, pmsg('2')), false);
+  assert.strictEqual(isAllowedFor(b, pmsg('2')), true);
+});
+
+console.log('\n=== 辅助函数 ===');
+
+t('privateAllowList 去重去空', () => {
+  assert.deepStrictEqual(privateAllowList({ privateAllow: ['1', ' 1 ', '2', '', '  '] }), ['1', '2']);
+});
+
+t('privateAllowList 非数组不崩', () => {
+  assert.deepStrictEqual(privateAllowList({}), []);
+  assert.deepStrictEqual(privateAllowList({ privateAllow: 'not-array' }), []);
+  assert.deepStrictEqual(privateAllowList(null), []);
+});
+
+t('groupAllowList 去重去空', () => {
+  assert.deepStrictEqual(groupAllowList({ groups: ['1', '1', '2', ''] }), ['1', '2']);
+});
+
+t('groupAllowList 非数组不崩', () => {
+  assert.deepStrictEqual(groupAllowList({}), []);
+  assert.deepStrictEqual(groupAllowList({ groups: 42 }), []);
+});
+
+console.log('\n=== 已删除的旧字段（不做兼容）===');
+
+t('**ownerQQ 传了也不生效**', () => {
+  const a = acc('1', { privateAllow: [], ownerQQ: '505456846' });
+  assert.strictEqual(isAllowedFor(a, pmsg('505456846')), false);
+});
+
+t('**全局 runtime 传了也不生效**', () => {
+  const a = acc('1', { groups: [], privateAllow: [] });
+  const cfg = { runtime: { groupAllow: ['914841492'], privateAllow: ['505456846'] } };
+  assert.strictEqual(isAllowedFor(a, gmsg('914841492'), cfg), false, '群：不再看全局');
+  assert.strictEqual(isAllowedFor(a, pmsg('505456846'), cfg), false, '私聊：不再看全局');
 });
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);

@@ -28,6 +28,12 @@ function t(name, fn) {
 
 /**
  * 遍历所有叶子字段。
+ *
+ * ⚠️ 2026-11-25 修：以前只展开 `type === 'object'`，但 schemastery 的
+ * 数组元素在 **`inner`**（不是 dict）。所以 `accounts[]` 里那 15 个字段
+ * **一直没被这个测试覆盖** —— 也就是说它们的「人话四件套」从来没被检查过。
+ * 现在把 array 也展开（路径写成 `accounts.<key>`，不带下标）。
+ *
  * @returns {Array<{ path: string, schema: object, desc: string }>}
  */
 function leaves(schema, prefix = '') {
@@ -38,9 +44,18 @@ function leaves(schema, prefix = '') {
     const path = prefix ? `${prefix}.${k}` : k;
     const meta = v.meta ?? {};
     const desc = String(meta.description ?? '');
-    const isObj = v.type === 'object' && v.dict;
-    if (isObj) out.push(...leaves(v, path));
-    else out.push({ path, schema: v, desc, meta });
+
+    // 对象：递归进 dict
+    if (v.type === 'object' && v.dict) {
+      out.push(...leaves(v, path));
+      continue;
+    }
+    // 数组：元素在 inner，递归展开它的字段（不带下标，便于断言）
+    if (v.type === 'array' && v.inner?.dict) {
+      out.push(...leaves(v.inner, path));
+      continue;
+    }
+    out.push({ path, schema: v, desc, meta });
   }
   return out;
 }
@@ -50,8 +65,8 @@ const PATHS = ALL.map((f) => f.path);
 
 console.log('=== 结构完整性 ===');
 
-t('字段数与预期一致（47 个叶子字段 —— 2026-11-24 加了 sticker.lexiconGroup）', () => {
-  assert.strictEqual(ALL.length, 47);
+t('字段数与预期一致（56 个叶子字段 —— 2026-11-25 运行范围移到账号级 + 展开 accounts）', () => {
+  assert.strictEqual(ALL.length, 56);
 });
 
 t('**send 组里没有重复定义**（2026-11-24 bug：maxSendPerHour 被覆盖成死配置）', () => {
@@ -125,8 +140,8 @@ t('概率字段的说明里给了具体推荐数值', () => {
 console.log('\n=== 危险 / 高影响字段：必须有边界警告 ===');
 
 const NEEDS_WARNING = [
-  ['accounts', '账号列表'],
-  ['runtime.groupAllow', '群白名单'],
+  ['accounts.qq', '账号 QQ'],
+  ['accounts.groups', '群白名单（账号级）'],
   ['repeat.rate', '复读频率'],
   ['sticker.visionModel', '视觉模型'],
 ];
@@ -147,9 +162,18 @@ t('**没有「插件总开关」字段**（2026-11-24 彻底删除，不是隐�
   assert.strictEqual(ALL.find((f) => f.path === 'enabled'), undefined);
 });
 
-t('runtime.groupAllow 默认空（不接管任何群）', () => {
-  const f = ALL.find((x) => x.path === 'runtime.groupAllow');
+t('accounts.groups 默认空（这个账号不接管任何群）', () => {
+  const f = ALL.find((x) => x.path === 'accounts.groups');
   assert.deepStrictEqual(f.meta.default, []);
+});
+
+t('accounts.privateAllow 默认空（私聊全拒）', () => {
+  const f = ALL.find((x) => x.path === 'accounts.privateAllow');
+  assert.deepStrictEqual(f.meta.default, []);
+});
+
+t('**没有全局 runtime 组了**（运行范围全在账号里）', () => {
+  assert.strictEqual(ALL.find((f) => f.path.startsWith('runtime.')), undefined);
 });
 
 t('repeat.enabled 默认关闭', () => {
@@ -172,9 +196,9 @@ t('llm.provider/model 默认空（跟 DSH 设置走，不打架）', () => {
 
 console.log('\n=== volatile 标记（REQ-6：热改即生效）===');
 
-t('顶层 11 个可热改组都标了 volatile', () => {
+t('顶层 10 个可热改组都标了 volatile', () => {
   const groups = ['accounts', 'wake', 'send', 'llm', 'quick', 'repeat', 'tools',
-    'emergency', 'context', 'runtime', 'sticker'];
+    'emergency', 'context', 'sticker'];
   for (const g of groups) {
     const s = Config.dict[g];
     assert.strictEqual(s.meta?.volatile, true, `${g} 没标 volatile`);

@@ -31,7 +31,6 @@ export function preflight(config) {
   const add = (level, path, what, fix) => issues.push({ level, path, what, fix });
 
   const accounts = Array.isArray(config?.accounts) ? config.accounts : [];
-  const runtime = config?.runtime ?? {};
   const wake = config?.wake ?? {};
   const send = config?.send ?? {};
   const llm = config?.llm ?? {};
@@ -121,33 +120,36 @@ export function preflight(config) {
     }
   });
 
-  // ── 3. 群白名单：空 = 一个群都不接 ─────────────────────────
-  const globalGroups = (runtime.groupAllow ?? []).map((g) => String(g).trim()).filter(Boolean);
-  const accountGroups = usable.flatMap((a) =>
-    (a.groups ?? []).map((g) => String(g).trim()).filter(Boolean),
-  );
-  if (usable.length > 0 && globalGroups.length === 0 && accountGroups.length === 0) {
-    add(
-      'warn',
-      'runtime.groupAllow',
-      '群白名单是空的 —— **一个群都不会接管**（这是安全默认）',
-      '在「运行范围 → 允许接管的群号」里填群号，或在账号级 groups 里填。' +
-        '配完 token 发现机器人不理人，多半就是这个',
-    );
-  }
+  // ── 3+4. 逐账号检查运行范围（2026-11-25 移到账号级）────────
+  accounts.forEach((a, i) => {
+    const qq = String(a?.qq ?? '').trim();
+    if (!qq) return; // 已经在上面的 qq 检查里报过
+    const at = `accounts[${i}]`;
 
-  // ── 4. 私聊白名单：空 = 私聊全拒 ─────────────────────────
-  const privateAllow = (Array.isArray(runtime.privateAllow) ? runtime.privateAllow : [])
-    .map((v) => String(v).trim())
-    .filter(Boolean);
-  if (privateAllow.length === 0) {
-    add(
-      'warn',
-      'runtime.privateAllow',
-      '私聊允许范围是空的 —— **所有私聊都会被拒绝**',
-      '填你自己的 QQ 号（可填多个）。群聊不受影响',
-    );
-  }
+    const groups = (Array.isArray(a?.groups) ? a.groups : [])
+      .map((g) => String(g).trim())
+      .filter(Boolean);
+    if (groups.length === 0) {
+      add(
+        'warn',
+        `${at}.groups`,
+        `账号 ${qq} 的群白名单是空的 —— **这个账号一个群都不接管**`,
+        '填要接的群号。配完 token 发现机器人不理人，多半就是这个',
+      );
+    }
+
+    const priv = (Array.isArray(a?.privateAllow) ? a.privateAllow : [])
+      .map((v) => String(v).trim())
+      .filter(Boolean);
+    if (priv.length === 0) {
+      add(
+        'warn',
+        `${at}.privateAllow`,
+        `账号 ${qq} 的私聊允许范围是空的 —— **私聊全部拒绝**`,
+        '填你自己的 QQ 号（可填多个）。群聊不受影响',
+      );
+    }
+  });
 
   // ── 5. 永不唤醒组合：@ 关 + 概率 0 + 无关键词 ──────────────
   const atMention = wake.atMention !== false;

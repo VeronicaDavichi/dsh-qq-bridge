@@ -1,49 +1,63 @@
-// 多账号支持：每个机器人账号一套连接 + 状态，互相隔离。
+// 会话 key 与白名单判定。
 //
-// 设计要点：
-// - session key 带账号前缀（`2751722562:group:914841492`），不同账号的同群互不干扰
-// - session id 也带账号（`qqb-2751722562-g-914841492`），Workspace 才能分开
-// - 故障上报（FaultReporter）共享一份，健康面板能看到所有账号
-// - 群名单（groupAllow）目前是全局的：哪个账号接哪些群，用账号级覆盖
+// ⚠️ 2026-11-25 改动：运行范围从全局移到**账号级**。
+//   原来是 `runtime.groupAllow` / `runtime.privateAllow` 一套管所有账号，
+//   现在每个账号有自己的 `groups` / `privateAllow` ——
+//   因为多账号场景下，「A 号接这三个群、B 号接那两个群」才是常态。
 
 /**
- * 拼会话 key：`<账号QQ>:<group|private>:<目标>`
+ * 会话 key：`<QQ>:<group|private>:<目标>`
+ *
  * @param {{qq: string}} account
- * @param {{scope: string, targetId: string}} msg
+ * @param {object} msg
+ * @returns {string}
  */
 export function sessionKeyOf(account, msg) {
-  return `${account.qq}:${msg.scope}:${msg.targetId}`;
+  const scope = msg?.scope === 'private' ? 'private' : 'group';
+  const target = scope === 'private' ? msg?.senderId : msg?.targetId;
+  return `${account.qq}:${scope}:${target}`;
 }
 
 /**
- * key → DSH session id
- * `2751722562:group:914841492` → `qqb-2751722562-g-914841492`
+ * 会话 id：`<prefix><QQ>-<g|p>-<目标>`
  *
- * @param {string} key
+ * @param {string} key    sessionKeyOf 的结果
  * @param {string} [prefix='qqb-']
+ * @returns {string}
  */
 export function encodeSessionId(key, prefix = 'qqb-') {
-  const parts = String(key).split(':');
-  if (parts.length !== 3) {
-    // 兼容旧格式（没有账号前缀）
-    const [scope, id] = parts;
-    return `${prefix}${scope === 'group' ? 'g' : 'p'}-${id}`;
-  }
+  const parts = String(key ?? '').split(':');
+  if (parts.length < 3) return `${prefix}invalid`;
   const [qq, scope, id] = parts;
   return `${prefix}${qq}-${scope === 'group' ? 'g' : 'p'}-${id}`;
 }
 
 /**
- * 私聊允许范围。
+ * 这个账号的私聊白名单。
  *
- * 只有 `privateAllow` 一个来源 —— 旧的 `ownerQQ` 字段已经删除（2026-11-24，
- * 主人明确「根本没有旧数据」，不做兼容）。
+ * 只有 `privateAllow` 一个来源 —— 旧的 `runtime.ownerQQ` 和
+ * 全局 `runtime.privateAllow` 都已删除（2026-11-25 移到账号级）。
  *
- * @param {object} config
+ * @param {{privateAllow?: string[]}} account
  * @returns {string[]}
  */
-export function privateAllowList(config) {
-  const raw = config?.runtime?.privateAllow;
+export function privateAllowList(account) {
+  const raw = account?.privateAllow;
+  const out = [];
+  for (const v of Array.isArray(raw) ? raw : []) {
+    const s = String(v ?? '').trim();
+    if (s && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
+/**
+ * 这个账号的群白名单。
+ * @param {{groups?: string[]}} account
+ * @returns {string[]}
+ */
+export function groupAllowList(account) {
+  const raw = account?.groups;
   const out = [];
   for (const v of Array.isArray(raw) ? raw : []) {
     const s = String(v ?? '').trim();
@@ -54,23 +68,21 @@ export function privateAllowList(config) {
 
 /**
  * 该账号是否接管这个会话。
- * @param {{qq: string}} account
+ *
+ * @param {{qq: string, groups?: string[], privateAllow?: string[]}} account
  * @param {object} msg
- * @param {object} config
+ * @param {object} [_config]  保留参数位（历史调用方会传），现在不用了
+ * @returns {boolean}
  */
-export function isAllowedFor(account, msg, config) {
-  // 账号级覆盖优先
-  const perAccount = account.groups;
-  if (msg.scope === 'private') {
-    const allow = privateAllowList(config);
+export function isAllowedFor(account, msg, _config) {
+  if (msg?.scope === 'private') {
+    const allow = privateAllowList(account);
     // ⚠️ 空 = 全部拒绝（安全默认），不是「谁都回」
     if (allow.length === 0) return false;
     return allow.includes(String(msg.senderId));
   }
 
-  const allow = Array.isArray(perAccount) && perAccount.length > 0
-    ? perAccount
-    : config.runtime?.groupAllow ?? [];
+  const allow = groupAllowList(account);
   if (allow.length === 0) return false;
-  return allow.map(String).includes(String(msg.targetId));
+  return allow.includes(String(msg.targetId));
 }

@@ -1,76 +1,72 @@
-feat(007): 表情分类改多组别 —— 每人收藏习惯不同
+refactor(007): 运行范围移到账号级 —— 每个账号自有一个运行范围
 
-主人 2026-11-24：分类要做成几个组别，每组拥有自己的分类，
-毕竟每个人收藏表情的习惯不一样。
-
-## 问题
-
-原来只有一套词表（典孝急乐绷麻草 + 装死），套所有人。
-但收藏习惯因人而异：
-  有人全是抽象话梗图 → 典孝急乐才对
-  有人全是情绪表情包 → 开心/生气/无语才对
-  有人只在工作群用   → 摸鱼/加班/收到才对
-强迫别人用不认识的分类，等于分类白做。
-
-## 五套内置组别
-
-  abstract  抽象话    典/孝/急/乐/绷/麻/草/装死
-  emotion   日常情绪  开心/生气/无语/难过/惊讶/害羞/加油
-  work      职场摸鱼  摸鱼/加班/开会/背锅/收到/装死/躺平
-  gaming    游戏开黑  赢了/输了/队友/对面/嘲讽/躺平
-  anime     二次元    awsl/贴贴/破防/怒/尴尬/潜水
-
-每套有自己的分类名和关键词。配置 `sticker.lexiconGroup` 选一套（下拉）。
-
-换组别后旧标签会失效 —— 需要点一次「重建分类」重算，这是预期行为
-（写在字段说明里了）。
-
-## 分类候选 = 组别定义 ∩ 库里有图
-
-stickerCategoriesFor 现在按两层：
-  组别决定「叫什么、什么顺序」——组别里有的分类排前面
-  库决定「有没有货」——一张图都没有的分类不出现
-
-组别外的标签（换了组别但还没重建分类）排在后面，
-保证「不丢能力」——总比什么都不给强。
-
-真机验证同一句话在五套下的分类：
-  有人装死又好笑，真的很无语
-    abstract → 乐 / 麻 / 装死
-    emotion  → 开心 / 无语
-    work     → 装死
-    gaming   → （无）
-    anime    → （无）
+主人 2026-11-25：把「运行范围」这块放到每个账号里，每个账号自有一个运行范围。
 
 ## 改动
 
-- src/sticker-lexicon.js 重构：LEXICON_GROUPS（5 套）+ getLexiconGroup +
-  listLexiconGroups + tagsOfGroup；deriveTagsFromNote 支持传组别 id
-  （也兼容旧的「传数组词表」调用）
-- 未知组别 id / 空值回退 abstract，不抛错
-- src/stickers.js：分类候选改为「组别顺序优先 + 兜底 leftovers」
-- src/config.js：加 sticker.lexiconGroup（默认 abstract）
-- src/config-form.js：SELECT_PATHS 加 lexiconGroups
-- index.js：buildChoices 带上 lexiconGroups（静态数据，不依赖服务）
+`runtime` 组整个删除，5 个字段全部下移到 `accounts[]`：
+
+  runtime.groupAllow      → accounts[].groups        （本来就有，现在是唯一来源）
+  runtime.privateAllow    → accounts[].privateAllow
+  runtime.dryRun          → accounts[].dryRun
+  runtime.sessionPrefix   → accounts[].sessionPrefix
+  runtime.workspaceRoot   → accounts[].workspaceRoot
+
+为什么合理：多账号场景下「A 号接这三个群、B 号接那两个群」才是常态。
+一套全局名单逼所有账号共用，实际上等于没法分账号配。
+
+## 连带改动
+
+- `isAllowedFor(account, msg, config)` 现在只看 account 自己的名单，
+  不再读 config.runtime。`config` 参数保留只为不破坏历史调用方
+- `privateAllowList(account)` / `groupAllowList(account)` 签名从 config 改成 account
+- sessionPrefix 反查改成遍历各账号自己的前缀（`b.account.sessionPrefix || 'qqb-'`）
+- workspaceRoot 从 `config.runtime.workspaceRoot` 改成 `account.workspaceRoot`
+- preflight 的群/私聊白名单检查从「全局一条」改成「逐账号各一条」，
+  路径写成 `accounts[0].groups` 这种，用户能直接定位是哪个账号缺配置
+- 启动日志从「全局群 [...]」改成「接管的群 2751722562→["914841492"]」
+- 白名单忽略日志从重复打两遍同一个数组，改成按 scope 打（群白名单 / 私聊白名单）
+
+## 顺带修了一个测试盲区
+
+`test/config-describe.test.mjs` 的 `leaves()` 只展开 `type === 'object'`，
+但 schemastery 的数组元素在 **`inner`**（不是 dict）。
+所以 `accounts[]` 里那 15 个字段**一直没被这个测试覆盖** ——
+也就是说它们的「人话四件套」从来没被检查过。
+
+修好后叶子字段 47 → 56（+ 展开 accounts 的 15 个 - 删掉 runtime 的 5 个 - accounts 自己当叶子那 1 个）。
+
+## 配置变化
+
+叶子字段 47 → 56
+表单分组 12 → 11（runtime 没了）
+accounts 表格列数 11 → 15
+必配项从 accounts+runtime → 只剩 accounts
 
 ## 测试
 
-test/sticker-lexicon.test.mjs 15 → 24 passed
-新增断言里最重要的一条：
-  「同一句话在不同组别下得到不同分类」
-  —— 如果这条不成立，组别机制就白做了
+- accounts.test.mjs 整个重写（26 passed）：
+  新增「不同账号各自的白名单互不影响」「私聊白名单不影响群聊」
+  「群白名单不影响私聊」「ownerQQ / 全局 runtime 传了也不生效」
+- preflight.test.mjs 的 BASE 改成账号级字段
+- plugin-boot.test.mjs 的 baseConfig 把 sessionPrefix 从 runtime 挪进 account
+- config-form.test.mjs / config-describe.test.mjs 更新组数与字段数
 
-还有一条防"词表自洽"的：
-  每套组别的每个分类，用它的第一个关键词造的 note 必须能命中自己
-  —— 防手写词表时漏掉某个分类
+全量 640 → 650 passed / 0 failed
 
-全量 631 → 640 passed / 0 failed
+## 真机验证
 
-## 真机
+日志：
+  已启动：1 个账号（2751722562/credentials），接管的群 2751722562→["914841492"]
+  [in] ... 不在白名单，忽略（这个账号的群白名单：["914841492"]）
 
-GET /qq-bridge/config → sticker 组 5 个字段
-sticker.lexiconGroup [select] 当前 abstract
-候选 5 项，label 带分类预览：
-  抽象话（典/孝/急/乐/绷/麻/草/装死）
-  日常情绪（开心/生气/无语/难过/惊讶/害羞/加油）
-  ...
+GET /qq-bridge/config：
+  groups=11（runtime 组消失）
+  accounts 类型=table，15 列（含 groups / privateAllow / dryRun / sessionPrefix / workspaceRoot）
+
+## 顺手清了 patch
+
+qqtest 的 cordis.patch.yml：
+  删掉整个 runtime 段
+  accounts 里补 privateAllow / dryRun / sessionPrefix
+  删掉已废弃的 maxSendPerHour（2026-11-24 就删了字段，patch 里一直留着）

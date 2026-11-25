@@ -116,9 +116,49 @@ const Account = z.object({
     .default([])
     .description(
       say(
-        '这个账号接管哪些群。',
-        '留空，改用「运行范围 → 允许接管的群号」统管。',
-        '留空则走全局名单；填了就只接这些群，全局名单对它失效。',
+        '这个账号接管哪些群（群号，一个一条）。',
+        '填这个号要接的群。',
+        '⚠️ 留空 = 这个账号一个群都不接管。配完 token 发现机器人不理人，先查这里。',
+      ),
+    ),
+
+  privateAllow: z.array(z.string())
+    .default([])
+    .description(
+      say(
+        '这个账号的私聊允许范围：只有这些 QQ 号私聊它才会回。',
+        '填你自己的 QQ 号。可以填多个（给自己和小号都开）。',
+        '⚠️ 留空 = 所有私聊全部拒绝（不是「谁都回」）。群聊不受这里影响。',
+      ),
+    ),
+
+  dryRun: z.boolean()
+    .default(false)
+    .description(
+      say(
+        '这个账号的演练模式：走完整流程但**不真的发消息**，只写日志。',
+        '关闭。',
+        '开启后这个账号的群看不到任何回复（日志里能看到本该发什么），用于和旧桥接并存时验证。',
+      ),
+    ),
+
+  sessionPrefix: z.string()
+    .default('')
+    .description(
+      say(
+        '这个账号的 DSH 会话 id 前缀。',
+        '留空 —— 用默认的 qqb-。隔离测试时可改成 qqtest-。',
+        '改了就看不到原来的会话历史（等于新开一批）；不同账号用不同前缀可以避免串会话。',
+      ),
+    ),
+
+  workspaceRoot: z.string()
+    .default('')
+    .description(
+      say(
+        '这个账号的工作区根目录。',
+        '留空 —— 用插件目录下的 workspaces/，每个账号在其下建一个子目录。',
+        '改了历史会话会挂到别的工作区去，界面上像「记录丢了」。',
       ),
     ),
 
@@ -450,57 +490,6 @@ const Context = z.object({
 });
 
 /** 运行范围。 */
-const Runtime = z.object({
-  groupAllow: z.array(z.string())
-    .default([])
-    .description(
-      say(
-        '允许接管的群号（全局名单）。',
-        '填你要接的群号，一个一行。',
-        '⚠️ 留空 = 一个群都不接管（安全默认）。配完 token 发现机器人不理人，先查这里。',
-      ),
-    ),
-
-  privateAllow: z.array(z.string())
-    .default([])
-    .description(
-      say(
-        '私聊允许范围：只有这些 QQ 号私聊它才会回。',
-        '填你自己的 QQ 号。可以填多个（比如给自己和小号都开）。',
-        '⚠️ 留空 = 所有私聊全部拒绝（不是「谁都回」）。群聊不受这里影响。',
-      ),
-    ),
-
-  dryRun: z.boolean()
-    .default(false)
-    .description(
-      say(
-        '演练模式：走完整流程但**不真的发消息**，只写日志。',
-        '关闭。',
-        '开启后群里看不到任何回复（但日志里能看到本该发什么），用于和旧桥接并存时验证。',
-      ),
-    ),
-
-  sessionPrefix: z.string()
-    .default('qqb-')
-    .description(
-      say(
-        'DSH 会话 id 的前缀。',
-        '保持 qqb-。',
-        '改了就看不到原来的会话历史（等于新开一批，旧上下文不接着用）；隔离测试时可改成 qqtest-。',
-      ),
-    ),
-
-  workspaceRoot: z.string()
-    .default('')
-    .description(
-      say(
-        '机器人账号的工作区根目录。',
-        '留空 —— 用插件目录下的 workspaces/，每个账号在其下建一个子目录。',
-        '改了历史会话会挂到别的工作区去，界面上像「记录丢了」。',
-      ),
-    ),
-});
 
 /**
  * 固定端口 + token（学 dsh-reverse-proxy-gateway）。
@@ -640,7 +629,6 @@ export const Config = z.object({
 
   context: Context.description('上下文压缩').extra('volatile', true),
 
-  runtime: Runtime.description('运行范围（接哪些群 / 认谁当主人）').extra('volatile', true),
 
   server: Server.description('固定端口与访问令牌（改了需重启 DSH）'),
 

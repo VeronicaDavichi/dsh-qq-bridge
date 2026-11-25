@@ -26,11 +26,16 @@ function t(name, fn) {
 const BASE = () => ({
   enabled: true,
   accounts: [
-    { qq: '2751722562', httpTokenRef: 'QQ_BRIDGE_HTTP_TOKEN', wsTokenRef: 'QQ_BRIDGE_WS_TOKEN' },
+    {
+      qq: '2751722562',
+      httpTokenRef: 'QQ_BRIDGE_HTTP_TOKEN',
+      wsTokenRef: 'QQ_BRIDGE_WS_TOKEN',
+      groups: ['914841492'],
+      privateAllow: ['505456846'],
+    },
   ],
   wake: { atMention: true, probability: 0.01, keywords: [] },
   send: { burstMax: 2, minGapMs: 300 },
-  runtime: { groupAllow: ['914841492'], privateAllow: ['505456846'] },
 });
 
 const find = (r, path) => r.issues.find((i) => i.path === path);
@@ -105,26 +110,22 @@ console.log('\n=== 警告级：能跑但大概率不是你想要的 ===');
 
 t('群白名单空 → warn（最常见的「机器人不理人」）', () => {
   const cfg = BASE();
-  cfg.runtime = { groupAllow: [], privateAllow: ['505456846'] };
   cfg.accounts[0].groups = [];
   const r = preflight(cfg);
   assert.strictEqual(r.blocked, false, '不该阻断');
-  const i = find(r, 'runtime.groupAllow');
+  const i = find(r, 'accounts[0].groups');
   assert.ok(i && i.level === 'warn');
-  assert.ok(i.what.includes('一个群都不会接管'));
+  assert.ok(i.what.includes('一个群都不接管'));
 });
 
-t('账号级 groups 有值 → 不再警告群白名单', () => {
-  const cfg = BASE();
-  cfg.runtime = { groupAllow: [], privateAllow: ['505456846'] };
-  cfg.accounts[0].groups = ['914841492'];
-  assert.strictEqual(find(preflight(cfg), 'runtime.groupAllow'), undefined);
+t('账号级 groups 有值 → 不警告', () => {
+  assert.strictEqual(find(preflight(BASE()), 'accounts[0].groups'), undefined);
 });
 
 t('没填私聊白名单 → warn（私聊全拒）', () => {
   const cfg = BASE();
-  cfg.runtime.privateAllow = [];
-  const i = find(preflight(cfg), 'runtime.privateAllow');
+  cfg.accounts[0].privateAllow = [];
+  const i = find(preflight(cfg), 'accounts[0].privateAllow');
   assert.ok(i && i.level === 'warn');
   assert.ok(i.what.includes('私聊'));
 });

@@ -222,7 +222,7 @@ export function apply(ctx, rawConfig) {
     }
 
     const login = await transport.getLoginInfo();
-    const rootDir = config.runtime?.workspaceRoot || path.join(process.cwd(), 'workspaces');
+    const rootDir = account.workspaceRoot || path.join(process.cwd(), 'workspaces');
     const ws = await ensureAccountWorkspace(registry, {
       rootDir,
       accountQQ: login?.qq || qq,
@@ -250,7 +250,7 @@ export function apply(ctx, rawConfig) {
     // ① 注入 QQ 人设（2026-11-24 重做：走 systemPrompt.section + complete=true）
     //    必须在 restrict 之前/之后都行，但必须在第一个 turn 之前 ——
     //    agent/created 是 serial + awaited 的，正好满足。
-    const bot = bots.find((b) => id.startsWith(`${config.runtime?.sessionPrefix ?? 'qqb-'}${b.account.qq}-`)) ?? bots[0];
+    const bot = bots.find((b) => id.startsWith(`${b.account.sessionPrefix || 'qqb-'}${b.account.qq}-`)) ?? bots[0];
     if (bot) {
       try {
         const r = installPersona(agent.ctx, bot.account, config, DEFAULT_PERSONA, log);
@@ -313,10 +313,11 @@ export function apply(ctx, rawConfig) {
 
     if (!msg.text) return; // 纯图片/表情先不处理（P0）
     if (!isAllowedFor(account, msg, config)) {
-      log(
-        `[in] ${who} 不在白名单，忽略（账号级：${JSON.stringify(account.groups ?? [])}，` +
-          `全局：${JSON.stringify(config.runtime?.groupAllow ?? [])}）`,
-      );
+      // 诊断日志要能回答「为什么这条没被处理」：
+      // 2026-11-25 起白名单在账号级，所以要打这个账号自己的名单
+      const scope = msg.scope === 'private' ? '私聊白名单' : '群白名单';
+      const allow = msg.scope === 'private' ? account.privateAllow : account.groups;
+      log(`[in] ${who} 不在${scope}，忽略（这个账号的${scope}：${JSON.stringify(allow ?? [])}）`);
       return;
     }
 
@@ -441,7 +442,7 @@ export function apply(ctx, rawConfig) {
       }
 
       // 演练模式：走完整个流程但不动真格 —— 用于和旧桥接并存时验证
-      if (config.runtime?.dryRun) {
+      if (account.dryRun) {
         log(`[${key}] [dryRun] 本应发 ${parts.length} 条：${parts.map((p) => p.slice(0, 40)).join(' | ')}`);
         st.lastSpokeAt = Date.now();
         return;
@@ -611,7 +612,7 @@ export function apply(ctx, rawConfig) {
 
   async function getOrCreateAgent(bot, key) {
     const { account } = bot;
-    const sessionId = encodeSessionId(key, config.runtime?.sessionPrefix);
+    const sessionId = encodeSessionId(key, account.sessionPrefix || 'qqb-');
     const live = ctx.agents.get(sessionId);
     if (live) {
       // 活着的 agent 也补一次 attach —— 覆盖「workspace 后建」和「上次没 attach 成功」
@@ -756,14 +757,14 @@ export function apply(ctx, rawConfig) {
     accounts: bots.map((b) => ({
       qq: b.account.qq,
       connected: b.transport.connected,
-      groups: (b.account.groups?.length ? b.account.groups : config.runtime?.groupAllow) ?? [],
+      groups: b.account.groups ?? [],
       // 只暴露「凭证从哪来」，绝不含真值
       tokenMode: b.secrets?.mode ?? 'unknown',
       preset: registeredPresets.has(accountPresetId(b.account.qq))
         ? accountPresetId(b.account.qq)
         : String(config.llm?.agentPreset ?? '').trim() || null,
     })),
-    dryRun: !!config.runtime?.dryRun,
+    dryRun: !!b.account.dryRun,
     sessions: state.size,
   });
 
@@ -1022,11 +1023,12 @@ export function apply(ctx, rawConfig) {
   }
 
   const emergencyOn = config.emergency?.contactQQ ? `已配置（${config.emergency.contactQQ}）` : '未配置';
-  const globalGroups = config.runtime?.groupAllow ?? [];
+  // 每个账号自己的群白名单（2026-11-25 从全局移到账号级），这里只是汇总打一行日志
+  const groupsByAccount = bots.map((b) => `${b.account.qq}→${JSON.stringify(b.account.groups ?? [])}`);
   log(
     `已启动：${bots.length} 个账号（${bots.map((b) => `${b.account.qq}/${b.secrets?.mode ?? '?'}`).join(', ')}），` +
-      `全局群 ${JSON.stringify(globalGroups)}，` +
-      `紧急联络人 ${emergencyOn}，模式 ${config.runtime?.dryRun ? '演练' : '实际发送'}`,
+      `接管的群 ${groupsByAccount.join(' / ')}，` +
+      `紧急联络人 ${emergencyOn}`,
   );
 
   // 给测试用的内部句柄。

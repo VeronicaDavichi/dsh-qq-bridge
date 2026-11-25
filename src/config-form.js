@@ -323,6 +323,7 @@ export function toPatch(changes) {
  * @returns {Array}
  */
 export function essentialGroups(groups) {
-  const WANTED = new Set(['accounts', 'runtime']);
+  // 2026-11-25：运行范围已并进 accounts，所以必配只剩账号这一组
+  const WANTED = new Set(['accounts']);
   return (groups ?? []).filter((g) => WANTED.has(g.id));
 }

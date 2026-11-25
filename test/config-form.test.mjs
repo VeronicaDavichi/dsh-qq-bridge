@@ -32,18 +32,18 @@ console.log('=== 真实 Config 能不能解析出字段 ===');
 
 const GROUPS = buildForm(Config, {});
 
-t('**用活的 Config 能解析出 12 组**（按 JSON Schema 解析会是 0 组）', () => {
-  assert.strictEqual(GROUPS.length, 12, `实际 ${GROUPS.length} 组：${GROUPS.map((g) => g.id)}`);
+t('**用活的 Config 能解析出 11 组**（runtime 已移到账号级）', () => {
+  assert.strictEqual(GROUPS.length, 11, `实际 ${GROUPS.length} 组：${GROUPS.map((g) => g.id)}`);
 });
 
-t('**字段总数 45**（47 个叶子字段里隐藏了 2 个：agentPreset / thresholdTokensOverride）', () => {
+t('**字段总数 40**（accounts 作为 1 个表格字段出场，内部 15 个不单列）', () => {
   const total = GROUPS.reduce((n, g) => n + g.fields.length, 0);
-  assert.strictEqual(total, 45, `实际 ${total} 个字段`);
+  assert.strictEqual(total, 40, `实际 ${total} 个字段`);
 });
 
-t('必配两组都在（accounts / runtime；enabled 已隐藏）', () => {
+t('必配只剩 accounts（运行范围已并进账号）', () => {
   const ids = essentialGroups(GROUPS).map((g) => g.id);
-  assert.deepStrictEqual(ids, ['accounts', 'runtime']);
+  assert.deepStrictEqual(ids, ['accounts']);
 });
 
 t('每个字段都带 path / type / value', () => {
@@ -242,12 +242,11 @@ t('值是数组时不被展开', () => {
 
 console.log('\n=== essentialGroups ===');
 
-t('只保留必配两组', () => {
+t('只保留必配那组（accounts）', () => {
   const groups = [
-    { id: 'enabled' }, { id: 'accounts' }, { id: 'runtime' },
-    { id: 'wake' }, { id: 'repeat' },
+    { id: 'accounts' }, { id: 'runtime' }, { id: 'wake' }, { id: 'repeat' },
   ];
-  assert.deepStrictEqual(essentialGroups(groups).map((g) => g.id), ['accounts', 'runtime']);
+  assert.deepStrictEqual(essentialGroups(groups).map((g) => g.id), ['accounts']);
 });
 
 t('空输入返回空数组', () => {
