@@ -301,6 +301,47 @@ export function mountRoutes(webServer, deps) {
     });
   }
 
+  // 调试记录（002 Phase 7）：列出本会话的 LLM 调用 / 看单条详情 / 清空。
+  // 与 session-config 同样的「一条 exact 路由 + body.op」风格。
+  if (typeof deps.llmCallsAction === 'function') {
+    routes.push({
+      path: '/qq-bridge/llm-calls',
+      handle: async (req) => {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        const query = (() => {
+          try {
+            const u = new URL(String(req?.url ?? '/'), 'http://localhost');
+            const o = {};
+            for (const [k, v] of u.searchParams) o[k] = v;
+            return o;
+          } catch {
+            return {};
+          }
+        })();
+
+        if (method === 'GET' || method === 'HEAD') {
+          try {
+            return await deps.llmCallsAction(query, { op: 'list' });
+          } catch (e) {
+            return { ok: false, error: String(e?.message ?? e) };
+          }
+        }
+        if (method !== 'POST') {
+          return { ok: false, error: '只支持 GET（列表）和 POST（detail / clear）' };
+        }
+        const ctype = String(req.headers?.['content-type'] ?? '');
+        if (!ctype.includes('application/json')) {
+          return { ok: false, error: 'POST 的 content-type 必须是 application/json' };
+        }
+        try {
+          const body = await readJsonBody(req);
+          return await deps.llmCallsAction(query, body);
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
   for (const r of routes) {
     try {
       const dispose = webServer.register({

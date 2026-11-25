@@ -2948,11 +2948,7 @@ window.__ModuleLoader__.load({
           : null,
 
         tab === 'debug'
-          ? h(
-              'div',
-              { 'data-testid': testid + '-debug-placeholder', style: S.hint },
-              '调试栏在 Phase 7 实现：会显示每轮真实发给模型的 system / messages / 返回内容与工具调用过程。',
-            )
+          ? h(SessionDebugPanel, { sessionId: sessionId, level: data.values && data.values.debugLevel })
           : h(
               'div',
               { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
@@ -3074,6 +3070,285 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * 调试栏（002 Task 7.4）。
+     *
+     * 显示本会话每一次真实的 LLM 调用：角色序列、工具名、finish 原因、token、耗时；
+     * 点开能看到真实的 system / messages / 模型返回。
+     *
+     * 数据源是后端 `/qq-bridge/llm-calls`（由 `llm/stream` 旁路记录）。
+     *
+     * ⚠️ 工具调用过程要跟文本返回**明显区分**（不同底色 + 工具名 + 参数）——
+     * 主人特别要求「调用过程也要标记一下」，混在一起就看不出模型是「说了话」
+     * 还是「调了工具」。
+     */
+    function SessionDebugPanel(props) {
+      const sessionId = String(props.sessionId || '');
+      const level = String(props.level || 'off');
+      const testid = 'session-debug';
+
+      const st = react.useState({ loading: true, data: null, error: '' });
+      const state = st[0];
+      const setState = st[1];
+
+      const openSt = react.useState(null);
+      const open = openSt[0];
+      const setOpen = openSt[1];
+
+      const msgSt = react.useState('');
+      const msg = msgSt[0];
+      const setMsg = msgSt[1];
+
+      const load = function () {
+        setState({ loading: true, data: null, error: '' });
+        fetch('/qq-bridge/llm-calls?sessionId=' + encodeURIComponent(sessionId), {
+          headers: { accept: 'application/json' },
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (j.ok) setState({ loading: false, data: j, error: '' });
+            else setState({ loading: false, data: null, error: j.error || '读取失败' });
+          })
+          .catch(function (e) {
+            setState({ loading: false, data: null, error: String((e && e.message) || e) });
+          });
+      };
+
+      react.useEffect(load, [sessionId]);
+
+      const openDetail = function (id) {
+        setOpen({ id: id, loading: true, call: null, error: '' });
+        fetch('/qq-bridge/llm-calls', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ op: 'detail', sessionId: sessionId, id: id }),
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (j.ok) setOpen({ id: id, loading: false, call: j.call, error: '' });
+            else setOpen({ id: id, loading: false, call: null, error: j.error || '读取失败' });
+          })
+          .catch(function (e) {
+            setOpen({ id: id, loading: false, call: null, error: String((e && e.message) || e) });
+          });
+      };
+
+      const clearAll = function () {
+        if (!window.confirm('清空本会话的全部调试记录？此操作不可恢复。')) return;
+        setMsg('');
+        fetch('/qq-bridge/llm-calls', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ op: 'clear', sessionId: sessionId }),
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (!j.ok) { setMsg('清空失败：' + (j.error || '未知')); return; }
+            setMsg('已清空 ' + j.removed + ' 条记录');
+            setOpen(null);
+            load();
+          })
+          .catch(function (e) { setMsg('清空失败：' + String((e && e.message) || e)); });
+      };
+
+      const d = state.data;
+      const calls = (d && d.calls) || [];
+      const stats = (d && d.stats) || null;
+
+      // off 时必须明确告诉用户「不会记录」—— 否则他会以为功能坏了
+      const levelHint =
+        level === 'off'
+          ? '当前 off：不记录任何内容。去「配置」栏把「调试」的 debugLevel 改成 info / debug / trace 才会开始记录。'
+          : level === 'info'
+            ? '当前 info：只记结构（角色序列、工具名、finish 原因、token），不记正文。'
+            : level === 'debug'
+              ? '当前 debug：记摘要（system 存长度与首尾，正文截断 500 字）。'
+              : '当前 trace：记全量（system / messages / 返回 / 工具参数原文）。注意占用空间。';
+
+      return h(
+        'div',
+        { 'data-testid': testid, style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          h('span', { 'data-testid': testid + '-levelhint', style: { ...S.hint, fontSize: '11px', flex: '1 1 320px' } }, levelHint),
+          h(
+            'button',
+            { type: 'button', 'data-testid': 'btn-debug-refresh', style: { ...S.ghost, padding: '2px 8px', fontSize: '11px' }, onClick: load },
+            '刷新',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              'data-testid': 'btn-debug-clear',
+              style: {
+                ...S.ghost,
+                padding: '2px 8px',
+                fontSize: '11px',
+                color: 'var(--dsw-alias-state-error-primary)',
+                borderColor: 'var(--dsw-alias-state-error-primary)',
+              },
+              disabled: !calls.length,
+              onClick: clearAll,
+            },
+            '清空本会话',
+          ),
+        ),
+
+        stats
+          ? h(
+              'div',
+              { 'data-testid': testid + '-stats', style: { ...S.hint, fontSize: '11px' } },
+              '共 ' + stats.total + ' 次调用 · 占用 ' + Math.round(stats.payloadBytes / 1024) + ' KB' +
+                ' · 上限 ' + stats.limitRows + ' 条 / ' + Math.round(stats.limitBytes / 1024 / 1024) + ' MB',
+            )
+          : null,
+
+        msg ? h('div', { style: { ...S.hint, fontSize: '11px' } }, msg) : null,
+
+        state.loading
+          ? h('div', { style: S.hint }, '读取中…')
+          : state.error
+            ? h('div', { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } }, state.error)
+            : calls.length === 0
+              ? h(
+                  'div',
+                  { 'data-testid': testid + '-empty', style: S.hint },
+                  '还没有记录。' + (level === 'off' ? '（当前 off，不会记录）' : '发一条消息给机器人就会有。'),
+                )
+              : h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+                  calls.map(function (c) {
+                    const isOpen = open && open.id === c.id;
+                    return h(
+                      'div',
+                      {
+                        key: c.id,
+                        'data-testid': 'llm-call-row',
+                        style: {
+                          border: '1px solid var(--dsw-alias-border-l3)',
+                          borderRadius: 'var(--dsw-radius-sm, 8px)',
+                          padding: '6px 8px',
+                          fontSize: '11px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '4px',
+                        },
+                      },
+                      h(
+                        'div',
+                        {
+                          style: { display: 'flex', gap: '8px', alignItems: 'center', cursor: 'pointer', flexWrap: 'wrap' },
+                          onClick: function () {
+                            if (isOpen) setOpen(null);
+                            else openDetail(c.id);
+                          },
+                        },
+                        h('span', { style: { fontWeight: 600 } }, '#' + c.id),
+                        h('span', { style: S.hint }, c.model || '?'),
+                        h('span', { style: S.hint }, (c.roles || []).join(' → ')),
+                        c.toolCalls && c.toolCalls.length
+                          ? h(
+                              'span',
+                              {
+                                'data-testid': 'llm-call-toolbadge',
+                                style: {
+                                  padding: '0 6px',
+                                  borderRadius: '999px',
+                                  background: 'var(--dsw-alias-bg-layer-2)',
+                                  border: '1px solid var(--dsw-alias-state-warn-primary)',
+                                  color: 'var(--dsw-alias-state-warn-primary)',
+                                },
+                              },
+                              '🔧 ' + c.toolCalls.map(function (t) { return t.name; }).join(','),
+                            )
+                          : null,
+                        h(
+                          'span',
+                          { style: Object.assign({}, S.hint, { marginLeft: 'auto' }) },
+                          (c.finishReason || '?') + ' · ' + (c.durationMs || 0) + 'ms' +
+                            (c.inputTokens !== null ? ' · ' + c.inputTokens + '→' + (c.outputTokens || 0) + ' tok' : ''),
+                        ),
+                      ),
+                      isOpen
+                        ? open.loading
+                          ? h('div', { style: S.hint }, '读取详情…')
+                          : open.error
+                            ? h('div', { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } }, open.error)
+                            : h(SessionDebugDetail, { call: open.call })
+                        : null,
+                    );
+                  }),
+                ),
+      );
+    }
+
+    /** 单条调试详情：工具调用 / system / messages / 返回 */
+    function SessionDebugDetail(props) {
+      const call = props.call || {};
+      const payload = call.payload || null;
+      const box = {
+        background: 'var(--dsw-alias-bg-layer-1)',
+        border: '1px solid var(--dsw-alias-border-l3)',
+        borderRadius: 'var(--dsw-radius-sm, 6px)',
+        padding: '6px 8px',
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+        fontSize: '10px',
+        lineHeight: '1.5',
+        whiteSpace: 'pre-wrap',
+        wordBreak: 'break-word',
+        maxHeight: '220px',
+        overflow: 'auto',
+      };
+      const label = { ...S.hint, fontSize: '10px', fontWeight: 600, marginTop: '2px' };
+
+      return h(
+        'div',
+        { 'data-testid': 'llm-call-detail', style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+
+        h('div', { style: label }, '实际发生的工具调用'),
+        call.toolCalls && call.toolCalls.length
+          ? h(
+              'div',
+              {
+                'data-testid': 'llm-call-toolcalls',
+                style: Object.assign({}, box, { borderColor: 'var(--dsw-alias-state-warn-primary)' }),
+              },
+              call.toolCalls
+                .map(function (t, i) {
+                  return (i ? '\n' : '') + '🔧 ' + t.name + '\n  ' + (t.args || '');
+                })
+                .join(''),
+            )
+          : h('div', { style: S.hint }, '（这一轮没有调工具）'),
+
+        payload
+          ? h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+              payload.systemPrompt
+                ? h('div', null, h('div', { style: label }, 'system'), h('div', { 'data-testid': 'llm-call-system', style: box }, payload.systemPrompt))
+                : null,
+              payload.messages
+                ? h('div', null, h('div', { style: label }, 'messages（真实发给模型的）'), h('div', { 'data-testid': 'llm-call-messages', style: box }, payload.messages))
+                : null,
+              h(
+                'div',
+                null,
+                h('div', { style: label }, '模型返回'),
+                h('div', { 'data-testid': 'llm-call-response', style: box }, payload.response || '（空）'),
+              ),
+            )
+          : h(
+              'div',
+              { 'data-testid': 'llm-call-nopayload', style: S.hint },
+              '这一档（' + (call.debugLevel || '?') + '）不记正文。想看内容请把 debugLevel 调到 debug 或 trace。',
+            ),
+      );
+    }
     /** 会话配置视图的两栏切换按钮 */
     function renderSessionTab(id, label, active, setTab) {
       const on = active === id;

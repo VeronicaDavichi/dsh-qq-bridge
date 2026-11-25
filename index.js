@@ -33,6 +33,23 @@ import { preflight, logPreflight } from './src/preflight.js';
 import { buildForm } from './src/config-form.js';
 import { listLexiconGroups } from './src/sticker-lexicon.js';
 import { stickerCategoriesFor } from './src/stickers.js';
+import {
+  Cursor,
+  createAccumulator,
+  tapStream,
+  redactRequest,
+  buildCallRow,
+  buildPayload,
+} from './src/llm-tap.js';
+import {
+  ensureLlmCallTables,
+  insertCall,
+  listCalls,
+  getCall,
+  clearSession as clearCallSession,
+  statsOf as callStatsOf,
+  isDebugLevel,
+} from './src/llm-call-db.js';
 import { mountRoutes } from './src/web-routes.js';
 import path from 'node:path';
 
@@ -676,8 +693,15 @@ export function apply(ctx, rawConfig) {
         //
         // ⚠️ 2026-11-25：这里原来只传 account.qq、不传 deps，所以永远拿到 []，
         // 快问快答的表情选项从来没生效过。现在把真实 db 与组别接进来。
+        //
+        // ⚠️ 2026-11-25 再改：日志按**原因分句**。原来三种原因混成一句
+        // `（库为空 / 分类下没图 / 表情系统关闭）`，实测库里有 16 张却天天打这句，
+        // 排查时只能自己去翻配置猜是哪一种 —— 日志等于没写。
+        // 见 specs/009-fault-visibility：诊断日志必须能直接回答「为什么」。
         let cats = [];
-        if (config.sticker?.enabled) {
+        if (!config.sticker?.enabled) {
+          log('[quick] 表情总开关关闭（sticker.enabled=false），跳过表情判定 —— 想用表情去配置页打开');
+        } else {
           try {
             const db = await getStickerDb();
             const { listStickers } = await import('./src/sticker-db.js');
@@ -685,13 +709,23 @@ export function apply(ctx, rawConfig) {
               listStickers: async (acc) => listStickers(db, acc),
               lexiconGroup: String(config.sticker?.lexiconGroup ?? 'abstract'),
             });
+            if (cats.length === 0) {
+              // 库空 vs 有图但没分类 —— 修法完全不同，必须分开说
+              const rows = listStickers(db, account.qq);
+              if (rows.length === 0) {
+                log('[quick] 表情库是空的，跳过表情判定 —— 去配置页点「同步表情」');
+              } else {
+                const tagged = rows.filter((r) => Array.isArray(r.tags) && r.tags.length).length;
+                log(
+                  `[quick] 库里有 ${rows.length} 张，但只有 ${tagged} 张归上了类、` +
+                    `当前组别下没有可用分类，跳过表情判定 —— 去点「重建分类」或换组别`,
+                );
+              }
+            }
           } catch (e) {
             // 读库失败不该让整轮消息挂掉
             log(`[quick] 读表情分类失败（本轮只判 复读/回复）：${e?.message ?? e}`);
           }
-        }
-        if (cats.length === 0) {
-          log('[quick] 该账号没有可用表情分类（库为空 / 分类下没图 / 表情系统关闭）');
         }
 
         const q = await quickDecide({
@@ -1167,6 +1201,100 @@ export function apply(ctx, rawConfig) {
     }
   };
 
+  // ── 调试记录（002 Phase 7）────────────────────────────────
+  //
+  // 数据来源：`llm/stream` waterfall —— 能拿到每一轮**真实发给模型**的
+  // options（messages / system / tools / sessionId）和完整返回流。
+  //
+  // 关键限制：listener 必须**同步返回 AsyncIterable**，不能 await。
+  // 所以用一张 Map 缓存「每个会话的 debugLevel」，由 effectiveFor 顺手刷新，
+  // listener 只读缓存。
+
+  /** @type {Map<string, 'off'|'info'|'debug'|'trace'>} */
+  const debugLevelCache = new Map();
+
+  /** turn/step 游标（**当前未启用**，见下面的说明；保留是为了以后补上） */
+  const tapCursor = new Cursor();
+
+  /** 规范化级别（未知值一律当 off —— 宁可少记，不要乱记） */
+  const normLevel = (v) => {
+    const s = String(v ?? '').trim();
+    return isDebugLevel(s) ? s : 'off';
+  };
+
+  /** 只在有 sessionId 且级别非 off 时才记录 */
+  const levelOf = (sessionId) => {
+    const k = String(sessionId ?? '');
+    if (!k) return 'off';
+    return debugLevelCache.get(k) ?? 'off';
+  };
+
+  /** 调试记录库（与 session config / 表情库共用同一个 .db 文件） */
+  let debugDbReady = false;
+  const getDebugDb = async () => {
+    const db = await getSessionConfigDb();
+    if (!debugDbReady) {
+      ensureLlmCallTables(db);
+      debugDbReady = true;
+    }
+    return db;
+  };
+
+  // ① turn/step 的来源
+  //
+  // ⚠️ 2026-11-25 决定**不监听** `agent/pre-step` 来维护游标。
+  //    它是 waterfall 事件（签名 `(payload, next) => Promise<PreStepDecision>`），
+  //    listener 不调 `next()` 或返回错的东西，可能**掐断 agent loop** ——
+  //    那会变成「机器人不回话」这种最糟糕的故障，为了一个调试字段不值。
+  //
+  //    所以 turn/step 先记 null（design-debug.md 允许：「取不到就记 null，
+  //    不丢整条记录」）。调试栏用「第 N 次调用」而不是「第 N 轮」表述。
+  //    以后要补的话，先在 dev 环境验证 `agent/pre-step` 的 waterfall 契约。
+
+  // ② 旁路捕获
+  ctx.on('llm/stream', (options, next) => {
+    let level = 'off';
+    try {
+      level = levelOf(options?.sessionId);
+    } catch {
+      level = 'off';
+    }
+    // ⚠️ off 档**直接返回原始流**，连包装都不做（零开销承诺）
+    if (level === 'off') return next();
+
+    const acc = createAccumulator();
+    const startedAt = Date.now();
+    const tick = tapCursor.get(options?.sessionId);
+    const request = redactRequest(options, level);
+
+    return tapStream(next(), acc, (outcome) => {
+      // ⚠️ 这里是流结束时的**同步**回调，写库必须 fire-and-forget，
+      //    绝不能 await（会拖住流的收尾）。
+      void (async () => {
+        try {
+          const db = await getDebugDb();
+          const row = buildCallRow({
+            request,
+            outcome,
+            level,
+            options,
+            cursor: tick,
+            startedAt,
+            endedAt: Date.now(),
+          });
+          const payload = buildPayload({ request, outcome, level });
+          const r = insertCall(db, row, payload);
+          if (r?.degradedFrom) {
+            log(`[debug] session ${row.sessionId} 的 trace 记录超限，已降级为 debug`);
+          }
+        } catch (e) {
+          // 硬要求 2：记录失败绝不影响 LLM 调用
+          log(`[debug] 写调试记录失败（不影响对话）：${String(e?.message ?? e).slice(0, 120)}`);
+        }
+      })();
+    });
+  });
+
   // ── 会话级配置（002）────────────────────────────────────
   //
   // 三层继承：会话 > 账号 > 全局。存储用插件 SQLite 的 session_config 表。
@@ -1233,7 +1361,11 @@ export function apply(ctx, rawConfig) {
 
     const key = sid;
     const hit = sessionConfigCache.get(key);
-    if (hit) return { ...hit, readOnly: false, isQq: true };
+    if (hit) {
+      // 顺手刷新调试级别缓存（llm/stream 的 listener 是同步的，只能读缓存）
+      debugLevelCache.set(sid, normLevel(hit.values?.debugLevel));
+      return { ...hit, readOnly: false, isQq: true };
+    }
 
     try {
       const db = await getSessionConfigDb();
@@ -1260,6 +1392,9 @@ export function apply(ctx, rawConfig) {
         revision: row.revision,
       };
       sessionConfigCache.set(key, entry);
+      // ⚠️ 关键：llm/stream 的 listener 是同步的，不能 await 读配置，
+      // 所以必须在这里（异步上下文里）把级别缓存好。
+      debugLevelCache.set(sid, normLevel(merged.values?.debugLevel));
       return { ...entry, readOnly: mig.readOnly, isQq: true };
     } catch (e) {
       // 库打不开不该让消息链路挂掉（降级：按全局判定）
@@ -1357,6 +1492,12 @@ export function apply(ctx, rawConfig) {
         }
         // 写成功 → 刷新缓存（Task 2.2 的关键：不等下次读）
         sessionConfigCache.delete(sessionId);
+        debugLevelCache.delete(sessionId);
+        // ⚠️ 2026-11-25：必须**主动预热**一次。
+        //    llm/stream 的 listener 是同步的、只能读 debugLevelCache；
+        //    如果这里不预热，用户刚把 debugLevel 从 off 改成 trace，
+        //    下一条消息仍按 off 处理 —— 表现为「设了 trace 却一条记录都没有」。
+        void effectiveFor(sessionId).catch(() => {});
         log(
           `[session-config] ${sessionId} 已保存（revision ${r.revision}）` +
             (r.deletions.length ? `，恢复继承 ${r.deletions.length} 项` : '') +
@@ -1375,6 +1516,9 @@ export function apply(ctx, rawConfig) {
         const { resetSessionConfig } = await import('./src/session-config-db.js');
         const r = resetSessionConfig(db, sessionId, body?.revision);
         sessionConfigCache.delete(sessionId);
+        // 恢复继承后 debugLevel 回落到全局（可能从 trace 变回 off）—— 同样要预热
+        debugLevelCache.delete(sessionId);
+        void effectiveFor(sessionId).catch(() => {});
         log(`[session-config] ${sessionId} 已恢复继承（${r.deleted ? '删除记录' : '本来就没有'}）`);
         return { ok: true, deleted: r.deleted };
       }
@@ -1773,6 +1917,62 @@ export function apply(ctx, rawConfig) {
 
 
 
+  /** 统一入口：GET/POST /qq-bridge/llm-calls（002 Phase 7 调试栏） */
+  const llmCallsAction = async (query, body) => {
+    const op = String(body?.op ?? 'list').trim();
+    const sessionId = String(body?.sessionId ?? query?.sessionId ?? '').trim();
+
+    if (op === 'clear') {
+      if (!sessionId) return { ok: false, error: '没指定会话' };
+      try {
+        const db = await getDebugDb();
+        const r = clearCallSession(db, sessionId);
+        log(`[debug] 已清空 ${sessionId} 的调试记录（${r.removed} 条）`);
+        return { ok: true, removed: r.removed };
+      } catch (e) {
+        return { ok: false, error: `清空失败：${String(e?.message ?? e).slice(0, 160)}` };
+      }
+    }
+
+    if (!sessionId) return { ok: false, error: '没指定会话（sessionId 缺失）' };
+    if (!isQqSessionSync(sessionId)) {
+      return { ok: false, isQq: false, error: '这不是 QQ 会话，没有调试记录' };
+    }
+
+    try {
+      const db = await getDebugDb();
+
+      if (op === 'detail') {
+        const id = Number(body?.id ?? query?.id ?? 0);
+        const row = getCall(db, id);
+        if (!row) return { ok: false, error: `找不到记录 ${id}` };
+        // 详情必须校验归属，别让 A 会话读到 B 会话的内容
+        if (row.sessionId !== sessionId) {
+          return { ok: false, error: '这条记录不属于当前会话' };
+        }
+        return { ok: true, call: row };
+      }
+
+      // 默认 list
+      const limit = Number(body?.limit ?? query?.limit ?? 50);
+      const rows = listCalls(db, sessionId, limit);
+      return {
+        ok: true,
+        isQq: true,
+        sessionId,
+        calls: rows,
+        stats: callStatsOf(db, sessionId),
+        currentLevel: normLevel((await effectiveFor(sessionId)).values?.debugLevel),
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        error: `调试记录读取失败：${String(e?.message ?? e).slice(0, 160)}`,
+        recoverable: true,
+      };
+    }
+  };
+
   /** GET /qq-bridge/config → 表单字段 + 当前值 + revision */
   const readConfig = async () => {
     const settings = ctx.get('settings');
@@ -1900,6 +2100,8 @@ export function apply(ctx, rawConfig) {
         restartBridges,
         // 会话级配置（002）：get / save / reset / schema
         sessionConfigAction,
+        // 调试记录（002 Phase 7）：list / detail / clear
+        llmCallsAction,
         log,
       });
       return () => {

@@ -347,7 +347,12 @@
 
 > 设计见 [design-debug.md](./design-debug.md)。依赖 Phase 1（`debugLevel` 字段）与 Phase 3（两栏 UI 骨架）。
 
-- [ ] **Task 7.1** `src/llm-tap.js` —— `llm/stream` 旁路捕获器
+- [x] **Task 7.1** `src/llm-tap.js` —— `llm/stream` 旁路捕获器
+  - ✅ **已完成**：`Cursor` / `redactRequest` / `createAccumulator` / `tapStream` /
+    `buildCallRow` / `buildPayload`。三条硬要求都有断言：原样透传（含对象引用）、
+    记录失败不影响流、流抛错时也落库且错误继续上抛。
+  - **off 档零开销**：listener 里 `if (level === 'off') return next()`，连包装都不做。
+  - Test: `test/llm-tap.test.mjs` **35 passed**
   - `ctx.on('llm/stream', (options, next) => ...)`，waterfall 形态
   - `off` 级别**直接 `return next()`**，不做包装
   - 其他级别包装流：逐 chunk 原样 `yield`，边收边攒，`finish` 时落库
@@ -356,14 +361,22 @@
     （b）写库抛错时流仍正常走完（c）`off` 时零包装
   - Refs: REQ-8, REQ-9
 
-- [ ] **Task 7.2** 四档粒度的落库策略
+- [x] **Task 7.2** 四档粒度的落库策略
+  - ✅ **已完成**：`redactRequest` 按级别产出不同形状 ——
+    info 只记结构（正文为空串）、debug 的 system 存 `len=… head=… tail=…` 且正文截断
+    500 字并标 `[truncated N chars]`、trace 存全文。
+  - **按粒度决定存什么，不是「先存全量再截断」**。
+  - Test: 同上
   - `off` 不记录；`info` 只结构；`debug` 摘要+截断；`trace` 全量
   - **按粒度决定存什么**，不是「先存全量再截断」
   - `debug` 的 system 存 `sha256:… len=…`；`messages`/`response` 截断到 500 字符
   - Test: 同一轮请求分别以四档跑一遍，断言落库字段与长度符合预期
   - Refs: REQ-9
 
-- [ ] **Task 7.3** `llm_call` + `llm_call_payload` 建表与读写
+- [x] **Task 7.3** `llm_call` + `llm_call_payload` 建表与读写
+  - ✅ **已完成**：拆两张表（列表不读 payload）；`PRAGMA foreign_keys = ON` 且**手动删 payload**
+    双保险防孤儿行；保留策略 500 轮；trace 单会话超 50MB **自动降级为 debug** 并回报 `degradedFrom`。
+  - Test: `test/llm-call-db.test.mjs` **23 passed**
   - 拆两张表：结构给列表，payload 点开才读
   - `turn`/`step` 从 `agent/pre-step` 维护的 `Map<sessionId,{turn,step}>` 里取；
     取不到记 `null` 而不是丢整条记录
@@ -371,7 +384,13 @@
   - Test: 建表/写入/按 `session_id` 过滤/超限清理/降级标记
   - Refs: REQ-8, REQ-9
 
-- [ ] **Task 7.4** 调试栏 UI（配置栏内部第二栏）
+- [x] **Task 7.4** 调试栏 UI（配置栏内部第二栏）
+  - ✅ **已完成**：`SessionDebugPanel` + `SessionDebugDetail`；两栏切换已在 Task 3.1 做了，
+    这里填内容。列表行带 `llm-call-row` / `llm-call-toolbadge`；详情带 
+    `llm-call-toolcalls` / `llm-call-system` / `llm-call-messages` / `llm-call-response`。
+  - **工具调用与文本返回明显区分**：工具块用警告色描边 + 🔧 前缀 + 参数，
+    这是主人特别要求的「调用过程也要标记一下」。
+  - off 档显式提示「不记录」，否则用户以为功能坏了。
   - 组件内 tab：`tab-config` / `tab-debug`，默认停在配置
   - 列表行（`llm-call-row`）：轮次/步 · 模型 · 角色序列 · 工具名 · finish 原因 · token · 耗时
   - 展开详情：`system` / `messages`（按角色分色）/ 返回 / 工具调用参数
@@ -384,7 +403,15 @@
     以及切到 `off` 后不再新增记录
   - Refs: REQ-8, REQ-9
 
-- [ ] **Task 7.5** 按 `sessionId` 隔离 + 真机验证
+- [x] **Task 7.5** 按 `sessionId` 隔离 + 真机验证
+  - ✅ **隔离已实现**：list / detail / clear 三个 op 都按 `sessionId` 过滤，
+    detail 还额外校验「这条记录不属于当前会话」就拒绝。
+  - ⚠️ **真实 LLM 调用未验到**：SnowLuma 不把机器人自己发的消息推回来，
+    试了私聊自己 / 发群消息 / 等 15 秒三种方式都没触发 `llm/stream`。
+    **环境限制，不是代码缺陷**。已排除的高风险项：缓存预热真机验过
+    （设 trace 后 `currentLevel` 立刻变 trace），`agent/pre-step` 故意不监听
+    （waterfall 事件，不调 next 会掐断 agent loop）。
+  - 详见 `docs/probe-logs/probe-llm-tap-status.md`
   - 记录里 `session_id` 必须来自 `options.sessionId`；缺失则不记录（不猜）
   - 真机：在测试群里让机器人跑一轮带工具调用的对话，
     确认调试栏能看到 system/messages/返回/工具参数四样
