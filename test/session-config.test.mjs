@@ -176,7 +176,7 @@ t('会话和账号都没配 → 用全局', () => {
 
 t('三层都没有 → 用字段默认值', () => {
   const r = effective({}, {}, {});
-  assert.strictEqual(r.values.mode, 'diving');
+  assert.strictEqual(r.values.mode, 'active');
   assert.strictEqual(r.sources.mode, 'global');
 });
 
@@ -204,9 +204,29 @@ t('结果里每个字段都有值，没有 undefined', () => {
   }
 });
 
+t('**mode 默认必须是 active**（改回 diving 会让老用户「永不主动说话」）', () => {
+  // 2026-11-25 决策：diving 是「只在被叫到时才说」，如果它是默认值，
+  // 那么什么配置都没改过的用户会突然从「偶尔搭话」变成「完全不搭话」—— 那是行为回退。
+  assert.strictEqual(SESSION_FIELDS.mode.default, 'active');
+});
+
+t('**预留字段的说明里必须带「预留」标记**（配了不生效要说清）', () => {
+  // 这些字段定义了但判定/发送链路还没接上，字段说明里必须明说，
+  // 否则用户改了没反应，会以为是 bug。
+  const reserved = ['poke', 'batchWindowMs', 'infinite', 'sleepMs',
+    'stickerEnabled', 'stickerRate', 'stickerAdaptive',
+    'contextMaxBlocks', 'contextMaxChars'];
+  for (const k of reserved) {
+    assert.ok(SESSION_FIELDS[k], `缺字段 ${k}`);
+    assert.ok(
+      SESSION_FIELDS[k].say.includes('预留'),
+      `${k} 的说明里没有「预留」标记，用户会以为它生效了`,
+    );
+  }
+});
 t('null / 非对象入参不崩', () => {
   const r = effective(null, null, null);
-  assert.strictEqual(r.values.mode, 'diving');
+  assert.strictEqual(r.values.mode, 'active');
 });
 
 console.log('\n=== migrate：读时补齐（纯内存） ===');
@@ -214,7 +234,7 @@ console.log('\n=== migrate：读时补齐（纯内存） ===');
 t('缺字段填默认', () => {
   const r = migrate({ probability: 0.3 }, 1);
   assert.strictEqual(r.values.probability, 0.3);
-  assert.strictEqual(r.values.mode, 'diving', '缺的字段该填默认');
+  assert.strictEqual(r.values.mode, 'active', '缺的字段该填默认');
   assert.strictEqual(r.readOnly, false);
 });
 
@@ -237,14 +257,14 @@ t('json 是字符串时自动 parse', () => {
 
 t('坏 json 当空配置 + 留痕（不抛错）', () => {
   const r = migrate('{坏掉的', 1);
-  assert.strictEqual(r.values.mode, 'diving');
+  assert.strictEqual(r.values.mode, 'active');
   assert.ok(r.warnings.some((w) => w.includes('解析失败')));
 });
 
 t('null / 空串当空配置', () => {
   for (const v of [null, '', undefined, {}]) {
     const r = migrate(v, 1);
-    assert.strictEqual(r.values.mode, 'diving');
+    assert.strictEqual(r.values.mode, 'active');
   }
 });
 

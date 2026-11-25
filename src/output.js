@@ -204,7 +204,23 @@ export function splitReply(raw, opts = {}) {
  * @param {object} config
  * @returns {string}
  */
-export function pickFallback(config) {
+/**
+ * 挑一条兜底话术。
+ *
+ * ⚠️ 2026-11-25 加 `eff`（002 Task 4.3）：会话级 `fallbackReplies` 是个**数组**，
+ * 随机挑一条；没配才退回全局的 `send.fallback`（单串）。
+ *
+ * 为什么必须有兜底：一旦判定唤醒，本轮**必须**产出至少一条消息
+ * （「唤醒即必说」，见 design.md）。模型吐空也得好歹应一声。
+ *
+ * @param {object} config 插件全局配置
+ * @param {object} [eff]  会话级生效配置（effective().values）
+ */
+export function pickFallback(config, eff) {
+  const list = Array.isArray(eff?.fallbackReplies)
+    ? eff.fallbackReplies.filter((x) => String(x ?? '').trim())
+    : [];
+  if (list.length) return String(list[Math.floor(Math.random() * list.length)]);
   const raw = String(config?.send?.fallback ?? '').trim();
   return raw || '嗯';
 }
@@ -212,14 +228,16 @@ export function pickFallback(config) {
 /**
  * 把一条回复整理成「最终要发的数组」。
  * @param {string} raw
- * @param {object} config
+ * @param {object} config 插件全局配置
+ * @param {object} [eff]  会话级生效配置；`burstMax` / `fallbackReplies` 优先取它
  * @returns {{ parts: string[], usedFallback: boolean }}
  */
-export function buildOutgoing(raw, config) {
+export function buildOutgoing(raw, config, eff) {
   const parts = splitReply(raw, {
-    burstMax: config?.send?.burstMax,
+    // 会话级优先：某个群想让机器人少发几条时，不该改全局
+    burstMax: eff?.burstMax ?? config?.send?.burstMax,
     maxChars: config?.send?.maxChars,
   });
-  if (parts.length === 0) return { parts: [pickFallback(config)], usedFallback: true };
+  if (parts.length === 0) return { parts: [pickFallback(config, eff)], usedFallback: true };
   return { parts, usedFallback: false };
 }

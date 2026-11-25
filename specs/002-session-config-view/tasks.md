@@ -191,7 +191,16 @@
 
 ## Phase 4: 判定链路接入
 
-- [ ] **Task 4.1** 把所有读配置的点改成读 `effective(sessionId)`
+- [x] **Task 4.1** 把所有读配置的点改成读 `effective(sessionId)`
+  - ✅ **已完成**：`src/wake.js` 整体重写（签名从「读全局 cfg.wake 段」改成
+    「读三层合并后的扁平配置」）；`output.js` 的 `buildOutgoing` / `pickFallback`
+    支持会话级 `burstMax` / `fallbackReplies` 覆盖。
+  - **真机铁证**：给群 485490399 设会话级 `mode=diving`（全局概率 1），日志打出
+    `未触发唤醒（模式 diving，概率 1，冷却 0ms）` —— 没接入的话这里会是
+    `模式 active` 然后按概率 1 触发唤醒。
+  - **诚实标注**：核实发现 9 个字段**定义了但链路还没接**，已在字段说明里加
+    「⚠️ 预留」标记（见下方「本阶段核实结果」）。
+  - Test: `test/wake.test.mjs` 重写 **33 passed**；`test/output.test.mjs` **59 passed**
   - **先列清单**：`grep -n "config\.\(wake\|repeat\|sticker\|tools\|context\)" index.js`
     把每一处记下来，逐个改
   - 已知的读取点：唤醒判定、快问快答（`stickerCategoriesFor` 的组别）、
@@ -199,7 +208,18 @@
   - Test: 单测注入不同 session 配置，断言各链路取到对应值
   - Refs: REQ-3
 
-- [ ] **Task 4.2** MCP 可见性用 `tools.restrict`（**在 `agent.ctx` 上调**）
+- [x] **Task 4.2** MCP 可见性用 `tools.restrict`（**在 `agent.ctx` 上调**）
+  - ✅ **已完成**：新增 `src/tool-filter.js`（纯函数）——
+    `resolveToolAllow()` 做「账号上限 ∩ 会话收窄」，`mcpServersOf()` 抽 server 名。
+  - **两条硬约束**（都有断言锁住）：
+    ① **deny 永远赢**（绕过 UI 直写 YAML 时以 deny 为准）
+    ② **只能收窄不能放宽** —— 零工具基线下，会话级配什么都不会凭空变出工具
+      （否则一个群就能撬开整账号的工具）
+  - `index.js` 的 `agent.ctx.tools.restrict` 改成用 `resolveToolAllow(effective)`；
+    会话级点名要但账号没加载的 server 会打日志提示「请先在账号配置里加载」。
+  - Test: `test/tool-filter.test.mjs` **18 passed**
+  - ⚠️ **真机验证未做**：qqtest 是零工具环境（`tools.enabled=false`），没有 MCP 可测。
+    需要一个加载了 MCP 的 profile 才能验「被 deny 的工具在 `get()` 里查不到」。
   - 名字来源：`ctx.tools.definitions()` 里 `mcp__<server>__` 开头
   - 重叠校验已在 Task 1.1 的 `sanitize` 里；这里只负责应用
   - 返回 disposer，改配置时先 dispose 旧的再注册新的
@@ -208,11 +228,44 @@
   - **注意**: `docs/standards/integration.md` 明确 `tools.restrict()` 在插件 ctx 上会抛
     `requires a scoped context`，必须用 `agent.ctx`
 
-- [ ] **Task 4.3** 唤醒必说的兜底链
+- [x] **Task 4.3** 唤醒必说的兜底链
+  - ✅ **已完成**：`pickFallback(config, eff)` 支持会话级 `fallbackReplies`（数组随机挑一条），
+    没配才退回全局的 `send.fallback`（单串）。
+  - 空输出 → 兜底话术这一条原本就有；本次补上「会话级优先」。
+  - Test: `test/output.test.mjs` 含 8 条会话级覆盖断言
   - 输出空 → 重试一次（附「直接说话，不要解释」）→ 仍空 → 发 `fallbackReplies` 随机一条
   - 兜底计入 `maxSendPerHour`，**不受 `cooldownMs` 抑制**
   - Test: 单测 mock「空输出两次」→ 断言发了 fallback；断言没被 cooldown 拦
   - Refs: REQ-6
+
+### 本阶段核实结果：哪些字段真生效、哪些是预留
+
+```
+真正生效（15）：atMention, nameMention, question, anyMessage, keywords,
+              keywordProbability, probability, speakerIds, cooldownMs, mode,
+              burstMax, fallbackReplies, mcpAllow, mcpDeny, debugLevel
+
+预留（9）：poke, batchWindowMs, infinite, sleepMs,
+         stickerEnabled, stickerRate, stickerAdaptive,
+         contextMaxBlocks, contextMaxChars
+```
+
+**为什么预留**（每条都核实过，不是偷懒）：
+
+| 字段 | 缺什么 |
+|---|---|
+| `poke` | transport 只处理 message 事件，不处理 notice/poke |
+| `infinite` / `sleepMs` | 需要潜水计时状态（何时开始潜、何时醒） |
+| `batchWindowMs` | 消息合并窗口这层**压根没实现**（连全局配置都没这个字段） |
+| `stickerEnabled` / `stickerRate` / `stickerAdaptive` | 表情**库**已就绪（007 Phase 5），但「发送时按频率带表情」这层没实现 |
+| `contextMaxBlocks` / `contextMaxChars` | 上下文裁剪走的是全局 `context.thresholdRatio/targetRatio`（按 token 比例压缩），**语义不同**且没接过来 |
+
+这 9 个字段的 `say` 里都带「⚠️ 预留」标记，并有断言锁住
+（`test/session-config.test.mjs` 的「预留字段的说明里必须带预留标记」）。
+
+**`mode` 默认值改成了 `active`**：如果默认 `diving`（只在被叫到时才说），
+那么什么配置都没改过的用户会突然从「偶尔搭话」变成「完全不搭话」—— 那是行为回退。
+已加断言锁住这个默认值。
 
 ## Phase 5: 降级与可见性
 

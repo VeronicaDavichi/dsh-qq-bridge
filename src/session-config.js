@@ -40,7 +40,8 @@ export const SESSION_FIELDS = {
   // ── 触发源：什么样的消息算「叫到了」 ──
   atMention: F('触发', 'boolean', true, '被 @ 时算不算唤起它'),
   nameMention: F('触发', 'boolean', true, '消息里出现它的名字时算不算唤起'),
-  poke: F('触发', 'boolean', true, '被拍一拍时算不算唤起'),
+  // ⚠️ 预留：transport 目前只处理 message 事件，不处理 notice/poke； 判定里还没用到
+  poke: F('触发', 'boolean', true, '⚠️ 预留：被拍一拍时算不算唤起（当前版本仅保存，判定尚未使用）'),
   question: F('触发', 'boolean', false, '群友在提问时算不算唤起（容易话多）'),
   anyMessage: F('触发', 'boolean', false, '任何消息都唤起（活跃模式，很吵）'),
 
@@ -63,7 +64,9 @@ export const SESSION_FIELDS = {
   speakerIds: F('成员', 'string[]', [], '这些人的发言必唤起它'),
 
   // ── 节奏 ──
-  batchWindowMs: F('节奏', 'number', 15000, '把连续几条消息合并成一轮的窗口（毫秒）', {
+  // ⚠️ 2026-11-25 核实：消息合并窗口这层目前**没有实现**（连全局配置都没这个字段），
+  //    所以它只保存不生效。要做的话得在 transport 收消息那侧加攒批逻辑。
+  batchWindowMs: F('节奏', 'number', 15000, '⚠️ 预留：把连续几条消息合并成一轮的窗口（当前版本仅保存）', {
     min: 5000,
     max: 120000,
     step: 1000,
@@ -77,11 +80,16 @@ export const SESSION_FIELDS = {
   }),
 
   // ── 潜水 ──
-  mode: F('潜水', 'enum', 'diving', '潜水=安静待着，活跃=按上面概率接话', {
+  // ⚠️ 默认必须是 `active`：如果默认 `diving`（「不主动搭话」），
+  //    那么不配任何东西的用户会**永远不主动说话** —— 那是行为回退。
+  //    `diving` 只在用户显式选了才生效。
+  mode: F('潜水', 'enum', 'active', '活跃=会按概率主动接话；潜水=只在被叫到时才说话', {
     values: ['diving', 'active'],
   }),
-  infinite: F('潜水', 'boolean', true, '潜水是否无限期'),
-  sleepMs: F('潜水', 'number', 3600000, '有限潜水的时长（毫秒）', {
+  // 下面两个是**预留字段**：判定里还没用到（需要潜水计时状态），
+  // 写进 say 里免得用户配了以为会生效。
+  infinite: F('潜水', 'boolean', true, '⚠️ 预留：潜水是否无限期（当前版本仅保存，判定尚未使用）'),
+  sleepMs: F('潜水', 'number', 3600000, '⚠️ 预留：有限潜水的时长（当前版本仅保存，判定尚未使用）', {
     min: 60000,
     max: 86400000,
     step: 60000,
@@ -90,13 +98,15 @@ export const SESSION_FIELDS = {
 
   // ── 响应方式 ──
   burstMax: F('响应', 'number', 2, '一次最多连着发几条', { min: 1, max: 8, step: 1 }),
-  stickerEnabled: F('响应', 'boolean', true, '这个群允许发表情'),
-  stickerRate: F('响应', 'number', 0.2, '发消息时顺便带表情的频率', {
+  // ⚠️ 2026-11-25 核实：表情**库**已就绪（007 Phase 5），但「发送时按频率带表情」
+  //    这层逻辑还没实现 —— 所以下面三个字段当前**只保存不生效**。已加标注。
+  stickerEnabled: F('响应', 'boolean', true, '⚠️ 预留：这个群允许发表情（当前版本仅保存，发送链路尚未使用）'),
+  stickerRate: F('响应', 'number', 0.2, '⚠️ 预留：发消息时顺便带表情的频率（当前版本仅保存）', {
     min: 0,
     max: 1,
     step: 0.01,
   }),
-  stickerAdaptive: F('响应', 'boolean', false, '按对方语气自动挑表情（实验性）'),
+  stickerAdaptive: F('响应', 'boolean', false, '⚠️ 预留：按对方语气自动挑表情（当前版本仅保存）'),
   // ⚠️ 不允许空数组：空了就没兜底话，会绕过「唤醒必说」（见 design.md）
   fallbackReplies: F('响应', 'string[]', ['嗯', '在', '咋了', '？'], '模型说不出话时用它兜底（不能为空）', {
     rejectEmpty: true,
@@ -107,12 +117,15 @@ export const SESSION_FIELDS = {
   mcpDeny: F('工具', 'string[]', [], '屏蔽这些 MCP（优先于 allow）'),
 
   // ── 上下文 ──
-  contextMaxBlocks: F('上下文', 'number', 12, '喂给模型的历史消息块数上限', {
+  // ⚠️ 2026-11-25 核实：上下文裁剪目前走全局的 context.thresholdRatio / targetRatio
+  //    （按 token 比例压缩），和下面这两个字段**语义不同**，也没接过来。
+  //    所以它们当前只保存不生效。
+  contextMaxBlocks: F('上下文', 'number', 12, '⚠️ 预留：喂给模型的历史消息块数上限（当前版本仅保存）', {
     min: 2,
     max: 100,
     step: 1,
   }),
-  contextMaxChars: F('上下文', 'number', 8000, '喂给模型的历史字符数上限', {
+  contextMaxChars: F('上下文', 'number', 8000, '⚠️ 预留：喂给模型的历史字符数上限（当前版本仅保存）', {
     min: 1000,
     max: 50000,
     step: 500,

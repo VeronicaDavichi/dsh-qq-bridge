@@ -297,10 +297,32 @@ export function apply(ctx, rawConfig) {
     }
 
     try {
-      const allow = config.tools?.enabled ? config.tools.allow ?? [] : [];
-      const dispose = agent.ctx.tools.restrict({ allow });
+      // 工具可见性 = 账号/全局的上限 ∩ 会话级的收窄（002 Task 4.2）。
+      //
+      // ⚠️ 会话级**只能收窄不能放宽**：`baseAllow` 是空数组（零工具）时，
+      // 不管会话级配什么都不会凭空变出工具 —— 否则一个群就能把整账号的工具撬开。
+      // 想给某会话加工具，得先在**账号级**加载对应 MCP（preset 的 plugins 行）。
+      const baseAllow = config.tools?.enabled ? config.tools.allow ?? [] : [];
+      const { resolveToolAllow } = await import('./src/tool-filter.js');
+      // ⚠️ 依赖顺序：`effectiveFor` 定义在本文件靠后（Phase 2 加的），
+      //    这里能用的前提是「agent/created 回调在 apply 执行完之后才触发」——
+      //    agent 是消息驱动的，apply 期间不会有消息，所以成立。
+      //    以后若把这段挪到 apply 期间执行的路径上，会变成 TDZ 报错（ReferenceError）。
+      const effTools = await effectiveFor(id);
+      const filtered = resolveToolAllow(effTools.values, baseAllow);
+      const dispose = agent.ctx.tools.restrict({ allow: filtered.allow });
       ctx.effect(() => dispose);
-      log(`[agent] ${id} 工具已收紧：${allow.length ? allow.join(',') : '零工具'}`);
+      log(
+        `[agent] ${id} 工具已收紧：${filtered.allow.length ? filtered.allow.join(',') : '零工具'}` +
+          (filtered.deniedServers.length ? `（会话级屏蔽 ${filtered.deniedServers.join(',')}）` : ''),
+      );
+      // 会话级点名要、但账号没加载的 —— 明确告知，别让用户以为配了就行
+      if (filtered.notLoadedServers.length) {
+        log(
+          `[agent] ${id} ⚠️ 会话级想用 ${filtered.notLoadedServers.join(', ')}，` +
+            `但账号没加载这些 MCP —— 请先在账号配置里加载`,
+        );
+      }
     } catch (e) {
       log(`[agent] ${id} restrict 失败：${e?.message ?? e}`);
     }
@@ -354,9 +376,17 @@ export function apply(ctx, rawConfig) {
       return;
     }
 
-    const reason = evaluateWake(msg, config, st);
+    // 唤醒判定读**三层合并后的配置**（002 Task 4.1）。
+    // ⚠️ 这里必须用 effectiveFor，不能再用全局 config ——
+    // 否则会话级改的 probability / keywords / mode 一点效果都没有。
+    const evalSessionId = encodeSessionId(key, account.sessionPrefix || 'qqb-');
+    const effWake = await effectiveFor(evalSessionId);
+    const reason = evaluateWake(msg, effWake.values, st, { botName: account.nickname });
     if (!reason) {
-      log(`[${key}] 未触发唤醒（概率 ${config.wake?.probability}，冷却 ${config.wake?.cooldownMs}ms）`);
+      log(
+        `[${key}] 未触发唤醒（模式 ${effWake.values.mode}，概率 ${effWake.values.probability}，` +
+          `冷却 ${effWake.values.cooldownMs}ms）`,
+      );
       return;
     }
     log(`[${key}] 唤醒原因：${reason}`);
@@ -454,7 +484,8 @@ export function apply(ctx, rawConfig) {
 
       // 输出包装（Task 2.5）：清洗 → 分条 → 空输出兜底。
       // 唤醒即必说：就算模型没吐有效内容，也要发兜底话术，不能装死。
-      const { parts, usedFallback } = buildOutgoing(reply, config);
+      // 会话级 burstMax / 兜底话术优先（002 Task 4.1 + 4.3）
+      const { parts, usedFallback } = buildOutgoing(reply, config, effWake.values);
       if (usedFallback) log(`[${key}] 输出为空/无效，改用兜底话术`);
 
       // 「绝不复读自己」（2026-11-24 姐姐定的规矩）：

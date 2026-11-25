@@ -1,32 +1,86 @@
 // 唤醒判定：纯代码，短路返回。LLM 没有决定权（001 机制 3）。
 //
-// 判定顺序（命中即返回）：
-//   1. 私聊          恒唤醒
-//   2. 被 @ / 被引用  必回
-//   3. 关键词         过了骰子才回，没中继续往下
-//   4. 概率           普通消息
-//   5. null          不唤醒
+// ⚠️ 2026-11-25 改签名：从「读全局 `cfg.wake` 段」改成「读**三层合并后的扁平配置**」
+// （002 Task 4.1）。依据是 `effective(sessionId).values` —— 一个含 24 个字段的扁平对象。
+//
+// 为什么必须改：会话级配置如果不作用到判定上，用户改了 `probability` 却没反应，
+// 整个 002 就白做了。这次改动让「改完下一条消息就按新值判定」成立。
+//
+// 判定顺序（命中即返回，从「最确定被叫到」到「最可能误伤」）：
+//   1. 私聊               恒唤醒（不需要任何开关）
+//   2. @ / 引用自己       受 atMention 控制
+//   3. 消息里出现名字      受 nameMention 控制
+//   4. 指定成员发言        受 speakerIds 控制
+//   5. 被提问（带问号）    受 question 控制
+//   ── 以上都算「被明确叫到」，潜水模式下也生效 ──
+//   6. 潜水模式            mode=diving 时不主动搭话，到此为止
+//   7. 任意消息            anyMessage
+//   8. 关键词              过了骰子才回，没中就继续往下
+//   9. 概率                普通消息
+//   10. null              不唤醒
+//
+// ⚠️ 不在这里判的（预留字段，见 src/session-config.js 的注释）：
+//   - `poke`：transport 只处理 message 事件，不处理 notice/poke
+//   - `infinite` / `sleepMs`：需要潜水计时状态
+//   这三个字段当前「只保存不生效」，字段说明里已标注。
 
-/** 私聊恒定唤醒 */
-export function evaluateWake(msg, cfg, state) {
+/**
+ * @param {object} msg   { scope, atSelf, quoteSelf, text, senderId, targetId }
+ * @param {object} eff   三层合并后的配置（effective().values），含全部会话级字段
+ * @param {object} state  会话运行态（同一会话共享），需要 `lastSpokeAt`
+ * @param {{ botName?: string }} [opts]  机器人自己的昵称（判 nameMention 用）
+ * @returns {string|null} 唤醒原因；null = 不唤醒
+ */
+export function evaluateWake(msg, eff, state, opts = {}) {
+  const cfg = eff ?? {};
+  const botName = String(opts.botName ?? '').trim();
+
+  // ① 私聊恒唤醒
   if (msg.scope === 'private') return 'private';
 
-  if (msg.atSelf || msg.quoteSelf) return 'atMention';
+  // ② @ / 引用自己
+  if ((msg.atSelf || msg.quoteSelf) && cfg.atMention !== false) return 'atMention';
 
-  const kw = cfg.wake?.keywords ?? [];
+  // ③ 消息里出现它的名字
+  //    只在 botName 非空时判，否则每次都要扫一遍文本却没意义
+  if (cfg.nameMention !== false && botName && String(msg.text ?? '').includes(botName)) {
+    return 'nameMention';
+  }
+
+  // ④ 指定成员发言必唤醒
+  if (Array.isArray(cfg.speakerIds) && cfg.speakerIds.length) {
+    if (cfg.speakerIds.includes(String(msg.senderId))) return 'speaker';
+  }
+
+  // ⑤ 被提问（带问号）
+  //    这是个「容易话多」的开关，默认关。
+  if (cfg.question === true && /[?？]/.test(String(msg.text ?? ''))) return 'question';
+
+  // ⑥ 潜水模式：上面的「明确叫到」都能叫醒，但**不主动搭话**
+  //    ⚠️ 默认是 active（见 session-config.js 的说明），所以不配的用户行为不变。
+  if (cfg.mode === 'diving') return null;
+
+  // ⑦ 任意消息都接（活跃模式，很吵）
+  if (cfg.anyMessage === true) return 'anyMessage';
+
+  // ⑧ 关键词：命中后再掷一次骰子
+  //    没中**继续往下判**，不能把普通消息的概率也吃掉
+  const kw = Array.isArray(cfg.keywords) ? cfg.keywords : [];
   if (kw.length) {
-    const hit = kw.find((k) => k && msg.text.includes(k));
+    const hit = kw.find((k) => k && String(msg.text ?? '').includes(k));
     if (hit) {
-      // 命中关键词后再掷一次 —— 没中就继续往下判，不能把普通消息的概率也吃掉
-      if (Math.random() < (cfg.wake?.keywordProbability ?? 0)) return `keyword:${hit}`;
+      if (Math.random() < (cfg.keywordProbability ?? 0)) return `keyword:${hit}`;
     }
   }
 
-  // 冷却：刚说过话就不再按概率搭腔（@ 例外，上面已经返回了）
-  const last = state.lastSpokeAt ?? 0;
-  if (cfg.wake?.cooldownMs > 0 && Date.now() - last < cfg.wake.cooldownMs) return null;
+  // ⑨ 冷却：刚说过话就不再按概率搭腔
+  //    （@ / 点名 在上面已经返回了，不受冷却影响）
+  const last = state?.lastSpokeAt ?? 0;
+  const cooldown = Number(cfg.cooldownMs ?? 0);
+  if (cooldown > 0 && Date.now() - last < cooldown) return null;
 
-  if (Math.random() < (cfg.wake?.probability ?? 0)) return 'probability';
+  // ⑩ 概率
+  if (Math.random() < (cfg.probability ?? 0)) return 'probability';
 
   return null;
 }

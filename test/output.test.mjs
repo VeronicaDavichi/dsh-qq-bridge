@@ -108,6 +108,48 @@ t('pickFallback 用配置值', () => assert.strictEqual(pickFallback(cfg({ fallb
 t('pickFallback 留空 → 默认「嗯」', () => assert.strictEqual(pickFallback(cfg({ fallback: '  ' })), '嗯'));
 t('pickFallback 没配 → 默认「嗯」', () => assert.strictEqual(pickFallback({}), '嗯'));
 
+console.log('\n=== 会话级覆盖（002 Task 4.1 / 4.3）===');
+
+t('**会话级 fallbackReplies 优先于全局 send.fallback**', () => {
+  const eff = { fallbackReplies: ['在', '咋了'] };
+  const got = pickFallback(cfg({ fallback: '全局兜底' }), eff);
+  assert.ok(['在', '咋了'].includes(got), '应该从会话级数组里挑，实际：' + got);
+});
+
+t('会话级数组为空时退回全局', () => {
+  assert.strictEqual(pickFallback(cfg({ fallback: '全局兜底' }), { fallbackReplies: [] }), '全局兜底');
+});
+
+t('会话级数组全是空白时也退回全局', () => {
+  assert.strictEqual(pickFallback(cfg({ fallback: '全局兜底' }), { fallbackReplies: ['  ', ''] }), '全局兜底');
+});
+
+t('不传 eff 时行为不变（向后兼容）', () => {
+  assert.strictEqual(pickFallback(cfg({ fallback: '诶' })), '诶');
+});
+
+t('**会话级 burstMax 优先于全局**', () => {
+  const raw = '一。二。三。四。五。';
+  const globalCfg = cfg({ burstMax: 5, maxChars: 500 });
+  const withGlobal = buildOutgoing(raw, globalCfg);
+  const withSession = buildOutgoing(raw, globalCfg, { burstMax: 1 });
+  assert.ok(withSession.parts.length <= 1, '会话级 burstMax=1 应该只发 1 条，实际 ' + withSession.parts.length);
+  assert.ok(withGlobal.parts.length >= withSession.parts.length, '全局没被压到 1 条');
+});
+
+t('会话级不给 burstMax 时用全局', () => {
+  const raw = '一。二。';
+  const a = buildOutgoing(raw, cfg({ burstMax: 2 }), {});
+  const b = buildOutgoing(raw, cfg({ burstMax: 2 }));
+  assert.strictEqual(a.parts.length, b.parts.length);
+});
+
+t('空输出时兜底也用会话级话术', () => {
+  const r = buildOutgoing('', cfg({ fallback: '全局' }), { fallbackReplies: ['会话级'] });
+  assert.strictEqual(r.usedFallback, true);
+  assert.strictEqual(r.parts[0], '会话级');
+});
+
 console.log('\n=== splitReply：超长硬切 ===');
 
 t('超长会被切成多条，且不超过 burstMax', () => {
