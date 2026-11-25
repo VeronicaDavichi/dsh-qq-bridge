@@ -14,7 +14,9 @@
 
 ## Phase 0: 技术前提验证（**必须先做，不成立就改方案**）
 
-- [ ] **Task 0.1** 验证 `conversation.view` 能注册并出现在「轨迹」后面
+- [x] **Task 0.1** 验证 `conversation.view` 能注册并出现在「轨迹」后面
+  - ✅ **已通过（2026-11-25）**：入口出现在「轨迹」后，props 含 `sessionId = qqtest-2751722562-p-505456846`；
+    props 共 25 个键。详见 `docs/probe-logs/probe-002-conversation-view.md`，截图 `docs/shots/task01-view-tabs.png`
   - 注册一个空视图（`id: qq-bridge-config`，`order: 20`），label 写「QQ 配置」
   - 重启 qqtest，打开一个 QQ 会话，看视图切换区是否有第三个入口
   - 同时打印 slot props，确认 **`sessionId` 真的在 props 里**
@@ -23,7 +25,11 @@
     或从 `useSession()` / URL 取 sessionId
   - Refs: REQ-1
 
-- [ ] **Task 0.2** `host.call` 探针（决定通信方案）
+- [x] **Task 0.2** `host.call` 探针（决定通信方案）
+  - ✅ **已完成（2026-11-25）**：**两侧都不通** —— Host 侧三个候选包全部 `Cannot find package`；
+    Client 侧 `require('host')` 报 `not a platform seed word`（`host` 属「dynamic Client half」符号，
+    bundle 只能走 require 的 seed 表）。**锁定 HTTP 路由**，与 design.md 默认一致。
+    详见 `docs/probe-logs/probe-002-conversation-view.md`
   - 原 002 的 R1 风险就是这条：「method 命名格式未逐项实测」
   - 做法：Host 侧按 `@Remote` 的形态注册一个 `echo` 方法；Client 侧
     `host.call('echo', { ping: 1 })` 打一发
@@ -212,7 +218,9 @@
   - 控件：`btn-debug-refresh` / `btn-debug-clear`（二次确认）/ `select-debug-level`
   - Test: E2E 断言两栏切换、列表渲染、展开可见 system/messages、工具调用有标记
   - E2E: `e2e/session-debug.spec.ts` → `./harness/verify-e2e.sh session-debug headless` 跑绿
-  - Refs: REQ-8
+  - **E2E 还要覆盖 `select-debug-level` 四档选项齐全**（REQ-9 的 UI 部分），
+    以及切到 `off` 后不再新增记录
+  - Refs: REQ-8, REQ-9
 
 - [ ] **Task 7.5** 按 `sessionId` 隔离 + 真机验证
   - 记录里 `session_id` 必须来自 `options.sessionId`；缺失则不记录（不猜）

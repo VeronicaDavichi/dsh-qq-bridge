@@ -33,6 +33,9 @@ window.__ModuleLoader__.load({
     // —— 就是侧边栏底部、Settings 旁边那排，视觉上位于工作区列表与登录用户之间。
     const SIDEBAR_FOOTER_SLOT = 'sidebar.footer.action';
 
+    /** 会话视图切换区（002）：list slot，scope=session，一次只渲染一个 */
+    const CONVERSATION_VIEW_SLOT = 'conversation.view';
+
     /** 与 package.json 的 name 完全一致 —— 这个槽位用包名做 key */
     const PACKAGE = '@local/dsh-qq-bridge';
 
@@ -2639,8 +2642,96 @@ window.__ModuleLoader__.load({
           ),
         ),
       );
+      // ③ 会话视图（002 Task 0.1 探针 → 之后扩成正式的「QQ 配置」页）
+      //
+      // conversation.view 是 list slot、scope: session，owner 契约原文：
+      //   "Registered Conversation target Views, rendered one at a time."
+      // 现有 occupants: chat(0) / trajectory(10)，所以 order 20 排在「轨迹」后面。
+      //
+      // ⚠️ 2026-11-25：这里先只做**探针**，故意把 props 打到 console，
+      // 用来确认两件事（design.md 的待验证项）：
+      //   ① 注册后视图切换区真的多一个入口
+      //   ② slot 的 props 里真的有 sessionId
+      // 两件都成立再写正式表单，避免照猜写一半返工。
+      safeRegister(CONVERSATION_VIEW_SLOT, () =>
+        ctx.slots.inject(CONVERSATION_VIEW_SLOT, () =>
+          ctx.slots.register(
+            {
+              name: CONVERSATION_VIEW_SLOT,
+              id: 'qq-bridge-config',
+              order: 20,
+              label: function () {
+                return 'QQ 配置';
+              },
+              // ⚠️ 照内置 chat / trajectory 的写法（见 DSH 里 ui-chat 与 ui-trajectory）：
+              //   inject: sessionId => ({...})  —— **接收 sessionId 的参数式**，
+              // 不是无参的 () => ({})。session scope 的 slot 靠它拿到本会话的数据。
+              // 我们暂时不需要查任何会话数据，返回空对象即可。
+              inject: function (sessionId) {
+                return {};
+              },
+            },
+            QQSessionConfigProbe,
+          ),
+        ),
+      );
     }
 
+    /**
+     * 002 Task 0.1 的探针组件：只打印 props + 显示 sessionId。
+     *
+     * ⚠️ 这是临时组件，Task 3.1 会用正式的 QQSessionConfigView 替换它。
+     * 保留它的价值：万一以后 DSH 改了 slot props 的形状，把这段临时启用就能立刻看出来。
+     */
+    function QQSessionConfigProbe(props) {
+      const keys = props ? Object.keys(props) : [];
+      const sessionId = props && props.sessionId;
+      // 只在值变化时打一次，别刷屏
+      const seen = react.useState(null);
+      const last = seen[0];
+      const setLast = seen[1];
+      const sig = String(sessionId || '');
+      react.useEffect(
+        function () {
+          if (sig && sig !== last) {
+            setLast(sig);
+            console.info('[qq-bridge] conversation.view props:', {
+              sessionId: sig,
+              keys: keys,
+            });
+          }
+        },
+        [sig],
+      );
+
+      return h(
+        'div',
+        {
+          'data-testid': 'qq-session-config-probe',
+          style: {
+            padding: '16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+            fontSize: '13px',
+            color: 'var(--dsw-alias-label-primary)',
+          },
+        },
+        h('div', { style: { fontWeight: 600 } }, 'QQ 配置（探针）'),
+        h(
+          'div',
+          { 'data-testid': 'probe-session-id', style: { ...S.hint, fontFamily: 'monospace' } },
+          sessionId ? 'sessionId = ' + sig : '⚠️ props 里没有 sessionId',
+        ),
+        h('div', { style: { ...S.hint, fontSize: '11px', wordBreak: 'break-all' } }, 'props keys: ' + keys.join(', ')),
+      );
+    }
+    // ⚠️ 2026-11-25 血泪教训：这一行**不能少**。
+    // 之前加探针时用 edit 替换以「exports.apply = apply;」结尾的片段，
+    // 新文本没把它写回去 —— 结果 exports.apply 变 undefined，
+    // DSH 的 client-modules 报 `import failed`（entry.fiber === undefined），
+    // 整个插件在浏览器里静默失效，而 Host 侧日志一点错误都没有。
+    // 现在挪到 exports 三行的最前面，且单独一段，避免再被误伤。
     exports.apply = apply;
     exports.inject = inject;
     exports.name = name;

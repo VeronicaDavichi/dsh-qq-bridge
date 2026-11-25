@@ -47,12 +47,27 @@
 | `docs/probe-logs/probe-empty.log` | 空会话 / 系统提示注入时序 | 判断「非 QQ 会话」的时机参考 |
 | `docs/probe-tools.md` | 宿主工具数量实测（全局 212 / QQ 会话 205） | Task 4.2 校验 MCP 名字来源 |
 
-### 0.6 参考资料
+### 0.6 参考资料与素材
 
 | 文件 | 内容要点 | 本 Spec 使用方式 |
 |---|---|---|
+| `docs/references/README.md` | 外部依赖清单（SnowLuma / OneBot v11 / DSH 源码 / 旧 qq-bridge）+ 关键片段摘录 | 查 DSH service 契约时的索引 |
+| `docs/references/README.md` 的「assistant 不能 replace」 | `assistant/message` 的 `sourceEventSeqs` 类型是 `never` | 调试视图**只读**，不要去改写会话记录 |
+| `docs/references/README.md` 的「replace 副本只给模型看」 | append-origin 事件是持久源，replacement 只给模型 | 理解 `messages` 与「界面上看到的」可能不同 |
+| `docs/sticker-review/manifest.json` | 16 条真实表情（含字段 `n/i/desc/localNote/ok/file/bytes/ct`） | 无关（属 007 表情系统），**但**是「真实数据样例」的参照写法 |
+| `docs/sticker-review/*.gif,*.png` | 16 张表情原图 + 标注网格 | 无关（属 007） |
+| `docs/sticker-review/make_grid.py` · `make_verdict.py` | 生成对照网格的脚本 | 无关（属 007） |
 | `docs/sticker-scene-labels.md` | 表情场景标注方法 | 无关（属 007） |
-| `docs/cache-analysis.md` / `latency-analysis.md` / `context-ceiling.md` | 性能与上下文分析 | `contextMaxBlocks` / `contextMaxChars` 默认值的依据 |
+| `docs/shots/sticker-multi-account*.png` | 007 的多账号表情面板截图 | **UI 截图落盘位置的先例** —— 本 Spec 的调试栏截图也放 `docs/shots/` |
+| `docs/cache-analysis.md` / `latency-analysis.md` / `context-ceiling.md` | 性能与上下文分析 | `contextMaxBlocks` / `contextMaxChars` 默认值依据；调试栏要显示 token 与耗时的动因 |
+
+### 0.7 本 Spec 产出的素材（计划）
+
+| 路径 | 内容 |
+|---|---|
+| `docs/shots/session-config-*.png` | 配置栏截图（深浅主题各一张） |
+| `docs/shots/session-debug-*.png` | 调试栏截图（含工具调用标记） |
+| `docs/probe-logs/probe-llm-stream.log` | `llm/stream` 探针原始输出（Phase 0 / Task 7.1） |
 
 ---
 

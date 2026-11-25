@@ -611,5 +611,43 @@ t('结果按账号分行显示', () => {
   assert.ok(src.includes('results || []'), '要多账号逐条显示');
 });
 
+console.log('\n=== 装载契约：exports 三件套必须齐全（2026-11-25 事故）===');
+
+t('**exports.apply / inject / name 一个都不能少**', () => {
+  const src = loadSrc();
+  for (const k of ['apply', 'inject', 'name']) {
+    assert.ok(
+      src.includes(`exports.${k} = ${k};`),
+      `缺 exports.${k} —— 少了它浏览器端会静默失效，报的却是含糊的 "import failed"`,
+    );
+  }
+});
+
+t('self-register 到 window.__ModuleLoader__（不是 ESM export）', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('__ModuleLoader__.load'), '必须走 loader 注册');
+  assert.ok(!/^export\s+(function|const|default)/m.test(src), '不能写成 ESM');
+});
+
+t('**session scope 的 slot 用参数式 inject**（照内置 chat/trajectory）', () => {
+  const src = loadSrc();
+  // 找 conversation.view 的注册块，确认 inject 带 sessionId 参数
+  const i = src.indexOf("CONVERSATION_VIEW_SLOT, () =>");
+  assert.ok(i > 0, '找不到 conversation.view 注册');
+  const block = src.slice(i, i + 1200);
+  assert.ok(
+    /inject:\s*function\s*\(\s*sessionId\s*\)/.test(block) || /inject:\s*\(?\s*sessionId\s*\)?\s*=>/.test(block),
+    'conversation.view 是 session scope，inject 必须接收 sessionId',
+  );
+});
+
+t('视图注册用 order 20（排在「轨迹」的 10 之后）', () => {
+  const src = loadSrc();
+  const i = src.indexOf("id: 'qq-bridge-config'");
+  assert.ok(i > 0, '找不到视图 id');
+  const block = src.slice(i, i + 300);
+  assert.ok(/order:\s*20/.test(block), 'order 应该是 20');
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);
