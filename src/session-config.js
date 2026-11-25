@@ -1,0 +1,385 @@
+// 会话级配置：字段白名单、三层合并、版本迁移（002 Task 1.1~1.3）。
+//
+// **纯函数模块**，不碰数据库、不碰 Cordis —— 这样能脱离运行环境单测。
+// DB 读写在同目录的 `session-config-db.js`。
+//
+// 三层继承（design.md）：
+//     全局默认（插件 Config）
+//       └─ 账号级（accounts[i]）
+//            └─ 会话级（本模块，per-session）
+//                 effective = session ?? account ?? global
+//
+// ⚠️ 合并是**逐字段**的，不是整个对象替换。否则「只覆盖了概率」的会话
+// 会把账号级的其它字段也一起盖成默认值。
+
+/** 当前 schema 版本。字段增删语义变化时 +1，并在 migrate 里补分支。 */
+export const SCHEMA_VERSION = 1;
+
+/**
+ * 字段定义。
+ *
+ * `say` 是给 UI 用的**人话说明**（007 立下的规矩：每个字段都要说清
+ * 「这是什么 / 推荐值 / 改了会怎样」，不允许只写字段名）。
+ *
+ * @param {string} group   分组（UI 按此分 Section）
+ * @param {string} type    'boolean' | 'number' | 'string' | 'enum' | 'string[]'
+ * @param {*} def          默认值
+ * @param {string} say     人话说明
+ * @param {object} [extra] 额外约束（min/max/values/rejectEmpty）
+ */
+const F = (group, type, def, say, extra = {}) => ({ group, type, default: def, say, ...extra });
+
+/**
+ * 会话级可配字段（白名单）。
+ *
+ * ⚠️ **不在这里的字段一律写不进来**（sanitize 会丢弃）。
+ * 连接参数（wsUrl/httpUrl/token）和 LLM 模型（provider/model）刻意排除 ——
+ * 那些改错一个整个账号就连不上，不该在「某个群」的页面上出现。
+ */
+export const SESSION_FIELDS = {
+  // ── 触发源：什么样的消息算「叫到了」 ──
+  atMention: F('触发', 'boolean', true, '被 @ 时算不算唤起它'),
+  nameMention: F('触发', 'boolean', true, '消息里出现它的名字时算不算唤起'),
+  poke: F('触发', 'boolean', true, '被拍一拍时算不算唤起'),
+  question: F('触发', 'boolean', false, '群友在提问时算不算唤起（容易话多）'),
+  anyMessage: F('触发', 'boolean', false, '任何消息都唤起（活跃模式，很吵）'),
+
+  // ── 关键词 ──
+  keywords: F('关键词', 'string[]', [], '出现这些词就唤起它'),
+  keywordProbability: F('关键词', 'number', 0.02, '关键词命中后真的接话的概率', {
+    min: 0,
+    max: 1,
+    step: 0.01,
+  }),
+
+  // ── 概率 ──
+  probability: F('概率', 'number', 0.01, '普通消息被随机接话的概率', {
+    min: 0,
+    max: 1,
+    step: 0.01,
+  }),
+
+  // ── 成员 ──
+  speakerIds: F('成员', 'string[]', [], '这些人的发言必唤起它'),
+
+  // ── 节奏 ──
+  batchWindowMs: F('节奏', 'number', 15000, '把连续几条消息合并成一轮的窗口（毫秒）', {
+    min: 5000,
+    max: 120000,
+    step: 1000,
+    unit: 'ms',
+  }),
+  cooldownMs: F('节奏', 'number', 60000, '两次主动发言之间的最小间隔（毫秒）', {
+    min: 0,
+    max: 3600000,
+    step: 1000,
+    unit: 'ms',
+  }),
+
+  // ── 潜水 ──
+  mode: F('潜水', 'enum', 'diving', '潜水=安静待着，活跃=按上面概率接话', {
+    values: ['diving', 'active'],
+  }),
+  infinite: F('潜水', 'boolean', true, '潜水是否无限期'),
+  sleepMs: F('潜水', 'number', 3600000, '有限潜水的时长（毫秒）', {
+    min: 60000,
+    max: 86400000,
+    step: 60000,
+    unit: 'ms',
+  }),
+
+  // ── 响应方式 ──
+  burstMax: F('响应', 'number', 2, '一次最多连着发几条', { min: 1, max: 8, step: 1 }),
+  stickerEnabled: F('响应', 'boolean', true, '这个群允许发表情'),
+  stickerRate: F('响应', 'number', 0.2, '发消息时顺便带表情的频率', {
+    min: 0,
+    max: 1,
+    step: 0.01,
+  }),
+  stickerAdaptive: F('响应', 'boolean', false, '按对方语气自动挑表情（实验性）'),
+  // ⚠️ 不允许空数组：空了就没兜底话，会绕过「唤醒必说」（见 design.md）
+  fallbackReplies: F('响应', 'string[]', ['嗯', '在', '咋了', '？'], '模型说不出话时用它兜底（不能为空）', {
+    rejectEmpty: true,
+  }),
+
+  // ── 工具（MCP 可见性）──
+  mcpAllow: F('工具', 'string[]', [], '只保留这些 MCP（空=不限制）'),
+  mcpDeny: F('工具', 'string[]', [], '屏蔽这些 MCP（优先于 allow）'),
+
+  // ── 上下文 ──
+  contextMaxBlocks: F('上下文', 'number', 12, '喂给模型的历史消息块数上限', {
+    min: 2,
+    max: 100,
+    step: 1,
+  }),
+  contextMaxChars: F('上下文', 'number', 8000, '喂给模型的历史字符数上限', {
+    min: 1000,
+    max: 50000,
+    step: 500,
+  }),
+
+  // ── 调试（002 新增，见 design-debug.md）──
+  debugLevel: F('调试', 'enum', 'off', '记录每轮真实 prompt 的详细程度（off 不记录，trace 全量）', {
+    values: ['off', 'info', 'debug', 'trace'],
+  }),
+};
+
+/** UI 分组顺序（保持与 design.md 的 Section 一致） */
+export const FIELD_GROUPS = ['触发', '关键词', '概率', '成员', '节奏', '潜水', '响应', '工具', '上下文', '调试'];
+
+/** 默认值（扁平） */
+export const DEFAULTS = Object.freeze(
+  Object.fromEntries(Object.entries(SESSION_FIELDS).map(([k, v]) => [k, v.default])),
+);
+
+/** 白名单集合（判定用，避免每次 Object.keys） */
+const ALLOWED = new Set(Object.keys(SESSION_FIELDS));
+
+// ────────────────────────────────────────────────────────────
+// Task 1.1：sanitize —— 白名单 + 类型 + 范围 + 互斥校验
+// ────────────────────────────────────────────────────────────
+
+/**
+ * 把一个「用户提交的 patch」洗成合法 patch。
+ *
+ * 三条规矩（对应 REQ-4）：
+ *   1. **白名单外字段直接丢弃**（`wsUrl` / `llm.model` 这类写不进来）
+ *   2. 类型不符 → 丢弃该字段并记录（不整包拒绝，避免一个手误全丢）
+ *   3. 越界数字 → **夹紧**而不是丢弃（用户拖到 1.5 应该得到 1，不是被无视）
+ *
+ * @param {object} patch
+ * @returns {{ patch: object, dropped: Array<{key:string,reason:string}>, errors: string[] }}
+ *   `errors` 是**必须整包拒绝**的问题（空兜底话术、MCP 重叠）
+ */
+export function sanitize(patch) {
+  const out = {};
+  const dropped = [];
+  const errors = [];
+
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return { patch: out, dropped, errors: ['提交的 patch 不是对象'] };
+  }
+
+  for (const [key, raw] of Object.entries(patch)) {
+    // ① 白名单
+    if (!ALLOWED.has(key)) {
+      dropped.push({ key, reason: '不在会话级白名单里（可能是全局或账号级字段）' });
+      continue;
+    }
+    // ② 显式 undefined = 删除该覆盖（恢复继承）
+    //    注意：不能放进 out，否则会变成「有值但值非法」
+    if (raw === undefined) continue;
+
+    const spec = SESSION_FIELDS[key];
+    const r = coerce(key, spec, raw);
+    if (r.drop) {
+      dropped.push({ key, reason: r.reason });
+      continue;
+    }
+    out[key] = r.value;
+  }
+
+  // ③ 跨字段校验（必须整包拒绝的那类）
+  if (out.fallbackReplies !== undefined) {
+    const list = out.fallbackReplies;
+    if (!Array.isArray(list) || list.length === 0) {
+      errors.push('兜底话术不能为空 —— 空了「唤醒了必说」就失效了');
+    }
+  }
+  if (out.mcpAllow !== undefined && out.mcpDeny !== undefined) {
+    const allow = new Set(out.mcpAllow);
+    const both = out.mcpDeny.filter((n) => allow.has(n));
+    if (both.length) {
+      errors.push(`这些 MCP 同时出现在 allow 与 deny 里：${both.join(', ')}（只能选一边）`);
+    }
+  }
+
+  return { patch: out, dropped, errors };
+}
+
+/**
+ * 单字段类型/范围归一。
+ * @returns {{ value?: *, drop?: boolean, reason?: string }}
+ */
+function coerce(key, spec, raw) {
+  const { type } = spec;
+  if (type === 'boolean') {
+    if (typeof raw === 'boolean') return { value: raw };
+    // 容忍 'true'/'false' 字符串（UI 有时会传）
+    if (raw === 'true') return { value: true };
+    if (raw === 'false') return { value: false };
+    return { drop: true, reason: `应为布尔，收到 ${typeof raw}` };
+  }
+  if (type === 'number') {
+    const n = typeof raw === 'number' ? raw : Number(raw);
+    if (!Number.isFinite(n)) return { drop: true, reason: `应为数字，收到 ${String(raw)}` };
+    let v = n;
+    if (spec.min !== undefined && v < spec.min) v = spec.min;
+    if (spec.max !== undefined && v > spec.max) v = spec.max;
+    if (spec.step === 1) v = Math.round(v);
+    return { value: v };
+  }
+  if (type === 'enum') {
+    const s = String(raw);
+    if (!spec.values.includes(s)) return { drop: true, reason: `只能是 ${spec.values.join(' / ')}，收到「${s}」` };
+    return { value: s };
+  }
+  if (type === 'string') {
+    return { value: String(raw) };
+  }
+  if (type === 'string[]') {
+    if (!Array.isArray(raw)) return { drop: true, reason: '应为数组' };
+    const list = raw.map((x) => String(x ?? '').trim()).filter(Boolean);
+    // 去重但保序
+    const seen = new Set();
+    const uniq = [];
+    for (const x of list) {
+      if (seen.has(x)) continue;
+      seen.add(x);
+      uniq.push(x);
+    }
+    return { value: uniq };
+  }
+  return { drop: true, reason: `未知类型 ${type}` };
+}
+
+// ────────────────────────────────────────────────────────────
+// Task 1.2：effective —— 三层逐字段合并
+// ────────────────────────────────────────────────────────────
+
+/**
+ * 三层合并。
+ *
+ * @param {object|null} sessionPatch 会话级覆盖（稀疏，只含被覆盖的字段）
+ * @param {object|null} accountPatch 账号级覆盖（可选）
+ * @param {object|null} global       全局默认（可选，缺省用 DEFAULTS）
+ * @returns {{ values: object, sources: Record<string, 'session'|'account'|'global'> }}
+ */
+export function effective(sessionPatch, accountPatch, global) {
+  const s = sessionPatch && typeof sessionPatch === 'object' ? sessionPatch : {};
+  const a = accountPatch && typeof accountPatch === 'object' ? accountPatch : {};
+  const g = global && typeof global === 'object' ? global : DEFAULTS;
+
+  const values = {};
+  const sources = {};
+
+  for (const key of Object.keys(SESSION_FIELDS)) {
+    // 逐字段：谁先有非 undefined 的值就用谁
+    if (s[key] !== undefined) {
+      values[key] = s[key];
+      sources[key] = 'session';
+    } else if (a[key] !== undefined) {
+      values[key] = a[key];
+      sources[key] = 'account';
+    } else if (g[key] !== undefined) {
+      values[key] = g[key];
+      sources[key] = 'global';
+    } else {
+      values[key] = SESSION_FIELDS[key].default;
+      sources[key] = 'global';
+    }
+  }
+
+  return { values, sources };
+}
+
+// ────────────────────────────────────────────────────────────
+// Task 1.3：migrate —— 读时补齐（纯内存，不回写）
+// ────────────────────────────────────────────────────────────
+
+/**
+ * 把库里读出来的 json 补齐成当前版本的形状。
+ *
+ * 三条策略（design.md「版本迁移」）：
+ *   - 缺字段 → 填默认
+ *   - **未知字段保留**（不删）—— 便于回滚到旧版本
+ *   - 类型不符 → 回退默认 + 记 warning
+ *
+ * ⚠️ **纯内存**，不回写库。补齐只有在用户点保存时才落盘，
+ * 这样「读」不会产生写放大。
+ *
+ * @param {object|string|null} raw  库里的 json（可以是字符串，自动 parse）
+ * @param {number} [storedVersion]  库里的 schema_version
+ * @returns {{ values: object, warnings: string[], readOnly: boolean, reason?: string, version: number }}
+ */
+export function migrate(raw, storedVersion) {
+  const warnings = [];
+  let obj = {};
+
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      obj = JSON.parse(raw);
+    } catch (e) {
+      warnings.push(`存的 json 解析失败（当作空配置）：${String(e?.message ?? e).slice(0, 80)}`);
+      obj = {};
+    }
+  } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    obj = raw;
+  } else if (raw !== null && raw !== undefined && raw !== '') {
+    warnings.push('存的值不是对象，当作空配置');
+  }
+
+  const version = Number.isFinite(Number(storedVersion)) ? Number(storedVersion) : SCHEMA_VERSION;
+
+  // 降级场景：库里的版本比代码新 → 只读，别拿旧代码去覆盖新字段
+  if (version > SCHEMA_VERSION) {
+    return {
+      values: { ...DEFAULTS, ...obj },
+      warnings,
+      readOnly: true,
+      reason: `配置版本 ${version} 比当前代码支持的 ${SCHEMA_VERSION} 新，只读展示以免覆盖新字段`,
+      version,
+    };
+  }
+
+  const values = {};
+  for (const [key, spec] of Object.entries(SESSION_FIELDS)) {
+    const v = obj[key];
+    if (v === undefined) {
+      values[key] = spec.default; // 缺 → 默认
+      continue;
+    }
+    const r = coerce(key, spec, v);
+    if (r.drop) {
+      values[key] = spec.default;
+      warnings.push(`字段 ${key} 的类型不对，已回退默认值（${r.reason}）`);
+    } else {
+      values[key] = r.value;
+    }
+  }
+
+  // 未知字段原样保留（方便回滚）
+  const unknown = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (!ALLOWED.has(k)) unknown[k] = v;
+  }
+  if (Object.keys(unknown).length) {
+    warnings.push(`保留了 ${Object.keys(unknown).length} 个当前版本不认识的字段：${Object.keys(unknown).join(', ')}`);
+  }
+
+  return {
+    values: { ...values, ...unknown },
+    warnings,
+    readOnly: false,
+    version,
+  };
+}
+
+// ────────────────────────────────────────────────────────────
+// 辅助：给 UI 画表单用
+// ────────────────────────────────────────────────────────────
+
+/**
+ * 生成表单字段列表（按 FIELD_GROUPS 分组）。
+ * UI 只需按这个结构渲染，不用自己维护字段清单。
+ *
+ * @returns {Array<{ group: string, fields: Array<object> }>}
+ */
+export function formFields() {
+  return FIELD_GROUPS.map((group) => ({
+    group,
+    fields: Object.entries(SESSION_FIELDS)
+      .filter(([, spec]) => spec.group === group)
+      .map(([key, spec]) => ({ key, ...spec })),
+  })).filter((g) => g.fields.length > 0);
+}

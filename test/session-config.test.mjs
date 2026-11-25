@@ -1,0 +1,284 @@
+// 会话级配置的纯函数层测试（002 Task 1.1 ~ 1.3）。
+//
+// 防的回归：
+//   ① 白名单外字段被写进来（`wsUrl` / `llm.model` 这类会把连接搞坏）
+//   ② 合并时整对象替换（只覆盖了概率，把账号级其它字段也盖成默认）
+//   ③ 未覆盖字段被「快照」住（全局改了它不跟）
+//   ④ 读时补齐却回写了库（读操作产生写放大）
+//   ⑤ 空兜底话术被放行（绕过「唤醒必说」）
+//   ⑥ 同一 MCP 同时出现在 allow 与 deny
+//
+// 跑法：node test/session-config.test.mjs
+import assert from 'node:assert';
+import {
+  SESSION_FIELDS,
+  FIELD_GROUPS,
+  DEFAULTS,
+  SCHEMA_VERSION,
+  sanitize,
+  effective,
+  migrate,
+  formFields,
+} from '../src/session-config.js';
+
+let pass = 0;
+let fail = 0;
+function t(name, fn) {
+  try {
+    const ret = fn();
+    if (ret && typeof ret.then === 'function') throw new Error('本文件用同步 t()');
+    console.log(`  ✅ ${name}`); pass++;
+  } catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
+}
+
+console.log('=== 字段定义自洽 ===');
+
+t('每个字段都有 group / type / default / say', () => {
+  for (const [k, spec] of Object.entries(SESSION_FIELDS)) {
+    assert.ok(spec.group, `${k} 缺 group`);
+    assert.ok(spec.type, `${k} 缺 type`);
+    assert.ok('default' in spec, `${k} 缺 default`);
+    assert.ok(typeof spec.say === 'string' && spec.say.length >= 4, `${k} 的 say 太短或缺失`);
+  }
+});
+
+t('每个字段的 group 都在 FIELD_GROUPS 里', () => {
+  const groups = new Set(FIELD_GROUPS);
+  for (const [k, spec] of Object.entries(SESSION_FIELDS)) {
+    assert.ok(groups.has(spec.group), `${k} 的 group「${spec.group}」不在 FIELD_GROUPS`);
+  }
+});
+
+t('DEFAULTS 与字段定义一致', () => {
+  for (const [k, spec] of Object.entries(SESSION_FIELDS)) {
+    assert.deepStrictEqual(DEFAULTS[k], spec.default, `${k} 的默认值不一致`);
+  }
+});
+
+t('**连接参数和 LLM 模型不在白名单里**（它们只在全局/账号级）', () => {
+  for (const forbidden of ['wsUrl', 'httpUrl', 'wsToken', 'httpToken', 'provider', 'model', 'llmProvider', 'llmModel']) {
+    assert.ok(!(forbidden in SESSION_FIELDS), `${forbidden} 不该能按会话配置`);
+  }
+});
+
+t('formFields 覆盖所有字段且不重不漏', () => {
+  const all = formFields().flatMap((g) => g.fields.map((f) => f.key));
+  assert.deepStrictEqual(all.sort(), Object.keys(SESSION_FIELDS).sort());
+});
+
+console.log('\n=== sanitize：白名单与类型 ===');
+
+t('白名单外字段被丢弃并记录原因', () => {
+  const r = sanitize({ probability: 0.3, wsUrl: 'ws://evil', model: 'gpt' });
+  assert.deepStrictEqual(r.patch, { probability: 0.3 });
+  assert.strictEqual(r.dropped.length, 2);
+  assert.ok(r.dropped.some((d) => d.key === 'wsUrl'));
+  assert.ok(r.dropped.some((d) => d.key === 'model'));
+});
+
+t('**越界数字被夹紧**（不是被无视）', () => {
+  const r = sanitize({ probability: 1.5, cooldownMs: -100 });
+  assert.strictEqual(r.patch.probability, 1, '上界应夹到 1');
+  assert.strictEqual(r.patch.cooldownMs, 0, '下界应夹到 0');
+});
+
+t('类型不符的字段被丢弃（不整包失败）', () => {
+  const r = sanitize({ probability: 'abc', burstMax: 3 });
+  assert.deepStrictEqual(r.patch, { burstMax: 3 }, '好的字段要保留');
+  assert.ok(r.dropped.some((d) => d.key === 'probability'));
+});
+
+t('布尔容忍 "true"/"false" 字符串', () => {
+  assert.strictEqual(sanitize({ atMention: 'false' }).patch.atMention, false);
+  assert.strictEqual(sanitize({ atMention: 'true' }).patch.atMention, true);
+});
+
+t('enum 只接受列举值', () => {
+  assert.strictEqual(sanitize({ mode: 'active' }).patch.mode, 'active');
+  const bad = sanitize({ mode: 'sleeping' });
+  assert.strictEqual(bad.patch.mode, undefined);
+  assert.ok(bad.dropped[0].reason.includes('diving'));
+});
+
+t('string[] 去空去重保序', () => {
+  const r = sanitize({ keywords: ['芙芙', ' ', '芙宁娜', '芙芙', ''] });
+  assert.deepStrictEqual(r.patch.keywords, ['芙芙', '芙宁娜']);
+});
+
+t('**显式 undefined = 删除该覆盖**（不进 patch）', () => {
+  const r = sanitize({ probability: undefined, burstMax: 2 });
+  assert.deepStrictEqual(r.patch, { burstMax: 2 });
+});
+
+t('非对象输入不崩', () => {
+  for (const bad of [null, undefined, [], 'x', 42]) {
+    const r = sanitize(bad);
+    assert.deepStrictEqual(r.patch, {});
+    assert.ok(r.errors.length > 0);
+  }
+});
+
+console.log('\n=== sanitize：必须整包拒绝的两条 ===');
+
+t('**空兜底话术被拒**（否则绕过「唤醒必说」）', () => {
+  const r = sanitize({ fallbackReplies: [] });
+  assert.ok(r.errors.length > 0, '应该报错');
+  assert.ok(r.errors[0].includes('兜底话术'));
+});
+
+t('兜底话术全空白也算空', () => {
+  const r = sanitize({ fallbackReplies: ['  ', ''] });
+  assert.ok(r.errors.length > 0);
+});
+
+t('**同一 MCP 不能在 allow 与 deny 两边都有**', () => {
+  const r = sanitize({ mcpAllow: ['记忆A'], mcpDeny: ['记忆A', '搜索'] });
+  assert.ok(r.errors.length > 0);
+  assert.ok(r.errors[0].includes('记忆A'));
+});
+
+t('不重叠时正常通过', () => {
+  const r = sanitize({ mcpAllow: ['记忆A'], mcpDeny: ['搜索'] });
+  assert.strictEqual(r.errors.length, 0);
+});
+
+console.log('\n=== effective：三层逐字段合并 ===');
+
+t('会话覆盖优先', () => {
+  const r = effective({ probability: 1 }, { probability: 0.5 }, { probability: 0.1 });
+  assert.strictEqual(r.values.probability, 1);
+  assert.strictEqual(r.sources.probability, 'session');
+});
+
+t('会话没配 → 用账号级', () => {
+  const r = effective({}, { burstMax: 3 }, { burstMax: 5 });
+  assert.strictEqual(r.values.burstMax, 3);
+  assert.strictEqual(r.sources.burstMax, 'account');
+});
+
+t('会话和账号都没配 → 用全局', () => {
+  const r = effective({}, {}, { cooldownMs: 9000 });
+  assert.strictEqual(r.values.cooldownMs, 9000);
+  assert.strictEqual(r.sources.cooldownMs, 'global');
+});
+
+t('三层都没有 → 用字段默认值', () => {
+  const r = effective({}, {}, {});
+  assert.strictEqual(r.values.mode, 'diving');
+  assert.strictEqual(r.sources.mode, 'global');
+});
+
+t('**逐字段合并，不整对象替换**（关键）', () => {
+  // 会话只覆盖概率，账号级的 burstMax 不该被盖掉
+  const r = effective({ probability: 1 }, { burstMax: 7 }, { cooldownMs: 1234 });
+  assert.strictEqual(r.values.probability, 1);
+  assert.strictEqual(r.values.burstMax, 7, '账号级的 burstMax 被会话覆盖冲掉了');
+  assert.strictEqual(r.values.cooldownMs, 1234);
+});
+
+t('**未覆盖字段跟随全局变化**（不被快照住）', () => {
+  const patch = { probability: 0.5 };
+  const a = effective(patch, {}, { cooldownMs: 1000 });
+  const b = effective(patch, {}, { cooldownMs: 2000 });
+  assert.strictEqual(a.values.cooldownMs, 1000);
+  assert.strictEqual(b.values.cooldownMs, 2000, '全局改了它没跟 —— 被快照住了');
+});
+
+t('结果里每个字段都有值，没有 undefined', () => {
+  const r = effective({}, {}, {});
+  for (const k of Object.keys(SESSION_FIELDS)) {
+    assert.notStrictEqual(r.values[k], undefined, `${k} 是 undefined`);
+    assert.ok(r.sources[k], `${k} 没有来源标记`);
+  }
+});
+
+t('null / 非对象入参不崩', () => {
+  const r = effective(null, null, null);
+  assert.strictEqual(r.values.mode, 'diving');
+});
+
+console.log('\n=== migrate：读时补齐（纯内存） ===');
+
+t('缺字段填默认', () => {
+  const r = migrate({ probability: 0.3 }, 1);
+  assert.strictEqual(r.values.probability, 0.3);
+  assert.strictEqual(r.values.mode, 'diving', '缺的字段该填默认');
+  assert.strictEqual(r.readOnly, false);
+});
+
+t('**未知字段保留**（便于回滚）', () => {
+  const r = migrate({ probability: 0.3, futureField: 'x' }, 1);
+  assert.strictEqual(r.values.futureField, 'x');
+  assert.ok(r.warnings.some((w) => w.includes('futureField')));
+});
+
+t('类型不符 → 回退默认 + 留痕', () => {
+  const r = migrate({ probability: 'not-a-number' }, 1);
+  assert.strictEqual(r.values.probability, SESSION_FIELDS.probability.default);
+  assert.ok(r.warnings.some((w) => w.includes('probability')));
+});
+
+t('json 是字符串时自动 parse', () => {
+  const r = migrate('{"burstMax":4}', 1);
+  assert.strictEqual(r.values.burstMax, 4);
+});
+
+t('坏 json 当空配置 + 留痕（不抛错）', () => {
+  const r = migrate('{坏掉的', 1);
+  assert.strictEqual(r.values.mode, 'diving');
+  assert.ok(r.warnings.some((w) => w.includes('解析失败')));
+});
+
+t('null / 空串当空配置', () => {
+  for (const v of [null, '', undefined, {}]) {
+    const r = migrate(v, 1);
+    assert.strictEqual(r.values.mode, 'diving');
+  }
+});
+
+t('**库里版本比代码新 → 只读**（降级场景）', () => {
+  const r = migrate({ probability: 0.5 }, SCHEMA_VERSION + 1);
+  assert.strictEqual(r.readOnly, true);
+  assert.ok(r.reason.includes('只读') || r.reason.includes('新'));
+  assert.strictEqual(r.values.probability, 0.5, '只读也要能展示');
+});
+
+t('版本相同 → 可写', () => {
+  assert.strictEqual(migrate({}, SCHEMA_VERSION).readOnly, false);
+});
+
+t('migrate 不修改传入对象（纯函数）', () => {
+  const input = { probability: 0.5 };
+  const snapshot = JSON.stringify(input);
+  migrate(input, 1);
+  assert.strictEqual(JSON.stringify(input), snapshot, 'migrate 改动了入参');
+});
+
+console.log('\n=== 2026-11-25 真机踩的坑：来源标注全变 session ===');
+
+t('**稀疏 patch 合并后，未覆盖字段的来源不能是 session**', () => {
+  // 现场：直接把 migrate().values（已补齐所有默认值）传给 effective，
+  // 结果每个字段都被当成「会话覆盖」，UI 上「继承自账号/全局」永远不出现。
+  const rowPatch = { probability: 0.8 };        // 库里真实存的稀疏覆盖
+  const mig = migrate(rowPatch, 1);
+  const globalCfg = { probability: 0.01, burstMax: 2 };
+
+  // ❌ 错误写法：拿补齐后的完整值去合并
+  const wrong = effective(mig.values, null, globalCfg);
+  assert.strictEqual(wrong.sources.burstMax, 'session', '确认这个错误写法会把 burstMax 也标成 session');
+
+  // ✅ 正确写法：拿 sanitize 后的稀疏 patch
+  const { patch: clean } = sanitize(rowPatch);
+  const right = effective(clean, null, globalCfg);
+  assert.strictEqual(right.sources.probability, 'session', '真覆盖的要是 session');
+  assert.strictEqual(right.sources.burstMax, 'global', '没覆盖的必须是 global');
+  assert.strictEqual(right.values.burstMax, 2, '没覆盖时用全局值');
+});
+
+t('sanitize 保持稀疏（不把默认值塞进结果）', () => {
+  const { patch } = sanitize({ probability: 0.8 });
+  assert.deepStrictEqual(Object.keys(patch), ['probability'], 'sanitize 不该补齐其它字段');
+});
+
+console.log(`\n合计: ${pass} pass / ${fail} fail`);
+process.exit(fail === 0 ? 0 : 1);

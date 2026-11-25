@@ -1,0 +1,220 @@
+// 会话级配置的 SQLite 层测试（002 Task 1.4）。
+//
+// 防的回归：
+//   ① revision 冲突时**改了库**（乐观锁形同虚设）
+//   ② 「恢复继承」不幂等（点两次报错）
+//   ③ 坏 json 让读出崩
+//   ④ saveSessionPatch 跳过白名单校验（非法字段落库）
+//   ⑤ sessionId 前缀判断写死（账号改了前缀就认不出 QQ 会话）
+//
+// 跑法：node test/session-config-db.test.mjs
+import assert from 'node:assert';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  ensureSessionConfigTable,
+  readSessionConfig,
+  writeSessionConfig,
+  resetSessionConfig,
+  listSessionConfigs,
+  saveSessionPatch,
+  isQqSession,
+  DEFAULT_SESSION_PREFIX,
+} from '../src/session-config-db.js';
+import { SCHEMA_VERSION } from '../src/session-config.js';
+
+let pass = 0;
+let fail = 0;
+function t(name, fn) {
+  try {
+    const ret = fn();
+    if (ret && typeof ret.then === 'function') throw new Error('本文件用同步 t()');
+    console.log(`  ✅ ${name}`); pass++;
+  } catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
+}
+
+/** 每个用例一个干净库 */
+function withDb(fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-'));
+  const db = new DatabaseSync(path.join(dir, 't.db'), { allowExtension: true });
+  try {
+    ensureSessionConfigTable(db);
+    return fn(db);
+  } finally {
+    try { db.close(); } catch { /* 已关 */ }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const SID = 'qqtest-2751722562-g-914841492';
+
+console.log('=== 建表与读 ===');
+
+t('空库读 → exists:false，patch 是空对象', () => withDb((db) => {
+  const r = readSessionConfig(db, SID);
+  assert.strictEqual(r.exists, false);
+  assert.deepStrictEqual(r.patch, {});
+  assert.strictEqual(r.revision, 0);
+}));
+
+t('建表是幂等的（重复调用不炸）', () => withDb((db) => {
+  ensureSessionConfigTable(db);
+  ensureSessionConfigTable(db);
+  assert.deepStrictEqual(readSessionConfig(db, SID).patch, {});
+}));
+
+console.log('\n=== 写与 revision ===');
+
+t('首次写 → revision 1', () => withDb((db) => {
+  const r = writeSessionConfig(db, SID, { probability: 0.3 }, 0);
+  assert.strictEqual(r.revision, 1);
+  const back = readSessionConfig(db, SID);
+  assert.strictEqual(back.exists, true);
+  assert.strictEqual(back.patch.probability, 0.3);
+  assert.strictEqual(back.revision, 1);
+  assert.strictEqual(back.schemaVersion, SCHEMA_VERSION);
+}));
+
+t('连续写 → revision 递增', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.3 }, 0);
+  const r2 = writeSessionConfig(db, SID, { probability: 0.5 }, 1);
+  assert.strictEqual(r2.revision, 2);
+}));
+
+t('**revision 不匹配 → 抛 conflict，且库没变**', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.3 }, 0);
+  const before = readSessionConfig(db, SID);
+
+  assert.throws(
+    () => writeSessionConfig(db, SID, { probability: 0.9 }, 99),
+    (e) => e.code === 'conflict',
+  );
+
+  const after = readSessionConfig(db, SID);
+  assert.deepStrictEqual(after.patch, before.patch, '冲突时不该改库');
+  assert.strictEqual(after.revision, before.revision, '冲突时 revision 不该变');
+}));
+
+t('expectedRevision=0 但库里已有记录 → 冲突（防覆盖别人刚写的新记录）', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.3 }, 0);
+  assert.throws(() => writeSessionConfig(db, SID, { probability: 0.9 }, 0), (e) => e.code === 'conflict');
+}));
+
+t('不同会话互不影响', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.3 }, 0);
+  writeSessionConfig(db, 'qqtest-1-g-2', { probability: 0.9 }, 0);
+  assert.strictEqual(readSessionConfig(db, SID).patch.probability, 0.3);
+  assert.strictEqual(readSessionConfig(db, 'qqtest-1-g-2').patch.probability, 0.9);
+}));
+
+t('updated_at 是 Unix 毫秒', () => withDb((db) => {
+  const t0 = Date.now();
+  writeSessionConfig(db, SID, {}, 0);
+  const back = readSessionConfig(db, SID);
+  assert.ok(back.updatedAt >= t0, 'updated_at 应该是毫秒时间戳');
+  assert.ok(back.updatedAt < t0 + 10000);
+}));
+
+console.log('\n=== 恢复继承（reset） ===');
+
+t('reset 删掉记录', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.3 }, 0);
+  assert.deepStrictEqual(resetSessionConfig(db, SID), { deleted: true });
+  assert.strictEqual(readSessionConfig(db, SID).exists, false);
+}));
+
+t('**reset 幂等**（点两次不报错）', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.3 }, 0);
+  resetSessionConfig(db, SID);
+  assert.deepStrictEqual(resetSessionConfig(db, SID), { deleted: false });
+}));
+
+t('reset 带 revision 时也校验冲突', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.3 }, 0);
+  assert.throws(() => resetSessionConfig(db, SID, 99), (e) => e.code === 'conflict');
+  assert.strictEqual(readSessionConfig(db, SID).exists, true, '冲突时不该删');
+}));
+
+t('reset 后可以重新写（revision 从 1 开始）', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.3 }, 0);
+  resetSessionConfig(db, SID);
+  const r = writeSessionConfig(db, SID, { probability: 0.7 }, 0);
+  assert.strictEqual(r.revision, 1);
+}));
+
+console.log('\n=== 坏数据与健壮性 ===');
+
+t('**库里的 json 坏掉时读出不崩**（当空覆盖）', () => withDb((db) => {
+  db.prepare(
+    'INSERT INTO session_config (session_id, schema_version, json, revision, updated_at) VALUES (?,?,?,?,?)',
+  ).run(SID, 1, '{坏掉的', 3, Date.now());
+  const r = readSessionConfig(db, SID);
+  assert.deepStrictEqual(r.patch, {});
+  assert.strictEqual(r.exists, true);
+  assert.strictEqual(r.revision, 3);
+}));
+
+t('json 是数组时也当空覆盖', () => withDb((db) => {
+  db.prepare(
+    'INSERT INTO session_config (session_id, schema_version, json, revision, updated_at) VALUES (?,?,?,?,?)',
+  ).run(SID, 1, '[1,2,3]', 1, Date.now());
+  assert.deepStrictEqual(readSessionConfig(db, SID).patch, {});
+}));
+
+t('listSessionConfigs 只列结构（含 keys）', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.3, burstMax: 3 }, 0);
+  const list = listSessionConfigs(db);
+  assert.strictEqual(list.length, 1);
+  assert.strictEqual(list[0].sessionId, SID);
+  assert.deepStrictEqual(list[0].keys.sort(), ['burstMax', 'probability']);
+}));
+
+console.log('\n=== saveSessionPatch：白名单 + 冲突 ===');
+
+t('**非法字段被丢弃、不落库**', () => withDb((db) => {
+  const r = saveSessionPatch(db, SID, { probability: 0.3, wsUrl: 'ws://evil' }, 0);
+  assert.strictEqual(r.revision, 1);
+  assert.ok(r.dropped.some((d) => d.key === 'wsUrl'));
+  const back = readSessionConfig(db, SID);
+  assert.strictEqual(back.patch.wsUrl, undefined, 'wsUrl 不该落库');
+  assert.strictEqual(back.patch.probability, 0.3);
+}));
+
+t('**有整包错误时不写库**（空兜底话术）', () => withDb((db) => {
+  const r = saveSessionPatch(db, SID, { fallbackReplies: [] }, 0);
+  assert.strictEqual(r.revision, null);
+  assert.ok(r.errors.length > 0);
+  assert.strictEqual(readSessionConfig(db, SID).exists, false, '有错误时不该落库');
+}));
+
+t('冲突时 saveSessionPatch 抛错（不吞掉）', () => withDb((db) => {
+  writeSessionConfig(db, SID, { probability: 0.3 }, 0);
+  assert.throws(() => saveSessionPatch(db, SID, { probability: 0.9 }, 99), (e) => e.code === 'conflict');
+}));
+
+console.log('\n=== isQqSession：前缀判断 ===');
+
+t('默认前缀 qqb- 认得', () => {
+  assert.strictEqual(isQqSession('qqb-123-g-456'), true);
+  assert.strictEqual(DEFAULT_SESSION_PREFIX, 'qqb-');
+});
+
+t('测试前缀 qqtest- 认得', () => {
+  assert.strictEqual(isQqSession('qqtest-123-p-456'), true);
+});
+
+t('**账号自定义前缀也认得**（不能写死）', () => {
+  assert.strictEqual(isQqSession('mybot-123-g-456', ['mybot-']), true);
+  assert.strictEqual(isQqSession('mybot-123-g-456'), false, '不传前缀时不该认');
+});
+
+t('普通会话认不出', () => {
+  for (const id of ['abc', '', null, undefined, 'session-1', 'qq-1']) {
+    assert.strictEqual(isQqSession(id), false, `${id} 不该被认成 QQ 会话`);
+  }
+});
+
+console.log(`\n合计: ${pass} pass / ${fail} fail`);
+process.exit(fail === 0 ? 0 : 1);

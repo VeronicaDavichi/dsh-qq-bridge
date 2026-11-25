@@ -1082,6 +1082,226 @@ export function apply(ctx, rawConfig) {
     }
   };
 
+  // ── 会话级配置（002）────────────────────────────────────
+  //
+  // 三层继承：会话 > 账号 > 全局。存储用插件 SQLite 的 session_config 表。
+  // 纯函数（白名单/合并/迁移）在 src/session-config.js，SQL 在 session-config-db.js。
+
+  /** 各账号自定义的会话前缀（给 isQqSession 用，避免写死 qqb-） */
+  const sessionPrefixes = () => {
+    const out = [];
+    for (const b of bots) {
+      const p = String(b.account.sessionPrefix ?? '').trim();
+      if (p) out.push(p);
+    }
+    return out;
+  };
+
+  /** 同步版前缀判断（避免每次 await 动态 import） */
+  const isQqSessionSync = (sid) => {
+    const id = String(sid ?? '').trim();
+    if (!id) return false;
+    const list = new Set(['qqb-', 'qqtest-', ...sessionPrefixes()]);
+    for (const p of list) if (id.startsWith(p)) return true;
+    return false;
+  };
+
+  /**
+   * 会话级配置的内存缓存（Task 2.2）。
+   *
+   * 为什么必须缓存：判定链路每收一条消息都要读配置（唤醒/复读/表情/工具…），
+   * 每次都查 SQLite 就是每条消息若干次 IO。
+   *
+   * 失效策略：
+   *   - 写库成功 → 同步刷新该条目（不等下次读）
+   *   - 不设 TTL —— 我们的进程是唯一的写入方，别人改库不存在
+   *     （`revision` 乐观锁兜住「另一个 UI 标签页」的情况）
+   *
+   * @type {Map<string, {patch: object, values: object, sources: object, revision: number}>}
+   */
+  const sessionConfigCache = new Map();
+
+  /** 拿会话配置库（与表情库共用同一个 .db 文件） */
+  const getSessionConfigDb = async () => {
+    const db = await getStickerDb();
+    const { ensureSessionConfigTable } = await import('./src/session-config-db.js');
+    return ensureSessionConfigTable(db);
+  };
+
+  /**
+   * 取某个会话的**生效配置**（三层合并后的结果）。
+   *
+   * 这是判定链路唯一该用的入口（REQ-3 的 AC4）。
+   *
+   * @param {string} sessionId
+   * @returns {Promise<{values: object, sources: object, revision: number, readOnly: boolean, isQq: boolean}>}
+   */
+  const effectiveFor = async (sessionId) => {
+    const sid = String(sessionId ?? '').trim();
+    const isQq = isQqSessionSync(sid);
+    if (!isQq) {
+      // 非 QQ 会话：不查库、不做合并，直接用全局
+      const { effective } = await import('./src/session-config.js');
+      const r = effective({}, null, config.wake ? globalForSession(config) : undefined);
+      return { ...r, revision: 0, readOnly: false, isQq: false };
+    }
+
+    const key = sid;
+    const hit = sessionConfigCache.get(key);
+    if (hit) return { ...hit, readOnly: false, isQq: true };
+
+    try {
+      const db = await getSessionConfigDb();
+      const { readSessionConfig } = await import('./src/session-config-db.js');
+      const { effective, migrate, sanitize } = await import('./src/session-config.js');
+
+      const row = readSessionConfig(db, sid);
+
+      // ⚠️ 关键：传给 effective 的必须是**稀疏的覆盖**，不是补齐后的完整值。
+      // 2026-11-25 真机踩过：直接用 `migrate().values`（它把缺失字段都填了默认值）
+      // 会让所有字段都被标成「来源=session」，UI 上每个字段都显示「本会话」，
+      // 「继承自账号/全局」永远不出现 —— 来源标注彻底失效。
+      //
+      // 所以顺序是：先 sanitize 洗出干净的**稀疏** patch，再拿它做三层合并；
+      // migrate 只用来拿 readOnly/warnings（那些是版本层面的信息）。
+      const { patch: cleanPatch } = sanitize(row.patch);
+      const mig = migrate(row.patch, row.schemaVersion);
+      const merged = effective(cleanPatch, null, globalForSession(config));
+
+      const entry = {
+        patch: cleanPatch,
+        values: merged.values,
+        sources: merged.sources,
+        revision: row.revision,
+      };
+      sessionConfigCache.set(key, entry);
+      return { ...entry, readOnly: mig.readOnly, isQq: true };
+    } catch (e) {
+      // 库打不开不该让消息链路挂掉（降级：按全局判定）
+      log(`[session-config] 读会话配置失败（按全局判定）：${String(e?.message ?? e).slice(0, 120)}`);
+      const { effective } = await import('./src/session-config.js');
+      const r = effective({}, null, globalForSession(config));
+      return { ...r, revision: 0, readOnly: false, isQq };
+    }
+  };
+
+  /**
+   * 从插件 Config 里抽出「会话级同名字段」的全局默认值。
+   *
+   * 注意：插件 Config 的字段名与本模块不完全一致（比如配置里是
+   * `wake.probability`，会话级是 `probability`），所以这里做一次映射。
+   */
+  const globalForSession = (cfg) => {
+    const w = cfg.wake ?? {};
+    const st = cfg.sticker ?? {};
+    const snd = cfg.send ?? {};
+    return {
+      atMention: w.atMention,
+      nameMention: w.nameMention,
+      poke: w.poke,
+      question: w.question,
+      anyMessage: w.anyMessage,
+      keywords: w.keywords,
+      keywordProbability: w.keywordProbability,
+      probability: w.probability,
+      speakerIds: w.speakerIds,
+      batchWindowMs: w.batchWindowMs,
+      cooldownMs: w.cooldownMs,
+      burstMax: snd.burstMax,
+      stickerEnabled: st.enabled,
+      stickerRate: st.rate,
+    };
+  };
+
+  /** 统一入口：GET/POST /qq-bridge/session-config */
+  const sessionConfigAction = async (query, body) => {
+    const { SCHEMA_VERSION, migrate, effective, formFields } = await import(
+      './src/session-config.js'
+    );
+    const op = String(body?.op ?? '').trim();
+    const sessionId = String(body?.sessionId ?? query?.sessionId ?? '').trim();
+
+    // op=schema：拿字段定义画表单（不需要 sessionId）
+    if (op === 'schema') {
+      return { ok: true, groups: formFields(), schemaVersion: SCHEMA_VERSION };
+    }
+
+    if (!sessionId) return { ok: false, error: '没指定会话（sessionId 缺失）' };
+
+    // 非 QQ 会话：不提供配置（REQ-1 的 AC3）
+    if (!isQqSessionSync(sessionId)) {
+      return {
+        ok: false,
+        isQq: false,
+        error: '这不是 QQ 会话，没有可配的项',
+      };
+    }
+
+    try {
+      if (!op || op === 'get') {
+        const db = await getSessionConfigDb();
+        const { readSessionConfig } = await import('./src/session-config-db.js');
+        const { sanitize: clean } = await import('./src/session-config.js');
+        const row = readSessionConfig(db, sessionId);
+        // 同 effectiveFor：合并用的必须是**稀疏**覆盖，否则来源标注全变 session
+        const { patch: cleanPatch } = clean(row.patch);
+        const mig = migrate(row.patch, row.schemaVersion);
+        const merged = effective(cleanPatch, null, globalForSession(config));
+        const overridden = Object.keys(cleanPatch);
+        return {
+          ok: true,
+          isQq: true,
+          sessionId,
+          values: merged.values,
+          sources: merged.sources,
+          overridden,
+          revision: row.revision,
+          schemaVersion: mig.version,
+          readOnly: mig.readOnly,
+          ...(mig.readOnly ? { reason: mig.reason } : {}),
+          ...(mig.warnings.length ? { warnings: mig.warnings } : {}),
+        };
+      }
+
+      if (op === 'save') {
+        const db = await getSessionConfigDb();
+        const { saveSessionPatch } = await import('./src/session-config-db.js');
+        const r = saveSessionPatch(db, sessionId, body?.patch ?? {}, body?.revision ?? 0);
+        if (r.errors.length) {
+          return { ok: false, error: r.errors.join('；'), errors: r.errors };
+        }
+        // 写成功 → 刷新缓存（Task 2.2 的关键：不等下次读）
+        sessionConfigCache.delete(sessionId);
+        log(
+          `[session-config] ${sessionId} 已保存（revision ${r.revision}）` +
+            (r.dropped.length ? `，丢弃 ${r.dropped.length} 个非法字段` : ''),
+        );
+        return {
+          ok: true,
+          revision: r.revision,
+          ...(r.dropped.length ? { dropped: r.dropped } : {}),
+        };
+      }
+
+      if (op === 'reset') {
+        const db = await getSessionConfigDb();
+        const { resetSessionConfig } = await import('./src/session-config-db.js');
+        const r = resetSessionConfig(db, sessionId, body?.revision);
+        sessionConfigCache.delete(sessionId);
+        log(`[session-config] ${sessionId} 已恢复继承（${r.deleted ? '删除记录' : '本来就没有'}）`);
+        return { ok: true, deleted: r.deleted };
+      }
+
+      return { ok: false, error: `未知操作「${op}」（只支持 get / save / reset / schema）` };
+    } catch (e) {
+      // 冲突单独标出来，UI 要显示「刷新后重试」
+      if (e?.code === 'conflict') {
+        return { ok: false, code: 'conflict', error: String(e.message ?? e) };
+      }
+      return { ok: false, error: `会话配置读写失败：${String(e?.message ?? e).slice(0, 160)}` };
+    }
+  };
+
   // ── 表情维护（007 REQ-10）──────────────────────────────────
   //
   // 三个动作代价差 1000 倍，所以分开：
@@ -1581,6 +1801,8 @@ export function apply(ctx, rawConfig) {
         stickerAction,
         // 重启桥接（007 REQ-8）：只重建 WS，不重启 DSH
         restartBridges,
+        // 会话级配置（002）：get / save / reset / schema
+        sessionConfigAction,
         log,
       });
       return () => {

@@ -45,7 +45,10 @@
 
 ## Phase 1: 数据层（纯函数，可脱离 DB 测）
 
-- [ ] **Task 1.1** `src/session-config.js` 的字段白名单与默认值
+- [x] **Task 1.1** `src/session-config.js` 的字段白名单与默认值
+  - ✅ **已完成**：24 个字段 / 10 个分组；`sanitize()` 做白名单+类型+范围（越界**夹紧**不是丢弃）
+    + 两条整包拒绝（空兜底话术、MCP 重叠）。连接参数与 LLM 模型**刻意不在白名单**。
+  - Test: `test/session-config.test.mjs` **34 passed**
   - 导出 `SESSION_FIELDS`（design.md「会话级字段」表 1:1 还原，含类型/范围/默认值）
   - 导出 `DEFAULTS`（扁平对象）与 `SCHEMA_VERSION = 1`
   - 导出 `sanitize(patch)`：丢弃白名单外字段、类型不符回退、越界夹紧
@@ -53,20 +56,30 @@
     越界值被夹紧、`fallbackReplies: []` 被拒、同一 MCP 两边都有被拒
   - Refs: REQ-4, REQ-6
 
-- [ ] **Task 1.2** 三层合并 `effective(sessionPatch, accountPatch, global)`
+- [x] **Task 1.2** 三层合并 `effective(sessionPatch, accountPatch, global)`
+  - ✅ **已完成**：逐字段合并 + 每字段返回来源（`session`/`account`/`global`）。
+    有断言锁住「只覆盖概率不会冲掉账号级其它字段」和「未覆盖字段跟随全局变化」。
+  - Test: 同上
   - **逐字段**合并：`session ?? account ?? global`，不整对象替换
   - 返回 `{ values, sources }`，`sources[field]` 为 `'session'|'account'|'global'`
   - Test: 三层优先级、稀疏合并、删覆盖后回落、**未覆盖字段跟随全局变化**
   - Refs: REQ-2
 
-- [ ] **Task 1.3** 版本迁移 `migrate(raw, schemaVersion)`
+- [x] **Task 1.3** 版本迁移 `migrate(raw, schemaVersion)`
+  - ✅ **已完成**：读时补齐（缺→默认、未知**保留**、类型不符回退+留痕）；
+    库版本比代码新 → `readOnly`；**纯内存不回写**；不修改入参。
+  - Test: 同上
   - 读时补齐：缺字段填默认、未知字段**保留**、类型不符回退默认并返回 `warnings[]`
   - **纯内存**，不回写
   - 入参 schemaVersion 比当前新 → 返回 `{ readOnly: true, reason }`
   - Test: 缺字段补齐、未知字段保留、类型不符留痕、降级场景只读
   - Refs: REQ-5
 
-- [ ] **Task 1.4** `src/session-config-db.js` 建表与读写
+- [x] **Task 1.4** `src/session-config-db.js` 建表与读写
+  - ✅ **已完成**：建表（幂等）+ read/write/reset/list；`revision` 乐观锁冲突时
+    **抛 `code:'conflict'` 且不改库**；reset 幂等；坏 json 当空覆盖不崩；
+    `isQqSession()` 支持账号自定义前缀（不写死 `qqb-`）。
+  - Test: `test/session-config-db.test.mjs` **22 passed**
   - 建表 SQL 照 design.md；`revision` 乐观锁
   - `get(db, id)` / `set(db, id, json, expectedRevision)` / `del(db, id)`
   - `set` 时 revision 不匹配 → 抛 `ConflictError`（不是返回 null，避免调用方漏判）
@@ -75,7 +88,11 @@
 
 ## Phase 2: Host 接口（HTTP 路由）
 
-- [ ] **Task 2.1** `POST/GET /qq-bridge/session-config`
+- [x] **Task 2.1** `POST/GET /qq-bridge/session-config`
+  - ✅ **已完成**：四条 op（get / save / reset / schema）；sessionId 前缀校验支持账号自定义；
+    非 QQ 会话返回 `{ok:false, isQq:false}`；冲突返回 `code:'conflict'`；
+    业务失败一律 `ok:false` **不抛 500**。
+  - Test: `test/web-routes.test.mjs` **38 passed**（含 8 条 session-config 断言）
   - 四条 op：`save` / `reset` / `schema` / （GET 读 effective）
   - 校验 `sessionId` 前缀（`qqb-` / `qqtest-`），不符返回人话错误
   - 非 QQ 会话 GET 返回 `effective: null`
@@ -83,12 +100,25 @@
   - Test: `test/web-routes.test.mjs` 增加四组分支断言 + 前缀拒绝 + 冲突 409 语义（仍返回 200 + `ok:false`）
   - Refs: REQ-1, REQ-4, REQ-5
 
-- [ ] **Task 2.2** 会话级配置的内存缓存
+- [x] **Task 2.2** 会话级配置的内存缓存
+  - ✅ **已完成**：`Map<sessionId, {patch, values, sources, revision}>`；
+    命中不查库；写库成功后 `delete` 该条目（下次读重新合并，拿到新 revision）；
+    读库失败时降级为「按全局判定」，不让消息链路挂掉。
+  - Test: 真机验证（保存后立刻回读到新值；reset 后回落 revision=0）
   - `Map<sessionId, {values, sources, revision}>`，首次读库后驻留
   - 写库成功 → 同步刷新该条目
   - 未命中 → 读库 → 合并 → 缓存
   - Test: 命中缓存不查库（用假 db 记调用次数）、写后刷新、未命中回源
   - Refs: REQ-3, NFR「不产生额外 SQL」
+
+### Phase 2 真机验证发现的 bug（已修）
+
+**来源标注全变「本会话」**：把 `migrate().values`（已补齐所有默认值）传给
+`effective()`，导致每个字段都被当成会话覆盖 —— UI 上「继承自账号/全局」永远不出现。
+
+修法：合并必须用 `sanitize(row.patch)` 得到的**稀疏** patch；`migrate` 只用来拿
+`readOnly`/warnings。已加 2 条断言锁住（见 `test/session-config.test.mjs` 的
+「真机踩的坑」小节）。
 
 ## Phase 3: Client 视图
 

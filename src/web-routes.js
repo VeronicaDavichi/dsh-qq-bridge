@@ -250,6 +250,57 @@ export function mountRoutes(webServer, deps) {
     });
   }
 
+  // 会话级配置（002 REQ-1/2/4/5）。
+  //
+  // GET  /qq-bridge/session-config?sessionId=…  → 读 effective（三层合并后的值 + 来源）
+  // POST /qq-bridge/session-config              → op: get / save / reset / schema
+  //
+  // 为什么 GET 带 query 而 POST 带 body：GET 没有 body；sessionId 放 query
+  // 便于排查时直接看（它形如 `qqb-<QQ>-g-<群号>`，肉眼可读）。
+  if (typeof deps.sessionConfigAction === 'function') {
+    routes.push({
+      path: '/qq-bridge/session-config',
+      handle: async (req) => {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+
+        // GET 的 query 手工解析（webServer 给的是 Node IncomingMessage）
+        const query = (() => {
+          try {
+            const u = new URL(String(req?.url ?? '/'), 'http://localhost');
+            const o = {};
+            for (const [k, v] of u.searchParams) o[k] = v;
+            return o;
+          } catch {
+            return {};
+          }
+        })();
+
+        if (method === 'GET' || method === 'HEAD') {
+          // ⚠️ 必须 await + try/catch：action 抛错时如果让它 reject，
+          // 会被上层兜成 500，而「库打不开」是操作结果不是服务挂了。
+          try {
+            return await deps.sessionConfigAction(query, { op: 'get' });
+          } catch (e) {
+            return { ok: false, error: String(e?.message ?? e) };
+          }
+        }
+        if (method !== 'POST') {
+          return { ok: false, error: '只支持 GET（读配置）和 POST（执行动作）' };
+        }
+        const ctype = String(req.headers?.['content-type'] ?? '');
+        if (!ctype.includes('application/json')) {
+          return { ok: false, error: 'POST 的 content-type 必须是 application/json' };
+        }
+        try {
+          const body = await readJsonBody(req);
+          return await deps.sessionConfigAction(query, body);
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
+
   for (const r of routes) {
     try {
       const dispose = webServer.register({
