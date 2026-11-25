@@ -593,6 +593,17 @@ window.__ModuleLoader__.load({
             style,
           });
         }
+        // 人设卡：表格单元格里也要用完整的选择器（tag + 弹框），
+        // 不能退化成文本框 —— 2026-11-25 一开始就漏了这条，
+        // 结果配置页里根本找不到「添加人设卡」的入口。
+        if (col.type === 'personaCards') {
+          return h(PersonaCardPicker, {
+            field: col,
+            testid: `${testid}-${col.key}`,
+            value: Array.isArray(v) ? v : [],
+            onChange: (next) => setCell(rowIndex, col.key, next),
+          });
+        }
         return h('input', {
           type: 'text',
           value: v === undefined || v === null ? '' : String(v),
@@ -639,7 +650,8 @@ window.__ModuleLoader__.load({
                       '删除',
                     ),
                   ),
-                  columns.map((col) =>
+                  // 关键字段直接显示
+                  columns.filter((col) => col.essential !== false).map((col) =>
                     h(
                       'div',
                       { key: col.key, style: { display: 'flex', alignItems: 'center', gap: '8px' } },
@@ -651,6 +663,42 @@ window.__ModuleLoader__.load({
                       h('div', { style: { flex: '1 1 auto' } }, cellInput(row, rowIndex, col)),
                     ),
                   ),
+                  // 次要字段收进「更多设置」——15 个字段全平铺会让人找不到重点
+                  columns.filter((col) => col.essential === false).length
+                    ? h(
+                        'details',
+                        { style: { marginTop: '2px' } },
+                        h(
+                          'summary',
+                          {
+                            style: {
+                              ...S.hint,
+                              cursor: 'pointer',
+                              userSelect: 'none',
+                              fontSize: '11px',
+                              padding: '2px 0',
+                            },
+                          },
+                          `更多设置（${columns.filter((col) => col.essential === false).length} 项：昵称 / 端口 / 明文 token / 演练模式 / 会话前缀 / 工作区 / 插件）`,
+                        ),
+                        h(
+                          'div',
+                          { style: { display: 'flex', flexDirection: 'column', gap: '6px', paddingTop: '6px' } },
+                          columns.filter((col) => col.essential === false).map((col) =>
+                            h(
+                              'div',
+                              { key: col.key, style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+                              h(
+                                'span',
+                                { style: { ...S.hint, flex: '0 0 150px', fontSize: '11px' } },
+                                col.what || col.key,
+                              ),
+                              h('div', { style: { flex: '1 1 auto' } }, cellInput(row, rowIndex, col)),
+                            ),
+                          ),
+                        ),
+                      )
+                    : null,
                 ),
               ),
             ),
@@ -781,6 +829,19 @@ window.__ModuleLoader__.load({
       const libNames = new Set((lib.list ?? []).map((c) => c.name));
       const addable = (lib.list ?? []).filter((c) => !cards.includes(c.name));
 
+      /**
+       * 人可读的字节数。
+       *
+       * ⚠️ 2026-11-25：原来写死 `Math.round(bytes / 1024 * 10) / 10 + 'KB'`，
+       * 一个 3 字节的卡显示成「0KB」，看起来像坏了。小文件直接显示字节。
+       */
+      const fmtBytes = (n) => {
+        const v = Number(n) || 0;
+        if (v < 1024) return `${v} B`;
+        if (v < 1024 * 1024) return `${Math.round((v / 1024) * 10) / 10} KB`;
+        return `${Math.round((v / 1024 / 1024) * 10) / 10} MB`;
+      };
+
       return h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' } },
@@ -809,7 +870,7 @@ window.__ModuleLoader__.load({
                       lineHeight: '20px',
                       cursor: 'pointer',
                     },
-                    title: known ? '点开编辑' : '这张卡的文件不见了',
+                    title: known ? '点开编辑（删除文件在弹框里）' : '这张卡的文件不见了',
                     onClick: () => (known ? openEdit(String(name)) : setMsg(`「${name}」文件不存在`)),
                   },
                   h('span', null, String(name) + (known ? '' : ' ⚠')),
@@ -879,7 +940,7 @@ window.__ModuleLoader__.load({
                 },
                 h('option', { value: '' }, `＋ 从已有选（${addable.length} 张）`),
                 addable.map((c) =>
-                  h('option', { key: c.name, value: c.name }, `${c.name}（${Math.round(c.bytes / 1024 * 10) / 10}KB）`),
+                  h('option', { key: c.name, value: c.name }, `${c.name}（${fmtBytes(c.bytes)}）`),
                 ),
               )
             : null,
@@ -994,7 +1055,65 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { style: { display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'flex-end' } },
-              h('span', { style: { ...S.hint, marginRight: 'auto' } }, `${(dlg.content ?? '').length} 字符`),
+
+              // 删除入口（只在编辑已有卡片时出现）
+              //
+              // ⚠️ 2026-11-25 主人反馈「没有删除的地方」：
+              // tag 上的 × 只是解除这个账号的引用，不删文件（卡片是全局的）。
+              // 所以「彻底删掉这张卡」必须有独立入口，就是这里。
+              dlg.mode === 'edit'
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      'data-testid': `${idPrefix}-delete`,
+                      style: {
+                        ...S.ghost,
+                        marginRight: 'auto',
+                        color: 'var(--dsw-alias-state-error-primary)',
+                        borderColor: 'var(--dsw-alias-state-error-primary)',
+                      },
+                      disabled: busy,
+                      onClick: () => {
+                        const n = String(dlg.renameFrom || dlg.name || '').trim();
+                        if (!n) return;
+                        // 二次确认：删文件是不可逆的
+                        const ok = window.confirm(
+                          `彻底删除人设卡「${n}」？\n\n` +
+                            `这会删掉 personas/${n}.md 文件，且不能撤销。\n` +
+                            `如果只是不想让这个账号用它，点取消，然后用 tag 上的 × 移除引用。`,
+                        );
+                        if (!ok) return;
+                        setBusy(true);
+                        setMsg('');
+                        fetch('/qq-bridge/personas', {
+                          method: 'POST',
+                          headers: { 'content-type': 'application/json', accept: 'application/json' },
+                          body: JSON.stringify({ op: 'delete', name: n }),
+                        })
+                          .then((r) => r.json())
+                          .then((j) => {
+                            setBusy(false);
+                            if (!j.ok) {
+                              setMsg(j.error || '删除失败');
+                              return;
+                            }
+                            // 从账号的 tag 里也摘掉，并关弹框
+                            onChange(cards.filter((x) => x !== n));
+                            setDlg(null);
+                            reload();
+                          })
+                          .catch((e) => {
+                            setBusy(false);
+                            setMsg(`删除失败：${e?.message ?? e}`);
+                          });
+                      },
+                    },
+                    '删除这张卡',
+                  )
+                : null,
+
+              h('span', { style: S.hint }, `${(dlg.content ?? '').length} 字符`),
               h(
                 'button',
                 {

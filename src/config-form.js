@@ -37,6 +37,24 @@ const HIDDEN_PATHS = new Set([
 ]);
 
 /**
+ * 账号表格里**默认就显示**的列。
+ *
+ * ⚠️ 2026-11-25 实测：accounts 有 15 个字段，全平铺出来要一路往下滚才找得到
+ * 「人设卡」和「私聊白名单」—— 用户直接反馈「找不到配置人设卡的地方」。
+ *
+ * 所以关键字段直接显示，其余收进每行的「更多设置」折叠。
+ * 判断标准：**不配就跑不起来或跑错**的那些。
+ */
+const ESSENTIAL_ACCOUNT_COLUMNS = new Set([
+  'qq',
+  'httpTokenRef',
+  'wsTokenRef',
+  'groups',
+  'privateAllow',
+  'personaCards',
+]);
+
+/**
  * 用「人设卡选择器」而不是普通标签输入的字段（spec 010）。
  *
  * 它跟 tags 的区别：值是一组**存在的 markdown 文件名**，
@@ -148,7 +166,15 @@ export function fieldOf(node, path, required = false) {
       // 表格的列定义：元素对象的每个子字段
       out.columns = Object.entries(itemNode.dict ?? {}).map(([key, sub]) => {
         const f = fieldOf(sub, `${path}.${key}`);
-        return { key, what: f.what || key, type: f.type, isRatio: f.isRatio, default: f.default };
+        return {
+          key,
+          what: f.what || key,
+          type: f.type,
+          isRatio: f.isRatio,
+          default: f.default,
+          // 前端据此决定「直接显示」还是「收进更多设置」
+          essential: ESSENTIAL_ACCOUNT_COLUMNS.has(key) || !ESSENTIAL_ACCOUNT_COLUMNS.size ? true : false,
+        };
       });
       return out;
     }

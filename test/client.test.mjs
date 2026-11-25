@@ -424,5 +424,37 @@ t('圆角用主题 radius token', () => {
   assert.ok(CODE.includes('var(--dsw-radius-lg'), '大圆角用 radius-lg');
 });
 
+console.log('\n=== 人设卡：UI 入口必须齐全（2026-11-25 用户反馈「找不到删除的地方」）===');
+
+t('**表格单元格里也渲染 PersonaCardPicker**（否则会退化成文本框，没有添加按钮）', () => {
+  const src = loadSrc();
+  assert.ok(
+    src.includes("col.type === 'personaCards'"),
+    'RowTable 的 cellInput 必须单独处理 personaCards，否则落进 string 分支变文本框',
+  );
+});
+
+t('**弹框里有「删除这张卡」**（tag 上的 × 只是解除引用，不删文件）', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('删除这张卡'), '必须有彻底删除文件的入口');
+});
+
+t('删除要二次确认（不可逆操作）', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('window.confirm'), '删文件前要 confirm');
+  assert.ok(src.includes('不能撤销'), '确认文案要说清不可逆');
+});
+
+t('**字节数在 1KB 以下显示 B 而不是 0KB**', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('fmtBytes'), '需要一个格式化函数');
+  assert.ok(src.includes('} B`'), '小于 1KB 要显示 B');
+});
+
+t('账号表格的次要字段收进「更多设置」折叠', () => {
+  const src = loadSrc();
+  assert.ok(src.includes('更多设置'), '15 个字段全平铺会让人找不到重点');
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);

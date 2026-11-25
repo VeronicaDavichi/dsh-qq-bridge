@@ -317,5 +317,38 @@ t('候选全空时 choices 为 null（前端退化成手填）', () => {
   assert.strictEqual(got, null);
 });
 
+console.log('\n=== 账号表格的字段分组（2026-11-25 用户反馈「找不到人设卡」）===');
+
+await t('**关键字段标 essential=true**（直接显示）', () => {
+  const acc = GROUPS.find((g) => g.id === 'accounts');
+  const cols = acc.fields[0].columns;
+  const essential = cols.filter((c) => c.essential === true).map((c) => c.key);
+  for (const need of ['qq', 'httpTokenRef', 'wsTokenRef', 'groups', 'privateAllow', 'personaCards']) {
+    assert.ok(essential.includes(need), `${need} 该是关键字段，实际关键=${essential.join(',')}`);
+  }
+});
+
+await t('**personaCards 被标成 personaCards 类型**（否则渲染成文本框，就没有添加按钮了）', () => {
+  const acc = GROUPS.find((g) => g.id === 'accounts');
+  const col = acc.fields[0].columns.find((c) => c.key === 'personaCards');
+  assert.strictEqual(col.type, 'personaCards');
+});
+
+await t('次要字段标 essential=false（收进更多设置）', () => {
+  const acc = GROUPS.find((g) => g.id === 'accounts');
+  const cols = acc.fields[0].columns;
+  const hidden = cols.filter((c) => c.essential === false).map((c) => c.key);
+  for (const need of ['nickname', 'wsUrl', 'httpUrl', 'dryRun', 'plugins']) {
+    assert.ok(hidden.includes(need), `${need} 该折叠`);
+  }
+});
+
+await t('每一列都有明确的 essential 标记（不能是 undefined）', () => {
+  const acc = GROUPS.find((g) => g.id === 'accounts');
+  for (const c of acc.fields[0].columns) {
+    assert.strictEqual(typeof c.essential, 'boolean', `${c.key} 的 essential 是 ${typeof c.essential}`);
+  }
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);
