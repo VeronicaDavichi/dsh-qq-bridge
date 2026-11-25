@@ -1,6 +1,7 @@
 ---
-status: draft
+status: in-progress
 created: 2026-11-24
+started: 2026-11-25
 priority: high
 parent: '007'
 tags:
@@ -11,7 +12,7 @@ tags:
 
 # 010 人设卡：多份 markdown，可命名可选中
 
-> **Status**: draft · **Priority**: high · **Created**: 2026-11-24
+> **Status**: in-progress · **Priority**: high · **Created**: 2026-11-24 · **Started**: 2026-11-25
 > **Parent**: [007 配置体验](../007-config-ux/README.md)
 
 ## 一句话

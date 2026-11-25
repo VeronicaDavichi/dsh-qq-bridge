@@ -1,6 +1,7 @@
 ---
-status: planned
+status: in-progress
 created: 2026-11-23
+started: 2026-11-25
 priority: high
 parent: '001'
 type: design-first
@@ -12,9 +13,22 @@ tags:
 
 # 002 会话级配置视图（「轨迹」后面的 QQ 配置页）
 
-> **Status**: planned · **Priority**: high · **Created**: 2026-11-23
+> **Status**: in-progress · **Priority**: high · **Created**: 2026-11-23 · **Started**: 2026-11-25
 > **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
 > **Workflow**: Design-First（先设计，再反推需求）
+
+**当前进度：8 / 23 个任务**
+
+| Phase | 状态 |
+|---|---|
+| 0 技术前提验证 | ✅ 2/2 |
+| 1 数据层 | ✅ 4/4 |
+| 2 HTTP 接口 | ✅ 2/2 |
+| 3 Client 视图 | ⬜ 0/3 |
+| 4 判定链路接入 | ⬜ 0/3 |
+| 5 降级与可见性 | ⬜ 0/2 |
+| 6 E2E 与手工验证 | ⬜ 0/2 |
+| 7 调试视图 | ⬜ 0/5 |
 
 ## 文档
 
