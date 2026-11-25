@@ -374,9 +374,14 @@
 - [x] requirements.md 里**已完成部分的** Acceptance Criteria 验证通过
       （REQ-1/2/3/4/6/8/9/10 全部；REQ-5 向导→011、REQ-7 会话配置→002）
 - [x] `npm test` 全绿（**782 passed / 0 failed**，32 个测试文件）
-- [—] `./harness/verify-e2e.sh` —— **本仓库没有这个脚本**，
-      E2E 用例本身也随 Phase 8 移入 011。真机验证已用手工 + Playwright 完成，
-      结果记在上面的「手工验证清单」
+- [—] `./harness/verify-e2e.sh` —— **脚本存在**（`harness/verify-e2e.sh` +
+      `package.json` 的 `e2e` 脚本 + `@playwright/test` 依赖 + `e2e/smoke.spec.ts`
+      都在），但 E2E **用例本身**随 Phase 8 移入 011，所以没有 007 专属用例可跑。
+      真机验证改用手工 + Playwright MCP 直接操作页面完成，结果记在上面的「手工验证清单」。
+      > ⚠️ 2026-11-25 更正：本条原写「本仓库没有这个脚本」，**是错的** ——
+      > 当时只看了 `Get-ChildItem harness -File` 的空表就下了结论，
+      > 实际脚本一直在（后来 `-Recurse` 才看见）。教训：判断文件是否存在
+      > 要用 `Test-Path` 或 `-Recurse`，别拿空列表当「不存在」。
 - [x] 手工验证清单逐项处理（能验的验了，移走的标了去向）
 - [x] Code Review：每个提交都附了真实日志与失败案例（见 git log）
 

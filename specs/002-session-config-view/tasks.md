@@ -1,0 +1,195 @@
+# Tasks: 002 会话级配置视图
+
+> Related: [requirements.md](./requirements.md) · [design.md](./design.md)
+
+## Implementation Strategy
+
+- **开发方法**: 数据层 TDD（纯函数先测）；UI 层先打通最小闭环再补细节
+- **集成策略**: 每完成一层就真机验证一次，不攒到最后
+- **验证方式**: 单测（`npm test`）+ E2E（`./harness/verify-e2e.sh session-config headless`）+ 手工（改配置后发群消息）
+
+> 基础设施已就绪（2026-11-25 核实）：`harness/verify-e2e.sh`、`e2e/`、
+> `playwright.config.ts`、`package.json` 的 `e2e` 脚本与 `@playwright/test` 依赖都在。
+> **不需要**补「集成 Playwright capability」的前置任务。
+
+## Phase 0: 技术前提验证（**必须先做，不成立就改方案**）
+
+- [ ] **Task 0.1** 验证 `conversation.view` 能注册并出现在「轨迹」后面
+  - 注册一个空视图（`id: qq-bridge-config`，`order: 20`），label 写「QQ 配置」
+  - 重启 qqtest，打开一个 QQ 会话，看视图切换区是否有第三个入口
+  - 同时打印 slot props，确认 **`sessionId` 真的在 props 里**
+  - Test: 真机截图 + props 打印结果记录到 `docs/`
+  - 不成立时：改注册到 `conversation.session.header.views.actions`（More 菜单），
+    或从 `useSession()` / URL 取 sessionId
+  - Refs: REQ-1
+
+- [ ] **Task 0.2** `host.call` 探针（决定通信方案）
+  - 原 002 的 R1 风险就是这条：「method 命名格式未逐项实测」
+  - 做法：Host 侧按 `@Remote` 的形态注册一个 `echo` 方法；Client 侧
+    `host.call('echo', { ping: 1 })` 打一发
+  - 三种可能结果：
+    1. **通了** → 可用 `host.call`，HTTP 路由降为备选（但为了一致性，
+       仍建议沿用 007 的 HTTP 风格）
+    2. **Host 侧注册不了**（`@deepseek-ai/dsh-typert-protocol` 拿不到 —— 007 的实测结论）
+       → **锁定 HTTP 路由**，本设计不需要改动
+    3. **Client 能发但 Host 收不到** → 同样走 HTTP
+  - Test: 把结论（含实际报错原文）写进 design.md 的「待验证项」表格
+  - 目的：**别凭记忆下结论**。007 的判断是几天前的，且没留完整记录
+  - Refs: REQ-1
+
+## Phase 1: 数据层（纯函数，可脱离 DB 测）
+
+- [ ] **Task 1.1** `src/session-config.js` 的字段白名单与默认值
+  - 导出 `SESSION_FIELDS`（design.md「会话级字段」表 1:1 还原，含类型/范围/默认值）
+  - 导出 `DEFAULTS`（扁平对象）与 `SCHEMA_VERSION = 1`
+  - 导出 `sanitize(patch)`：丢弃白名单外字段、类型不符回退、越界夹紧
+  - Test: `test/session-config.test.mjs` —— 白名单外字段被丢弃（`wsUrl` / `llm.model`）、
+    越界值被夹紧、`fallbackReplies: []` 被拒、同一 MCP 两边都有被拒
+  - Refs: REQ-4, REQ-6
+
+- [ ] **Task 1.2** 三层合并 `effective(sessionPatch, accountPatch, global)`
+  - **逐字段**合并：`session ?? account ?? global`，不整对象替换
+  - 返回 `{ values, sources }`，`sources[field]` 为 `'session'|'account'|'global'`
+  - Test: 三层优先级、稀疏合并、删覆盖后回落、**未覆盖字段跟随全局变化**
+  - Refs: REQ-2
+
+- [ ] **Task 1.3** 版本迁移 `migrate(raw, schemaVersion)`
+  - 读时补齐：缺字段填默认、未知字段**保留**、类型不符回退默认并返回 `warnings[]`
+  - **纯内存**，不回写
+  - 入参 schemaVersion 比当前新 → 返回 `{ readOnly: true, reason }`
+  - Test: 缺字段补齐、未知字段保留、类型不符留痕、降级场景只读
+  - Refs: REQ-5
+
+- [ ] **Task 1.4** `src/session-config-db.js` 建表与读写
+  - 建表 SQL 照 design.md；`revision` 乐观锁
+  - `get(db, id)` / `set(db, id, json, expectedRevision)` / `del(db, id)`
+  - `set` 时 revision 不匹配 → 抛 `ConflictError`（不是返回 null，避免调用方漏判）
+  - Test: 新建/覆盖/删除、revision 递增、冲突时**库未被改动**
+  - Refs: REQ-5
+
+## Phase 2: Host 接口（HTTP 路由）
+
+- [ ] **Task 2.1** `POST/GET /qq-bridge/session-config`
+  - 四条 op：`save` / `reset` / `schema` / （GET 读 effective）
+  - 校验 `sessionId` 前缀（`qqb-` / `qqtest-`），不符返回人话错误
+  - 非 QQ 会话 GET 返回 `effective: null`
+  - 沿用 007 的 `readJsonBody` + content-type 校验 + exact 路由
+  - Test: `test/web-routes.test.mjs` 增加四组分支断言 + 前缀拒绝 + 冲突 409 语义（仍返回 200 + `ok:false`）
+  - Refs: REQ-1, REQ-4, REQ-5
+
+- [ ] **Task 2.2** 会话级配置的内存缓存
+  - `Map<sessionId, {values, sources, revision}>`，首次读库后驻留
+  - 写库成功 → 同步刷新该条目
+  - 未命中 → 读库 → 合并 → 缓存
+  - Test: 命中缓存不查库（用假 db 记调用次数）、写后刷新、未命中回源
+  - Refs: REQ-3, NFR「不产生额外 SQL」
+
+## Phase 3: Client 视图
+
+- [ ] **Task 3.1** 注册 `conversation.view` + 表单骨架
+  - `client/client.js` 里 `ctx.slots.inject('conversation.view', ...)`，`id: qq-bridge-config`，`order: 20`
+  - `effective === null` → `return null`（不渲染）
+  - `GET /qq-bridge/session-config?sessionId=` 取 `{effective, layers, revision}`
+  - **先只渲染一个字段**（`probability` 滑块）打通闭环
+  - Test: E2E 断言 QQ 会话有「QQ 配置」入口、普通会话没有（负向）
+  - E2E: `e2e/session-config.spec.ts` → `./harness/verify-e2e.sh session-config headless` 跑绿
+  - Refs: REQ-1
+
+- [ ] **Task 3.2** 完整表单（6 个 Section）
+  - 按 design.md 的 UI 结构：唤醒触发 / 关键词 / 节奏 / 潜水 / 响应方式 / 上下文
+  - **每行标注来源**：`← 继承自账号` / `← 本会话` + 「恢复继承」按钮
+  - 只用 `--dsw-alias-*` token，不写死颜色（照 007 的 StickerPanel 写法）
+  - 控件 testid 按 requirements.md 的控件清单逐条落实
+  - Test: E2E 断言 6 个 Section 都在、每行都有来源标注、开关 `aria-checked` 正确
+  - E2E: 同上
+  - Refs: REQ-2, REQ-6
+
+- [ ] **Task 3.3** 保存 / 恢复继承 / 冲突处理
+  - `btn-session-save` → POST `op:'save'`；成功显示「已保存」，失败按 `error` 原样展示
+  - `btn-session-reset` → POST `op:'reset'`；所有行回落并重新标注
+  - `code:'conflict'` → 提示「已被别处修改，请刷新后重试」+ 提供刷新按钮
+  - **不存在的「唤醒后是否回复」开关**（负向断言）
+  - Test: E2E 改一个值 → 保存 → 重载后值还在；点恢复继承 → 值回落
+  - E2E: 同上
+  - Refs: REQ-2, REQ-5, REQ-6
+
+## Phase 4: 判定链路接入
+
+- [ ] **Task 4.1** 把所有读配置的点改成读 `effective(sessionId)`
+  - **先列清单**：`grep -n "config\.\(wake\|repeat\|sticker\|tools\|context\)" index.js`
+    把每一处记下来，逐个改
+  - 已知的读取点：唤醒判定、快问快答（`stickerCategoriesFor` 的组别）、
+    复读、表情频率、工具限制、上下文裁剪
+  - Test: 单测注入不同 session 配置，断言各链路取到对应值
+  - Refs: REQ-3
+
+- [ ] **Task 4.2** MCP 可见性用 `tools.restrict`（**在 `agent.ctx` 上调**）
+  - 名字来源：`ctx.tools.definitions()` 里 `mcp__<server>__` 开头
+  - 重叠校验已在 Task 1.1 的 `sanitize` 里；这里只负责应用
+  - 返回 disposer，改配置时先 dispose 旧的再注册新的
+  - Test: 单测 `deny` 优先于 `allow`；真机断言被 deny 的 MCP 工具在 `get()` 里查不到
+  - Refs: REQ-4
+  - **注意**: `docs/standards/integration.md` 明确 `tools.restrict()` 在插件 ctx 上会抛
+    `requires a scoped context`，必须用 `agent.ctx`
+
+- [ ] **Task 4.3** 唤醒必说的兜底链
+  - 输出空 → 重试一次（附「直接说话，不要解释」）→ 仍空 → 发 `fallbackReplies` 随机一条
+  - 兜底计入 `maxSendPerHour`，**不受 `cooldownMs` 抑制**
+  - Test: 单测 mock「空输出两次」→ 断言发了 fallback；断言没被 cooldown 拦
+  - Refs: REQ-6
+
+## Phase 5: 降级与可见性
+
+- [ ] **Task 5.1** 故障告警区（依赖 009）
+  - `GET /qq-bridge/session-config` 响应里带 `faults: []`（复用 `faults.snapshot()`）
+  - 有故障才渲染顶部告警区；无故障不出现
+  - Test: E2E 注入一条假故障 → 告警区出现；清空 → 消失
+  - E2E: `./harness/verify-e2e.sh session-config headless` 跑绿
+  - Refs: REQ-7
+
+- [ ] **Task 5.2** DB 不可用时的只读降级
+  - `openSessionConfigDb` 失败 → 配置页只读 + 顶部错误条
+  - **主链路不受影响**（收消息 → 回复照常）
+  - Test: 单测 mock 建表抛错 → 断言 `sessionConfigAction` 返回 `ok:false` 而不是抛
+  - Refs: REQ-1
+
+## Phase 6: E2E 与手工验证
+
+- [ ] **Task 6.1** `e2e/session-config.spec.ts` 覆盖 8 个场景
+  - QQ 会话有入口 / 普通会话没入口（负向）
+  - 改 `probability` → 保存 → 重载保留
+  - 点恢复继承 → 值回落
+  - 每行有来源标注
+  - 提交含 `wsUrl` 的 patch → 被丢弃（值不变）
+  - `fallbackReplies` 清空 → 保存被拒
+  - 冲突：并发两次保存，第二次提示刷新
+  - 无「唤醒了不回」开关（负向）
+  - Test: `./harness/verify-e2e.sh session-config headless` 跑绿（≥8 passed）
+  - Refs: REQ-1 ~ REQ-6
+
+- [ ] **Task 6.2** 手工验证（真 SnowLuma，E2E 覆盖不到）
+  - 会话级 `probability` 0 → 1，发一条普通群消息，确认立刻唤醒
+  - 保存后确认 DSH 页面未刷新、WS 未重连（`/qq-bridge/status` 的 `connected` 始终 true）
+  - 记录结果到 `docs/probe-logs/` 或 `specs/002-*/assets/`
+  - Test: 手工验证 —— 群里真的收到回复即为通过；
+    同时把「改之前 `/status`」「改之后 `/status`」「群消息与回复的时间戳」三条证据贴进记录
+  - Refs: REQ-3
+
+## Verification Checklist
+
+- [ ] Phase 0 的技术前提成立（否则方案已改）
+- [ ] 所有 Tasks 完成
+- [ ] `npm test` 全绿
+- [ ] `./harness/verify-e2e.sh session-config headless` 跑绿
+- [ ] requirements.md 所有 Acceptance Criteria 逐条验证
+- [ ] 负向断言都过了（非 QQ 会话无入口 / 无「醒了不回」开关 / 白名单外字段被丢）
+- [ ] Code Review 通过
+
+## 风险与顺延
+
+| 风险 | 影响 | 应对 |
+|---|---|---|
+| `conversation.view` 注册后不显示 | 整个 UI 方案要换落点 | Task 0.1 先验，不成立改 More 菜单 |
+| slot props 没有 `sessionId` | 不知道服务哪个会话 | 从 `useSession()` 或 URL 取 |
+| 判定链路读取点太多，漏改 | 「会话配置对某功能不生效」 | Task 4.1 先列 grep 清单再动手 |
+| 009 未完成 | REQ-7 告警区没法做 | Task 5.1 顺延，其余不受影响 |
