@@ -184,7 +184,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 把一个字段渲染成控件 */
-    function renderField(field, value, onChange) {
+    function renderField(field, value, onChange, opts) {
       const id = `fld-${field.path.replace(/\./g, '-')}`;
       // testid 允许调用方覆盖：会话配置页要用更有语义的名字
       // （`slider-probability` / `sw-atMention`），那是 requirements.md 登记的控件契约。
@@ -403,7 +403,34 @@ window.__ModuleLoader__.load({
         );
       }
 
+      // bare 模式：只返回控件本体，由调用方决定布局（会话配置页用这个）
+      if (opts && opts.bare) return control;
+
       const isInline = field.type === 'boolean' || field.type === 'number' || field.type === 'enum';
+
+      // 布局策略（2026-11-26 主人要求「打勾移到左边」）：
+      //
+      //   compact（会话配置页）：[控件] [说明文字]
+      //     控件靠左、说明在右。因为说明长短不一，控件固定最左才能扫成一竖排，
+      //     不用左右横跳找那个 ✓。
+      //
+      //   默认（全局配置页）：[说明(固定200px)] [控件]
+      //     那里字段少、类型杂（输入框、表格），保持原样更稳。
+      const labelFlex = field.compact ? '1 1 auto' : '0 0 200px';
+      const controlFlex = field.compact ? '0 0 auto' : '1 1 auto';
+
+      const labelNode = h(
+        'div',
+        { style: { flex: labelFlex, minWidth: 0 } },
+        label,
+        field.volatile
+          ? h('span', { style: { ...S.badge, marginLeft: '6px' } }, '热改')
+          : null,
+        // compact 时 metaLine（推荐/影响）跟着说明走，放在文字下面
+        field.compact ? metaLine : null,
+      );
+      const controlNode = h('div', { style: { flex: controlFlex } }, control);
+
       return h(
         'div',
         {
@@ -411,20 +438,16 @@ window.__ModuleLoader__.load({
           style: {
             display: 'flex',
             flexDirection: isInline ? 'row' : 'column',
-            alignItems: isInline ? 'center' : 'stretch',
+            // compact 时控件顶部对齐：多行说明时 checkbox 不该垂直居中
+            alignItems: isInline ? (field.compact ? 'flex-start' : 'center') : 'stretch',
             gap: isInline ? '10px' : '4px',
             padding: '6px 0',
+            minWidth: 0,
           },
         },
-        h(
-          'div',
-          { style: { flex: isInline ? '0 0 200px' : 'none' } },
-          label,
-          field.volatile
-            ? h('span', { style: { ...S.badge, marginLeft: '6px' } }, '热改')
-            : null,
-        ),
-        h('div', { style: { flex: isInline ? '1 1 auto' : 'none' } }, control, metaLine),
+        // 顺序：compact 且有控件时，控件先（左）
+        ...(field.compact && isInline ? [controlNode, labelNode] : [labelNode, controlNode]),
+        field.compact ? null : metaLine,
       );
     }
 
@@ -2983,19 +3006,41 @@ window.__ModuleLoader__.load({
                         },
                         g.group,
                       ),
-                      g.fields.map(function (f) {
-                        return renderSessionField(
-                          f,
-                          valueOf(f.key),
-                          sourceOf(f.key),
-                          function (v) {
-                            setValue(f.key, v);
+                      // **三列布局 + 控件在左**（2026-11-26 主人要求）。
+                      //
+                      // 关键设计：每个字段的内部顺序改成
+                      //   [控件] [说明文字] [来源标注]
+                      // 而不是「说明在左、控件在右」——
+                      // 因为说明文字长短不一，控件靠左才能对齐成一列，
+                      // 眼睛扫下来是整齐的一竖排✓/✗，不用左右横跳找。
+                      //
+                      // 列宽 340px：三列在 1400px 窗口下正好放满，
+                      // 说明文字在这个宽度里能自然折行（不再被 200px 窄框挤）。
+                      h(
+                        'div',
+                        {
+                          style: {
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+                            columnGap: '20px',
+                            rowGap: '2px',
+                            alignItems: 'start',
                           },
-                          testid,
-                          data.overridden.indexOf(f.key) >= 0 || draft[f.key] !== undefined,
-                          inheritField,
-                        );
-                      }),
+                        },
+                        g.fields.map(function (f) {
+                          return renderSessionField(
+                            f,
+                            valueOf(f.key),
+                            sourceOf(f.key),
+                            function (v) {
+                              setValue(f.key, v);
+                            },
+                            testid,
+                            data.overridden.indexOf(f.key) >= 0 || draft[f.key] !== undefined,
+                            inheritField,
+                          );
+                        }),
+                      ),
                     );
                   }),
             ),
@@ -3378,26 +3423,33 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 渲染一个会话配置字段（带「来源」标注 + 单字段恢复继承）。
+     * 渲染一个会话配置字段。
      *
-     * 复用 007 的 `renderField` 让控件外观与全局配置页一致
-     * （滑块/开关/下拉都长一样，用户不用学两套），所以要适配一下形状。
+     * 布局规则（2026-11-26 主人定的）：
+     *
+     *   **打勾类**（boolean）：[✓] 说明文字 / 来源 / 恢复继承
+     *       控件在最左，所有行的 ✓ 对齐成一竖排，眼睛不用左右横跳。
+     *
+     *   **其它**（下拉 / 数字 / 标签输入）：说明在上，控件在下面。
+     *       因为这些控件本身有宽度，放左边会把说明挤成窄条。
+     *
+     * 控件本体来自 `renderField(..., { bare: true })` —— 只要控件，不要它那套
+     * 「label 固定 200px」的布局（那会把长说明挤成好几行）。
      *
      * @param {object} spec        SESSION_FIELDS 里的字段定义
      * @param {*} value            当前生效值
      * @param {string} source      'session' | 'account' | 'global'
      * @param {Function} onChange
      * @param {string} testid      外层容器前缀
-     * @param {boolean} overridden 库里是否真有这个字段的覆盖（决定要不要显示「恢复继承」）
+     * @param {boolean} overridden 库里是否真有这个字段的覆盖
      * @param {Function} onInherit 点「恢复继承」时调用
      */
     function renderSessionField(spec, value, source, onChange, testid, overridden, onInherit) {
       const isRatio = spec.type === 'number' && spec.min === 0 && spec.max === 1;
-      const isBool = spec.type === 'boolean';
+      const isCheckbox = spec.type === 'boolean';
 
-      // 控件 testid 按 requirements.md 的控件清单命名：
-      //   开关 → sw-<key>；概率滑块 → slider-<key>；其它 → input-<key> / select-<key>
-      const controlTestid = isBool
+      // 控件 testid 按 requirements.md 的控件清单命名
+      const controlTestid = isCheckbox
         ? 'sw-' + spec.key
         : isRatio
           ? 'slider-' + spec.key
@@ -3407,7 +3459,6 @@ window.__ModuleLoader__.load({
 
       const formField = {
         path: 'session.' + spec.key,
-        // string[] 用 tag 输入（关键词 / MCP 名单 / 兜底话术都是这种）
         type: spec.type === 'string[]' ? 'tags' : spec.type,
         what: spec.say,
         isRatio: isRatio,
@@ -3423,53 +3474,83 @@ window.__ModuleLoader__.load({
           : undefined,
       };
 
+      // 只取控件本体，布局自己管
+      const control = renderField(formField, value, onChange, { bare: true });
+
       const sourceLabel =
         source === 'session' ? '← 本会话' : source === 'account' ? '← 继承自账号' : '← 继承自全局';
 
+      const hintBlock = h(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+        h(
+          'span',
+          { 'data-testid': testid + '-source-' + spec.key, style: { ...S.hint, fontSize: '11px' } },
+          sourceLabel,
+        ),
+        // 只有「本会话真的有覆盖」时才给恢复按钮 ——
+        // 继承状态下没什么可恢复的，摆个按钮只会让人以为能点。
+        overridden
+          ? h(
+              'button',
+              {
+                type: 'button',
+                'data-testid': 'btn-inherit-' + spec.key,
+                style: {
+                  padding: 0,
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--dsw-alias-label-tertiary)',
+                  font: 'inherit',
+                  fontSize: '11px',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                },
+                onClick: function () {
+                  onInherit(spec.key);
+                },
+              },
+              '恢复继承',
+            )
+          : null,
+      );
+
+      const sayNode = h(
+        'div',
+        { style: { fontSize: '12px', color: 'var(--dsw-alias-label-primary)', lineHeight: '1.5' } },
+        spec.say,
+      );
+
+      // 打勾类：控件在左
+      if (isCheckbox) {
+        return h(
+          'div',
+          {
+            key: spec.key,
+            'data-testid': testid + '-field-' + spec.key,
+            style: { display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '5px 0', minWidth: 0 },
+          },
+          h('div', { style: { flex: '0 0 auto', paddingTop: '2px' } }, control),
+          h(
+            'div',
+            { style: { flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' } },
+            sayNode,
+            hintBlock,
+          ),
+        );
+      }
+
+      // 其它：说明在上，控件在下
       return h(
         'div',
         {
           key: spec.key,
           'data-testid': testid + '-field-' + spec.key,
-          style: { display: 'flex', flexDirection: 'column', gap: '4px' },
+          style: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '5px 0', minWidth: 0 },
         },
-        renderField(formField, value, onChange),
-        h(
-          'div',
-          {
-            style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' },
-          },
-          h(
-            'span',
-            { 'data-testid': testid + '-source-' + spec.key, style: { ...S.hint, fontSize: '11px' } },
-            sourceLabel,
-          ),
-          // 只有「本会话真的有覆盖」时才给恢复按钮 ——
-          // 继承状态下的字段没什么可恢复的，摆个按钮只会让人以为能点。
-          overridden
-            ? h(
-                'button',
-                {
-                  type: 'button',
-                  'data-testid': 'btn-inherit-' + spec.key,
-                  style: {
-                    padding: '0 6px',
-                    border: 'none',
-                    background: 'transparent',
-                    color: 'var(--dsw-alias-label-tertiary)',
-                    font: 'inherit',
-                    fontSize: '11px',
-                    cursor: 'pointer',
-                    textDecoration: 'underline',
-                  },
-                  onClick: function () {
-                    onInherit(spec.key);
-                  },
-                },
-                '恢复继承',
-              )
-            : null,
-        ),
+        sayNode,
+        h('div', { style: { display: 'flex' } }, control),
+        hintBlock,
       );
     }
 
