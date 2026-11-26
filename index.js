@@ -1419,8 +1419,10 @@ export function apply(ctx, rawConfig) {
       atMention: w.atMention,
       nameMention: w.nameMention,
       poke: w.poke,
-      question: w.question,
-      anyMessage: w.anyMessage,
+      // 2026-11-26：question / anyMessage 两个 boolean 改成各自的概率（见 session-config.js）。
+      // 全局 Config 里还没有这两个字段，所以这里映射出来是 undefined → 落到 DEFAULTS（0 = 关）。
+      questionProbability: w.questionProbability,
+      anyMessageProbability: w.anyMessageProbability,
       keywords: w.keywords,
       keywordProbability: w.keywordProbability,
       probability: w.probability,

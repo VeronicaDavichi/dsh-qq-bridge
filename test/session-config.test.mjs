@@ -204,6 +204,31 @@ t('结果里每个字段都有值，没有 undefined', () => {
   }
 });
 
+t('**概率组有三个独立的概率**（普通 / 提问 / 任何消息）', () => {
+  // 2026-11-26 主人要求：「概率里面应当有这两个的概率，独立于普通消息」。
+  // 原来 question / anyMessage 是 boolean（一开就 100%），现在各自有概率。
+  const inProb = Object.entries(SESSION_FIELDS)
+    .filter(([, v]) => v.group === '概率')
+    .map(([k]) => k);
+  assert.deepStrictEqual(inProb.sort(), ['anyMessageProbability', 'probability', 'questionProbability']);
+
+  // 三个都是 0~1 的 number
+  for (const k of inProb) {
+    assert.strictEqual(SESSION_FIELDS[k].type, 'number', k + ' 该是 number');
+    assert.strictEqual(SESSION_FIELDS[k].min, 0, k + ' 最小值该是 0');
+    assert.strictEqual(SESSION_FIELDS[k].max, 1, k + ' 最大值该是 1');
+  }
+});
+
+t('**提问/任何消息的默认值是 0**（老配置行为不变：原来两个 boolean 默认也是 false）', () => {
+  assert.strictEqual(SESSION_FIELDS.questionProbability.default, 0);
+  assert.strictEqual(SESSION_FIELDS.anyMessageProbability.default, 0);
+});
+
+t('**question / anyMessage 两个 boolean 已移除**（改成概率了，不能两边都有）', () => {
+  assert.strictEqual(SESSION_FIELDS.question, undefined, 'question 该被 probability 替代');
+  assert.strictEqual(SESSION_FIELDS.anyMessage, undefined, 'anyMessage 该被 probability 替代');
+});
 t('**mode 默认必须是 active**（改回 diving 会让老用户「永不主动说话」）', () => {
   // 2026-11-25 决策：diving 是「只在被叫到时才说」，如果它是默认值，
   // 那么什么配置都没改过的用户会突然从「偶尔搭话」变成「完全不搭话」—— 那是行为回退。

@@ -42,8 +42,6 @@ export const SESSION_FIELDS = {
   nameMention: F('触发', 'boolean', true, '消息里出现它的名字时算不算唤起'),
   // ⚠️ 预留：transport 目前只处理 message 事件，不处理 notice/poke； 判定里还没用到
   poke: F('触发', 'boolean', true, '⚠️ 预留：被拍一拍时算不算唤起（当前版本仅保存，判定尚未使用）'),
-  question: F('触发', 'boolean', false, '群友在提问时算不算唤起（容易话多）'),
-  anyMessage: F('触发', 'boolean', false, '任何消息都唤起（活跃模式，很吵）'),
 
   // ── 关键词 ──
   keywords: F('关键词', 'string[]', [], '出现这些词就唤起它'),
@@ -54,7 +52,25 @@ export const SESSION_FIELDS = {
   }),
 
   // ── 概率 ──
+  //
+  // 2026-11-26 改动（主人要求）：原来「群友在提问时算不算唤起」和
+  // 「任何消息都唤起」是**全有全无的开关**，一开就 100% 接话。
+  // 主人说「概率里面应当有这两个的概率，独立于普通消息」——
+  // 所以它们从 boolean 变成各自的概率，与「普通消息概率」并列。
+  //
+  // **默认 0 = 关**，所以老配置的行为完全不变（原来两个 boolean 默认也是 false）。
+  // 填 1 = 100%，等于原来打开开关的效果。
   probability: F('概率', 'number', 0.01, '普通消息被随机接话的概率', {
+    min: 0,
+    max: 1,
+    step: 0.01,
+  }),
+  questionProbability: F('概率', 'number', 0, '群友提问时真的接话的概率（消息里带问号才算；0 = 不接）', {
+    min: 0,
+    max: 1,
+    step: 0.01,
+  }),
+  anyMessageProbability: F('概率', 'number', 0, '任何消息都随机接话的概率（拉满等于活跃模式，很吵）', {
     min: 0,
     max: 1,
     step: 0.01,

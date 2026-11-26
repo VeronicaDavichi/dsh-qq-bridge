@@ -53,15 +53,27 @@ export function evaluateWake(msg, eff, state, opts = {}) {
   }
 
   // ⑤ 被提问（带问号）
-  //    这是个「容易话多」的开关，默认关。
-  if (cfg.question === true && /[?？]/.test(String(msg.text ?? ''))) return 'question';
+  //
+  // ⚠️ 2026-11-26 改成概率（原来是个 boolean 开关，一开就 100% 接话）。
+  //    主人：「概率里面应当有这两个的概率，独立于普通消息」。
+  //    现在 `questionProbability` 是**独立于**普通消息概率的骰子。
+  //    没中不直接返回 null —— 和关键词一样**继续往下判**，
+  //    否则「提问概率没中」会把普通消息的概率也吃掉。
+  const qProb = Number(cfg.questionProbability ?? 0);
+  if (qProb > 0 && /[?？]/.test(String(msg.text ?? ''))) {
+    if (Math.random() < qProb) return 'question';
+  }
 
   // ⑥ 潜水模式：上面的「明确叫到」都能叫醒，但**不主动搭话**
   //    ⚠️ 默认是 active（见 session-config.js 的说明），所以不配的用户行为不变。
   if (cfg.mode === 'diving') return null;
 
-  // ⑦ 任意消息都接（活跃模式，很吵）
-  if (cfg.anyMessage === true) return 'anyMessage';
+  // ⑦ 任何消息都随机接话（原来叫 anyMessage 开关，2026-11-26 改成概率）
+  //
+  //    位置故意留在**冷却检查之前**：拉满 100% 时等于原来的「活跃模式」——
+  //    任何消息都接，不受冷却限制。没中则继续往下走冷却与普通概率。
+  const anyProb = Number(cfg.anyMessageProbability ?? 0);
+  if (anyProb > 0 && Math.random() < anyProb) return 'anyMessage';
 
   // ⑧ 关键词：命中后再掷一次骰子
   //    没中**继续往下判**，不能把普通消息的概率也吃掉

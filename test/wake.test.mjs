@@ -30,8 +30,8 @@ const BASE = {
   atMention: true,
   nameMention: true,
   poke: true,
-  question: false,
-  anyMessage: false,
+  questionProbability: 0,
+  anyMessageProbability: 0,
   keywords: [],
   keywordProbability: 0,
   probability: 0,
@@ -117,9 +117,31 @@ t('非指定成员不唤醒', () => {
   assert.strictEqual(evaluateWake(gmsg({ senderId: '888' }), eff({ speakerIds: ['999'] }), st()), null);
 });
 
-t('被提问（带问号）→ question（默认关，开了才生效）', () => {
-  assert.strictEqual(evaluateWake(gmsg({ text: '这是啥？' }), eff({ question: true }), st()), 'question');
-  assert.strictEqual(evaluateWake(gmsg({ text: '这是啥？' }), eff({ question: false }), st()), null);
+t('**提问概率 0 = 关**（默认值，老配置行为不变）', () => {
+  assert.strictEqual(evaluateWake(gmsg({ text: '这是啥？' }), eff({ questionProbability: 0 }), st()), null);
+});
+
+t('**提问概率 1 = 必接**（等于原来把开关打开）', () => {
+  assert.strictEqual(evaluateWake(gmsg({ text: '这是啥？' }), eff({ questionProbability: 1 }), st()), 'question');
+  // 全角问号也算
+  assert.strictEqual(evaluateWake(gmsg({ text: '这是啥?' }), eff({ questionProbability: 1 }), st()), 'question');
+});
+
+t('提问概率拉满，但消息里没问号 → 不触发', () => {
+  assert.strictEqual(evaluateWake(gmsg({ text: '这是啥' }), eff({ questionProbability: 1 }), st()), null);
+});
+
+t('**提问概率是独立于普通消息的**（只开提问、不开普通）', () => {
+  // 普通消息概率 0，提问概率 1 → 只有问句能唤醒
+  const e = eff({ probability: 0, questionProbability: 1 });
+  assert.strictEqual(evaluateWake(gmsg({ text: '这是啥？' }), e, st()), 'question');
+  assert.strictEqual(evaluateWake(gmsg({ text: '这是啥' }), e, st()), null);
+});
+
+t('**提问骰子没中时，普通消息概率仍能生效**（不能把概率吃掉）', () => {
+  // questionProbability 极小 → 几乎必不中；probability=1 → 必走普通
+  const e = eff({ questionProbability: 1e-12, probability: 1 });
+  assert.strictEqual(evaluateWake(gmsg({ text: '这是啥？' }), e, st()), 'probability');
 });
 
 console.log('\n=== 潜水模式（关键：默认不能改变老行为）===');
@@ -149,8 +171,28 @@ t('diving 模式下 @ 仍唤醒（明确叫到）', () => {
 
 console.log('\n=== 任意消息 / 关键词 / 概率 ===');
 
-t('anyMessage=true → 任何消息都接', () => {
-  assert.strictEqual(evaluateWake(gmsg(), eff({ anyMessage: true }), st()), 'anyMessage');
+t('**任何消息概率 0 = 关**（默认值）', () => {
+  assert.strictEqual(evaluateWake(gmsg(), eff({ anyMessageProbability: 0 }), st()), null);
+});
+
+t('**任何消息概率 1 = 必接**（等于原来打开「活跃模式」）', () => {
+  assert.strictEqual(evaluateWake(gmsg(), eff({ anyMessageProbability: 1 }), st()), 'anyMessage');
+});
+
+t('**任何消息概率在冷却之前判**（拉满时不受冷却限制，与旧 anyMessage 一致）', () => {
+  const justSpoke = st(Date.now() - 100);
+  const e = eff({ anyMessageProbability: 1, cooldownMs: 60000 });
+  assert.strictEqual(evaluateWake(gmsg(), e, justSpoke), 'anyMessage');
+});
+
+t('任何消息骰子没中 → 落到普通概率', () => {
+  const e = eff({ anyMessageProbability: 1e-12, probability: 1 });
+  assert.strictEqual(evaluateWake(gmsg(), e, st()), 'probability');
+});
+
+t('任何消息概率与普通概率独立（只开任何消息）', () => {
+  const e = eff({ probability: 0, anyMessageProbability: 1 });
+  assert.strictEqual(evaluateWake(gmsg(), e, st()), 'anyMessage');
 });
 
 t('关键词命中且过骰子 → keyword:<词>', () => {
