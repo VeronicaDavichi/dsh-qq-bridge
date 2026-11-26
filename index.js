@@ -2149,23 +2149,28 @@ export function apply(ctx, rawConfig) {
       }
     }
 
-    // ⑤ 从 workspace 摘掉（否则分组里一直挂着一条已删的会话）
+    // ⑤ 把标题改成「🗑 已删除」
+    //
+    // ⚠️ 2026-11-26：DSH **没有删除会话的 API**（`sessionPersistence` 只有
+    // create/open/stat/list，没有 delete）。文件删掉之后，宿主进程内存里
+    // 仍然留着这个会话，侧栏那一行**必须等 DSH 重启才会消失**
+    // —— 刷新、切会话都没用（实测过）。
+    //
+    // 所以这里做两件事：
+    //   ① 把标题改掉，让主人一眼看出哪几行是死的（否则来回测试会找不到内容）
+    //   ② 在返回值里带 `needRestart`，前端如实告知
     try {
-      const registry = ctx.get('workspaceRegistry');
-      if (registry) {
-        for (const w of registry.list()) {
-          const ids = Array.isArray(w.sessionIds) ? w.sessionIds.map(String) : [];
-          if (!ids.includes(sessionId)) continue;
-          if (typeof w.detachSession === 'function') {
-            await w.detachSession(sessionId);
-            result.detachedFrom = w.title;
-            log(`[session-reset] 已从「${w.title}」摘除 ${sessionId}`);
-          }
-          break;
-        }
+      // ctx.get('sessions') 与 ctx.sessions 在 Cordis 里等价，但写法都兼容一下
+      const sessions = ctx.get('sessions') ?? ctx.sessions;
+      const sess = typeof sessions?.get === 'function' ? sessions.get(sessionId) : undefined;
+      const tm = getTitles();
+      if (sess && tm) {
+        tm.setBase(sess, '🗑 已删除');
+        result.renamed = true;
+        log(`[session-reset] 已把 ${sessionId} 的标题改成「🗑 已删除」`);
       }
     } catch (e) {
-      log(`[session-reset] 从 workspace 摘除失败（不影响删文件）：${String(e?.message ?? e).slice(0, 120)}`);
+      log(`[session-reset] 改标题失败（不影响删数据）：${String(e?.message ?? e).slice(0, 120)}`);
     }
 
     // ④ 投影缓存（DSH 自己的缓存，留着会显示幽灵条目）
@@ -2211,7 +2216,8 @@ export function apply(ctx, rawConfig) {
         `，配置 ${result.configRemoved} 行，调试记录 ${result.callsRemoved} 行` +
         `${result.agentStopped ? '，已停 agent' : ''}）`,
     );
-    return { ok: true, ...result };
+    // needRestart: 数据已删，但侧栏那一行要 DSH 重启才消失（宿主没有删除 API）
+    return { ok: true, needRestart: true, ...result };
   };
 
   /** 从 agent 的 sessionId 反推运行态 key（state 是按 key 存的） */

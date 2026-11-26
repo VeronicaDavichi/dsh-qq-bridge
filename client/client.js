@@ -2977,13 +2977,16 @@ window.__ModuleLoader__.load({
               window.alert('删除失败：' + (j.error || '未知错误'));
               return;
             }
+            // ⚠️ 不 reload：DSH 没有删除会话的 API，那一行是宿主内存里的，
+            // 刷新不会让它消失（实测过，白刷）。
             window.alert(
-              '已删除。\n\n聊天记录：' + (j.filesRemoved ? '已删' : '没找到文件') +
-                '\n配置覆盖：' + (j.configRemoved || 0) + ' 行' +
-                '\n调试记录：' + (j.callsRemoved || 0) + ' 行',
+              '已删除这个会话的数据。\n\n' +
+                '聊天记录：' + (j.filesRemoved ? '已删' : '没找到文件') + '\n' +
+                '配置覆盖：' + (j.configRemoved || 0) + ' 行\n' +
+                '调试记录：' + (j.callsRemoved || 0) + ' 行\n\n' +
+                (j.renamed ? '标题已改成「🗑 已删除」，方便你分辨哪行是死的。\n\n' : '') +
+                '注意：侧栏那一行要重启 DSH 才会消失 —— DSH 没有删除会话的接口，插件只能删数据。',
             );
-            // 让列表刷新（DSH 自己的订阅会更新，但我们主动 reload 一下更稳）
-            window.location.reload();
           })
           .catch(function (e) {
             setBusy(false);
