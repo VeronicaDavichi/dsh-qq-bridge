@@ -41,22 +41,41 @@ export function makeTokenResolvers(ctx, account, log) {
     }
   };
 
-  /** 解析一个 CredentialRef；服务不可用/未配置时返回空串 */
+  /**
+   * 解析一个 CredentialRef。
+   *
+   * 解析顺序（与 DSH CredentialRef 的语义一致：**先 provider 存储，再回落环境变量**）：
+   *   ① `credentials.resolve(ref)` —— 正常路径
+   *   ② 服务没就绪 / 返回空 → 回落 `process.env[ref]`
+   *
+   * ⚠️ 2026-11-26 修的真 bug：原来**只**走 ①。
+   *    启动早期 `ctx.get('credentials')` 是 undefined，于是返回空串，
+   *    而 transport 拿到空串后**照样去连** —— SnowLuma 无 token 直接 1006 踢掉，
+   *    然后无限重连。表现就是「WS 一直握手失败」，但手工用同一个 token 却能连上。
+   *    服务端一直好好的，是插件自己把 token 弄丢了。
+   *
+   * 只记「从哪来的」，**绝不打印值**。
+   */
   const resolveRef = async (ref) => {
     if (!ref) return '';
     const svc = getSvc();
-    if (!svc) {
-      // 启动早期服务还没就绪是正常的（重连/重试会再来一次），所以这里不报 error
-      log(`[secret] credentials 服务还没就绪，${ref} 本次取不到（稍后重试）`);
-      return '';
+    if (svc) {
+      try {
+        const r = await svc.resolve(ref);
+        const v = String(r?.value ?? '');
+        if (v) return v;
+      } catch (e) {
+        log(`[secret] 解析 ${ref} 失败（继续试环境变量）：${e?.message ?? e}`);
+      }
     }
-    try {
-      const r = await svc.resolve(ref);
-      return String(r?.value ?? '');
-    } catch (e) {
-      log(`[secret] 解析 ${ref} 失败：${e?.message ?? e}`);
-      return '';
+    // 回落到环境变量：启动早期服务没就绪时的正常路径
+    const fromEnv = String(process.env?.[ref] ?? '').trim();
+    if (fromEnv) {
+      log(`[secret] ${ref} 取自环境变量（credentials 服务${svc ? '未配置该键' : '未就绪'}）`);
+      return fromEnv;
     }
+    log(`[secret] credentials 服务${svc ? '未配置' : '还没就绪'}，${ref} 本次取不到（稍后重试）`);
+    return '';
   };
 
   const getHttpToken = async () => {

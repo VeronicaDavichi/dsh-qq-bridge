@@ -152,7 +152,14 @@ export class SnowLumaTransport {
       if (this.opts.wsConfigured === false) {
         this.log('[transport] ⚠️ 没配 wsToken —— 握手大概率被拒（1006）。wsToken 在 wsServers[].accessToken 里，别和 httpToken 填混。');
       } else {
-        this.log('[transport] wsToken 暂时取不到（凭证服务可能未就绪），重连会重试');
+        // ⚠️ 2026-11-26 修：**配了却取不到时不要去连**。
+        // 原来照样 new WebSocket(不带 auth) → SnowLuma 直接 1006 踢掉 →
+        // 无限重连，日志里就是「WS 一直握手失败」。
+        // 但服务端其实是好的，等 token 能解析出来那一次就连上了。
+        // 所以这里直接跳过本轮，排一次重连（退避），不发无意义的握手。
+        this.log('[transport] wsToken 暂时取不到（凭证服务可能未就绪），**本轮不发起握手**，等重连重试');
+        this._scheduleReconnect();
+        return;
       }
     }
 

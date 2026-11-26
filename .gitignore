@@ -14,3 +14,6 @@ blob-report/
 
 # qqtest 运行日志（脱离式启动会写这里）
 logs/
+
+# 临时 token 文件（绝不入库）
+.token.txt
