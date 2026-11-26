@@ -301,6 +301,29 @@ export class SnowLumaTransport {
       return null;
     }
   }
+
+  /**
+   * 拿私聊对方的昵称（只为了给会话起标题）。
+   *
+   * ⚠️ **只取 nickname，其余一概不碰**。
+   * 实测 `get_stranger_info` 会返回手机号、邮箱、生日、城市、学校等一堆隐私字段 ——
+   * 这里显式地只挑昵称，既不返回给调用方，也不写进任何日志。
+   * 插件不需要知道这些，多拿一个字段就是多一份泄露面。
+   *
+   * @param {string|number} userId
+   * @returns {Promise<{qq: string, name: string} | null>}
+   */
+  async getStrangerInfo(userId) {
+    try {
+      const r = await this._call('get_stranger_info', { user_id: Number(userId) });
+      const d = r?.data ?? {};
+      // 备注优先：主人在 QQ 里给好友起的备注通常比原始昵称更有辨识度
+      const name = String(d.remark ?? '').trim() || String(d.nickname ?? '').trim();
+      return { qq: String(d.user_id ?? userId), name };
+    } catch {
+      return null;
+    }
+  }
 }
 
 /**

@@ -261,6 +261,51 @@ test.describe('002 会话配置视图', () => {
     await page.locator('[data-testid="btn-session-reset"]').click();
     await page.waitForTimeout(800);
   });
+  test('**调试详情有格式化开关**（原始 JSON 没法读）', async ({ page }) => {
+    // 2026-11-26 主人要求：payload 是一整行 JSON，不格式化没法看。
+    //
+    // ⚠️ 用**群会话**而不是「嘟嘟嘟」：调试记录是按 sessionId 存的，
+    // 真实记录在群会话下（嘟嘟嘟 没发过消息）。拿错会话这条会静默 skip，
+    // 那就等于没测。
+    const opened = await openSession(page, /苏维埃|914841492/);
+    test.skip(!opened, '侧边栏没有测试群会话');
+    const clicked = await openConfigView(page);
+    test.skip(!clicked, '没找到「QQ 配置」入口');
+
+    await page.locator('[data-testid="tab-debug"]').click();
+    await page.waitForTimeout(1500);
+
+    const rows = page.locator('[data-testid="llm-call-row"]');
+    const n = await rows.count();
+    test.skip(n === 0, '本会话还没有调试记录（先把 debugLevel 调高并发条消息）');
+
+    // 展开第一条
+    await rows.first().locator('div').first().click();
+    await page.waitForTimeout(1200);
+
+    const fmtBtn = page.locator('[data-testid="btn-debug-format"]');
+    await expect(fmtBtn).toBeVisible();
+    await expect(fmtBtn).toHaveText(/格式化/);
+
+    // 默认是格式化态：messages 带 data-formatted 标记，且内容是「N 条消息」而不是原始 JSON
+    const msgs = page.locator('[data-testid="llm-call-messages"]');
+    await expect(msgs).toHaveAttribute('data-formatted', 'true');
+    const text = await msgs.innerText();
+    expect(text, '格式化后不该还看到裸 JSON 的引号括号').not.toMatch(/^\[\{"role"/);
+
+    // 切到原始 → 应该看到原始 JSON（以 [{"role" 开头）
+    await fmtBtn.click();
+    await page.waitForTimeout(500);
+    await expect(fmtBtn).toHaveText(/原始/);
+    await expect(msgs).not.toHaveAttribute('data-formatted', 'true');
+    const rawText = await msgs.innerText();
+    expect(rawText, '原始态应该是裸 JSON').toMatch(/\[\{"role"|\[\{ "role"/);
+
+    // 切回格式化
+    await fmtBtn.click();
+    await page.waitForTimeout(500);
+    await expect(msgs).toHaveAttribute('data-formatted', 'true');
+  });
   test('字段带来源标注（继承自全局 / 本会话）', async ({ page }) => {    const opened = await openSession(page, /嘟嘟嘟/);
     test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
     const clicked = await openConfigView(page);

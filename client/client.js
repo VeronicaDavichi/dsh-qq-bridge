@@ -3488,10 +3488,57 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** 单条调试详情：工具调用 / system / messages / 返回 */
+    /** 试一下能不能解析 JSON（解析不了就返回 null，让调用方退回原文） */
+    function tryParseJson(text) {
+      const s = String(text ?? '').trim();
+      if (!s) return null;
+      // 只处理对象/数组：单个数字/字符串解析出来没意义，还会被误当结构化数据
+      if (s[0] !== '{' && s[0] !== '[') return null;
+      try {
+        return JSON.parse(s);
+      } catch {
+        return null;
+      }
+    }
+
+    /** 从 content（可能是字符串或 content block 数组）里抠出可读文本 */
+    function contentTextOf(c) {
+      if (typeof c === 'string') return c;
+      if (!Array.isArray(c)) return '';
+      return c
+        .map(function (b) {
+          if (!b || typeof b !== 'object') return '';
+          if (b.type === 'text') return String(b.text ?? '');
+          if (b.type === 'image') return '[图片]';
+          return b.type ? '[' + b.type + ']' : '';
+        })
+        .join('');
+    }
+
+    /**
+     * 单条调试详情：工具调用 / system / messages / 返回。
+     *
+     * **格式化开关**（2026-11-26 主人要求）：
+     * 原始 payload 是一整行 JSON，直接给人看完全没法读
+     * ——「万一人要看的话这个玩意儿不format没法看」。
+     *
+     * 所以默认开**格式化**：
+     *   - messages：解析成数组后按「[序号] 角色 / 正文」一条条排版，
+     *     content block 数组里的 text 抽出来，图片等非文本块显示成 [image]
+     *   - 工具参数：JSON 缩进两格
+     *   - system / 返回：本来就是纯文本，原样
+     *
+     * 同时保留「原始」按钮 —— 排查转义/换行这类问题时**必须**能看原始字符串，
+     * 格式化视图会吃掉 \n 之类的细节，只有原文才是事实。
+     */
     function SessionDebugDetail(props) {
       const call = props.call || {};
       const payload = call.payload || null;
+
+      const rawSt = react.useState(false);
+      const isRaw = rawSt[0];
+      const setIsRaw = rawSt[1];
+
       const box = {
         background: 'var(--dsw-alias-bg-layer-1)',
         border: '1px solid var(--dsw-alias-border-l3)',
@@ -3502,14 +3549,97 @@ window.__ModuleLoader__.load({
         lineHeight: '1.5',
         whiteSpace: 'pre-wrap',
         wordBreak: 'break-word',
-        maxHeight: '220px',
+        maxHeight: '260px',
         overflow: 'auto',
       };
       const label = { ...S.hint, fontSize: '10px', fontWeight: 600, marginTop: '2px' };
+      const roleColor = function (role) {
+        if (role === 'system') return 'var(--dsw-alias-state-warn-primary)';
+        if (role === 'assistant') return 'var(--dsw-alias-label-secondary)';
+        return 'var(--dsw-alias-label-primary)';
+      };
+
+      /** 把 messages 的原文渲染成「可读消息列表」；解析不了就退回原文 */
+      function renderMessages(text) {
+        if (isRaw) return h('div', { 'data-testid': 'llm-call-messages', style: box }, text);
+        const parsed = tryParseJson(text);
+        if (!Array.isArray(parsed)) {
+          // 不是 JSON 数组 —— debug 档存的是「[role] 正文」纯文本，本来就够读
+          return h('div', { 'data-testid': 'llm-call-messages', style: box }, text);
+        }
+        const shown = parsed.map(function (m, i) {
+          const role = String((m && m.role) || '?');
+          const body = contentTextOf(m && m.content);
+          return h(
+            'div',
+            { key: i, style: { marginBottom: '6px' } },
+            h(
+              'div',
+              { style: { display: 'flex', gap: '6px', alignItems: 'baseline' } },
+              h('span', { style: { fontWeight: 700, color: roleColor(role) } }, role),
+              h('span', { style: { ...S.hint, fontSize: '9px' } }, '#' + i),
+            ),
+            h(
+              'div',
+              { style: { whiteSpace: 'pre-wrap', paddingLeft: '10px', borderLeft: '2px solid var(--dsw-alias-border-l3)' } },
+              body || '（空）',
+            ),
+          );
+        });
+        return h(
+          'div',
+          { 'data-testid': 'llm-call-messages', 'data-formatted': 'true', style: box },
+          h('div', { style: { ...S.hint, fontSize: '9px', marginBottom: '4px' } }, parsed.length + ' 条消息'),
+          shown,
+        );
+      }
+
+      /** 工具参数：格式化时按 JSON 缩进 */
+      function renderToolArgs(args) {
+        const s = String(args ?? '');
+        if (isRaw) return s;
+        const parsed = tryParseJson(s);
+        if (parsed === null) return s; // 不是 JSON 就别乱动
+        try {
+          return JSON.stringify(parsed, null, 2);
+        } catch {
+          return s;
+        }
+      }
 
       return h(
         'div',
         { 'data-testid': 'llm-call-detail', style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+
+        // 格式化开关。默认格式化（给人看），可切回原始（给排查用）
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+          h(
+            'button',
+            {
+              type: 'button',
+              'data-testid': 'btn-debug-format',
+              'aria-pressed': isRaw ? 'true' : 'false',
+              title: isRaw ? '切回格式化（更好读）' : '看原始字符串（排查转义/换行时用这个）',
+              onClick: function () {
+                setIsRaw(!isRaw);
+              },
+              style: {
+                ...S.ghost,
+                padding: '1px 8px',
+                fontSize: '10px',
+                borderStyle: 'dashed',
+              },
+            },
+            isRaw ? '原始 JSON ✓' : '格式化 ✓',
+          ),
+          h(
+            'span',
+            { style: { ...S.hint, fontSize: '9px' } },
+            isRaw ? '当前是原文（\n 等转义可见）' : '当前是可读排版；排查转义问题请切到原始',
+          ),
+        ),
 
         h('div', { style: label }, '实际发生的工具调用'),
         call.toolCalls && call.toolCalls.length
@@ -3521,7 +3651,7 @@ window.__ModuleLoader__.load({
               },
               call.toolCalls
                 .map(function (t, i) {
-                  return (i ? '\n' : '') + '🔧 ' + t.name + '\n  ' + (t.args || '');
+                  return (i ? '\n' : '') + '🔧 ' + t.name + '\n  ' + renderToolArgs(t.args);
                 })
                 .join(''),
             )
@@ -3532,10 +3662,20 @@ window.__ModuleLoader__.load({
               'div',
               { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
               payload.systemPrompt
-                ? h('div', null, h('div', { style: label }, 'system'), h('div', { 'data-testid': 'llm-call-system', style: box }, payload.systemPrompt))
+                ? h(
+                    'div',
+                    null,
+                    h('div', { style: label }, 'system'),
+                    h('div', { 'data-testid': 'llm-call-system', style: box }, payload.systemPrompt),
+                  )
                 : null,
               payload.messages
-                ? h('div', null, h('div', { style: label }, 'messages（真实发给模型的）'), h('div', { 'data-testid': 'llm-call-messages', style: box }, payload.messages))
+                ? h(
+                    'div',
+                    null,
+                    h('div', { style: label }, 'messages（真实发给模型的）'),
+                    renderMessages(String(payload.messages)),
+                  )
                 : null,
               h(
                 'div',

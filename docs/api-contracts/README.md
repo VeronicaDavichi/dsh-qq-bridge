@@ -17,7 +17,7 @@ docs/api-contracts/
 ## 本项目的 HTTP 面
 
 > **2026-11-25 更新**：本文档原先写「只有两条只读状态路由」。
-> 007 与 002 陆续加了内部读写路由，现在一共 7 条 —— 原文已不符合事实。
+> 007 / 002 / Phase 7 陆续加了内部读写路由，现在一共 9 条 —— 原文已不符合事实。
 
 **仍然成立的部分**：插件不自建端口、不自管 token，全部挂在 DSH 自己的
 `webServer` 上，鉴权交给 DSH（见 [../standards/integration.md](../standards/integration.md)）。
@@ -36,6 +36,8 @@ docs/api-contracts/
 | GET/POST | `/qq-bridge/sticker` | 表情库 status / sync / retag / redesc | 读写 | 007 |
 | GET/POST | `/qq-bridge/restart` | 重建 SnowLuma 连接（不重启 DSH） | 有副作用 | 007 |
 | GET/POST | `/qq-bridge/session-config` | 会话级配置：读 effective / save / reset / schema | 读写 | **002** |
+| GET/POST | `/qq-bridge/llm-calls` | 调试记录：list / detail / clear | 读写 | **002 P7** |
+| GET/POST | `/qq-bridge/diag-workspace` | workspace 归属诊断（POST op=attach 可补挂） | 读 / 修复 | 2026-11-26 |
 
 ## 统一约定（007 起沿用）
 

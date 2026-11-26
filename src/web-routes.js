@@ -342,6 +342,31 @@ export function mountRoutes(webServer, deps) {
       },
     });
   }
+  // 只读诊断：workspace 注册表真实状态（排查「会话进了未分组」用）
+  if (typeof deps.diagWorkspaceAction === 'function') {
+    routes.push({
+      path: '/qq-bridge/diag-workspace',
+      handle: async (req) => {
+        const query = (() => {
+          try {
+            const u = new URL(String(req?.url ?? '/'), 'http://localhost');
+            const o = {};
+            for (const [k, v] of u.searchParams) o[k] = v;
+            return o;
+          } catch {
+            return {};
+          }
+        })();
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        if (method === 'GET' || method === 'HEAD') return deps.diagWorkspaceAction(query, {});
+        try {
+          return await deps.diagWorkspaceAction(query, await readJsonBody(req));
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
   for (const r of routes) {
     try {
       const dispose = webServer.register({

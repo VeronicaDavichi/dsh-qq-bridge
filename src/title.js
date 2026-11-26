@@ -101,3 +101,22 @@ export function groupTitle(groupName, groupId) {
   if (!id) return name;
   return `${name}（${id}）`;
 }
+
+/**
+ * 基础标题：私聊「昵称（QQ号）」。
+ *
+ * ⚠️ 2026-11-26 补：原来**只给群**设标题，私聊完全没有基础标题，
+ * 于是 DSH 自己的自动命名（按首条消息生成，如「继续接上之前的任务」）
+ * 就成了会话标题 —— 主人看到的是一堆看不懂的话题名，认不出是哪个 QQ 好友。
+ *
+ * 拿不到昵称时要**退化成 `QQ 123456`**，不能返回空串：
+ * 空串会让 `setBase` 直接 return，等于什么都没设，又退回自动命名。
+ */
+export function privateTitle(nickname, qq) {
+  const name = String(nickname ?? '').trim();
+  const id = String(qq ?? '').trim();
+  if (!name && !id) return '';
+  if (!name) return `QQ ${id}`;
+  if (!id) return name;
+  return `${name}（${id}）`;
+}

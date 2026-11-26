@@ -12,7 +12,7 @@ import { evaluateWake } from './src/wake.js';
 import { buildVisibleMessage, hasSystemHead, injectHiddenContext } from './src/hidden.js';
 import { sessionKeyOf, encodeSessionId, isAllowedFor } from './src/accounts.js';
 import { FaultReporter } from './src/faults.js';
-import { TitleManager, groupTitle } from './src/title.js';
+import { TitleManager, groupTitle, privateTitle } from './src/title.js';
 import { ensureAccountWorkspace } from './src/workspace.js';
 import { maybeCompact } from './src/compact.js';
 import { BridgeServer } from './src/server.js';
@@ -435,16 +435,31 @@ export function apply(ctx, rawConfig) {
       // 就是本轮回复本身，那时再取会「永远等于自己」。
       const ownBefore = ownTextsFrom(session.deriveMessages());
 
-      // 首次见到这个群 → 取群名 → 会话标题「群名（群号）」
+      // 首次见到这个会话 → 取名字 → 会话标题「名字（号码）」
+      //
+      // ⚠️ 2026-11-26 补私聊：原来只给群设标题，私聊没有基础标题，
+      // 于是被 DSH 的自动命名（按首条消息生成话题名）占坑，
+      // 主人看到的是「继续接上之前的任务」这种，根本认不出是哪个好友。
       const tm = getTitles();
-      if (tm && msg.scope === 'group' && !tm.base.has(String(session.id))) {
-        let name = groupNames.get(msg.targetId);
-        if (!name) {
-          const info = await transport.getGroupInfo(msg.targetId);
-          name = info?.name || '';
-          if (name) groupNames.set(msg.targetId, name);
+      if (tm && !tm.base.has(String(session.id))) {
+        if (msg.scope === 'group') {
+          let name = groupNames.get(msg.targetId);
+          if (!name) {
+            const info = await transport.getGroupInfo(msg.targetId);
+            name = info?.name || '';
+            if (name) groupNames.set(msg.targetId, name);
+          }
+          tm.setBase(session, groupTitle(name, msg.targetId));
+        } else {
+          // 私聊：优先用消息里免费带的 senderName，拿不到再问一次 API
+          // （问 API 只为昵称，不碰它的手机号/邮箱等其它字段）
+          let name = String(msg.senderName ?? '').trim();
+          if (!name) {
+            const info = await transport.getStrangerInfo(msg.targetId);
+            name = String(info?.name ?? '').trim();
+          }
+          tm.setBase(session, privateTitle(name, msg.targetId));
         }
-        tm.setBase(session, groupTitle(name, msg.targetId));
       }
 
       // 两层分工（2026-11-24 修正）：
@@ -550,6 +565,17 @@ export function apply(ctx, rawConfig) {
       if (endReason?.kind === 'error') {
         log(`[${key}] turn 出错：${endReason.error?.message ?? JSON.stringify(endReason.error)}`);
       }
+
+      // ⚠️ 2026-11-26：**必须等 turn 结束再挂 workspace**。
+      //
+      // 实测（`/qq-bridge/diag-workspace` 的 before/after 对比）：
+      // 紧跟在 `agents.create()` 之后调 `attachSession` 会**不报错但也不生效**
+      // —— 那时会话还没写进 sessionPersistence，attach 静默落空，
+      // 结果会话一直躺在侧栏「未分组」里。
+      // 等这一轮结束（会话头已落盘）再挂，一次就成。
+      //
+      // 用 `attachedOnce` 记住成功的，失败的下一条消息会再试，直到挂上。
+      void ensureAttached(bot, agent.id).catch(() => {});
 
       const reply = readLastAssistant(ctx, agent, log);
 
@@ -768,20 +794,62 @@ export function apply(ctx, rawConfig) {
     return { handled: false };
   }
 
+  /**
+   * 确保某个会话挂在它账号的 workspace 下（否则侧栏显示「未分组」）。
+   *
+   * ⚠️ 2026-11-26 的教训：**时机决定成败**。
+   * `attachSession` 在会话「还没写进 sessionPersistence」时调用，
+   * 会**不报错也不生效**（实测 before/after 完全一样）。所以只能在
+   * turn 结束之后调用 —— 那时会话头已经落盘了。
+   *
+   * 幂等且带重试：
+   *   - 已经包含在 `sessionIds` 里 → 记进 `attachedOnce`，以后不再查
+   *   - 不包含 → attach 一次；成功就记住，失败就等下一次消息再试
+   *
+   * @param {{account: object, transport: SnowLumaTransport}} bot
+   * @param {string} sessionId
+   * @returns {Promise<boolean>} 是否已确认挂上
+   */
+  const attachedOnce = new Set();
+  async function ensureAttached(bot, sessionId) {
+    const id = String(sessionId ?? '');
+    if (!id) return false;
+    if (attachedOnce.has(id)) return true;
+
+    const ws = await getAccountWorkspace(bot);
+    const w = ws?.workspace;
+    if (!w || typeof w.attachSession !== 'function') return false;
+
+    const idsOf = () => (Array.isArray(w.sessionIds) ? w.sessionIds.map(String) : []);
+    if (idsOf().includes(id)) {
+      attachedOnce.add(id);
+      return true;
+    }
+
+    try {
+      await w.attachSession(id);
+    } catch (e) {
+      log(`[workspace] attach ${id} 抛错（下条消息再试）：${String(e?.message ?? e).slice(0, 120)}`);
+      return false;
+    }
+
+    // attach 可能「不抛错也不生效」（时机不对时就是这样），所以必须复查
+    if (idsOf().includes(id)) {
+      attachedOnce.add(id);
+      log(`[workspace] 已把 ${id} 挂到 ${w.title}`);
+      return true;
+    }
+    log(`[workspace] attach ${id} 未生效（会话还没持久化？下条消息再试）`);
+    return false;
+  }
+
   async function getOrCreateAgent(bot, key) {
     const { account } = bot;
     const sessionId = encodeSessionId(key, account.sessionPrefix || 'qqb-');
     const live = ctx.agents.get(sessionId);
     if (live) {
-      // 活着的 agent 也补一次 attach —— 覆盖「workspace 后建」和「上次没 attach 成功」
-      const wsLive = await getAccountWorkspace(bot);
-      if (wsLive?.workspace && typeof wsLive.workspace.attachSession === 'function') {
-        try {
-          await wsLive.workspace.attachSession(live.id);
-        } catch {
-          /* 已经 attach 过会抛，忽略 */
-        }
-      }
+      // 活着的 agent 也确认一次 workspace 归属 —— 上次可能没挂上（见 ensureAttached）
+      void ensureAttached(bot, live.id).catch(() => {});
       return live;
     }
 
@@ -838,15 +906,16 @@ export function apply(ctx, rawConfig) {
     // 表现为 followup 的消息进 inbox 后马上 outcome:"canceled"，turn 永远不启动。
     ctx.effect(() => () => handle.dispose());
 
-    // workspace 的 sessionIds 不会因为 cwd 匹配就自动填充（实测为空），
-    // 必须显式 attach，会话才会出现在那个分组下而不是「未分组」。
-    if (ws?.workspace && typeof ws.workspace.attachSession === 'function') {
-      try {
-        await ws.workspace.attachSession(handle.agent.id);
-      } catch (e) {
-        log(`[${key}] attachSession 失败：${e?.message ?? e}`);
-      }
-    }
+    // ⚠️ 2026-11-26：**这里不再 attach**。
+    //
+    // 曾经在这里紧跟 `agents.create()` 调 `ws.workspace.attachSession()`，
+    // 用 `/qq-bridge/diag-workspace` 看到的事实是：
+    //   before = [session-49a5…, qqtest-…-g-914841492]
+    //   attach 之后 after 一模一样 —— **不报错，也没生效**
+    // 因为那一刻会话还没写进 sessionPersistence，attach 静默落空。
+    //
+    // 同一个会话等它持久化之后再 attach，一次就成（landed: true）。
+    // 所以统一挪到 turn 结束后（见 ensureAttached 的调用点）。
 
     return handle.agent;
   }
@@ -1919,6 +1988,67 @@ export function apply(ctx, rawConfig) {
 
 
 
+  /**
+   * 只读诊断：当前 workspace 注册表里的真实状态（GET /qq-bridge/diag-workspace）。
+   *
+   * 为什么需要它：2026-11-26 排查「会话进了未分组」时，
+   * 从外部完全看不到 `workspace.sessionIds` 里到底有什么 ——
+   * 只能靠猜 cwd、猜 attachSession。这个接口把事实直接摊开。
+   */
+  const diagWorkspaceAction = async (query, body) => {
+    const registry = ctx.get('workspaceRegistry');
+    if (!registry) return { ok: false, error: 'workspaceRegistry 未就绪' };
+
+    const op = String(body?.op ?? query?.op ?? 'list').trim();
+
+    // 补挂：把一个已经存在的会话重新挂到它 cwd 对应的 workspace。
+    // 排查用，也是「会话莫名进了未分组」的修复手段。
+    if (op === 'attach') {
+      const sessionId = String(body?.sessionId ?? query?.sessionId ?? '').trim();
+      const wsPath = String(body?.path ?? query?.path ?? '').trim();
+      if (!sessionId || !wsPath) return { ok: false, error: '需要 sessionId 和 path' };
+      try {
+        const ws = await registry.resolveByPath(wsPath);
+        if (!ws) return { ok: false, error: `没有 workspace 拥有这个路径：${wsPath}` };
+        const before = Array.isArray(ws.sessionIds) ? ws.sessionIds.map(String) : [];
+        await ws.attachSession(sessionId);
+        const after = Array.isArray(ws.sessionIds) ? ws.sessionIds.map(String) : [];
+        return {
+          ok: true,
+          workspace: { id: String(ws.id), title: ws.title, path: ws.path },
+          before,
+          after,
+          landed: after.includes(sessionId),
+        };
+      } catch (e) {
+        return { ok: false, error: `attach 失败：${String(e?.message ?? e).slice(0, 200)}` };
+      }
+    }
+
+    try {
+      const all = registry.list().map((w) => ({
+        id: String(w.id),
+        title: w.title,
+        path: w.path,
+        sessions: Array.isArray(w.sessionIds) ? w.sessionIds.map(String) : [],
+      }));
+      // 顺便报出每个账号「我们以为的目录」和「注册表里的真实路径」是否一致
+      const perAccount = [];
+      for (const [qq, ws] of workspaces) {
+        perAccount.push({
+          qq,
+          ourDir: ws?.dir ?? null,
+          wsTitle: ws?.title ?? null,
+          registryPath: ws?.workspace?.path ?? null,
+          samePath: ws?.dir && ws?.workspace?.path ? ws.dir === ws.workspace.path : null,
+        });
+      }
+      return { ok: true, workspaces: all, accounts: perAccount };
+    } catch (e) {
+      return { ok: false, error: `读取失败：${String(e?.message ?? e).slice(0, 160)}` };
+    }
+  };
+
   /** 统一入口：GET/POST /qq-bridge/llm-calls（002 Phase 7 调试栏） */
   const llmCallsAction = async (query, body) => {
     const op = String(body?.op ?? 'list').trim();
@@ -2104,6 +2234,7 @@ export function apply(ctx, rawConfig) {
         sessionConfigAction,
         // 调试记录（002 Phase 7）：list / detail / clear
         llmCallsAction,
+        diagWorkspaceAction,
         log,
       });
       return () => {

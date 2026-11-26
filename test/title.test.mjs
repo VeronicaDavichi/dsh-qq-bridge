@@ -1,7 +1,7 @@
 // 会话标题管理（001 机制 6 + 009）的单测。
 // 跑法：node test/title.test.mjs
 import assert from 'node:assert';
-import { TitleManager, groupTitle } from '../src/title.js';
+import { TitleManager, groupTitle, privateTitle } from '../src/title.js';
 
 let pass = 0;
 let fail = 0;
@@ -148,5 +148,41 @@ t('rename 抛错不影响状态', () => {
   assert.strictEqual(mgr.expected('s1'), '群A（1）', '状态仍应记录');
 });
 
+console.log('\n=== privateTitle（2026-11-26 补：私聊标题）===');
+
+t('正常：昵称（QQ号）', () => {
+  assert.strictEqual(privateTitle('Veronica Davichi', '505456846'), 'Veronica Davichi（505456846）');
+});
+
+t('**没昵称也要有标题**（退化成 QQ 号码，不能是空串）', () => {
+  // 空串会让 setBase 直接 return → 又退回 DSH 自动命名，
+  // 那就等于这个 bug 没修。
+  const got = privateTitle('', '505456846');
+  assert.strictEqual(got, 'QQ 505456846');
+  assert.ok(got.length > 0, '空标题 = 没修');
+});
+
+t('没 QQ 号就只用昵称', () => {
+  assert.strictEqual(privateTitle('Veronica', ''), 'Veronica');
+});
+
+t('都没有 → 空串（调用方 setBase 会跳过）', () => {
+  assert.strictEqual(privateTitle('', ''), '');
+  assert.strictEqual(privateTitle(null, undefined), '');
+});
+
+t('空格被裁掉', () => {
+  assert.strictEqual(privateTitle('  Veronica  ', ' 505456846 '), 'Veronica（505456846）');
+});
+
+t('括号用全角，与 groupTitle 一致', () => {
+  assert.ok(privateTitle('A', '1').includes('（'), '要全角括号');
+  assert.ok(groupTitle('A', '1').includes('（'), '两个函数格式要统一');
+});
+
+t('**私聊标题和群标题格式一致**（都是「名字（号）」）', () => {
+  assert.strictEqual(privateTitle('某人', '123'), '某人（123）');
+  assert.strictEqual(groupTitle('某群', '123'), '某群（123）');
+});
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);
