@@ -85,7 +85,7 @@ parent: '002'
 
 ## Phase 4：收口
 
-- [ ] **Task 4.1** 更新文档
+- [x] **Task 4.1** 更新文档
   - `docs/api-contracts/README.md` 补 `/health` 的 `faults` / `why` 字段
   - `specs/002-session-config-view/tasks.md` 的 Task 5.1 标记「已由 009 交付」
   - README 状态改 `complete` + 填 `completed:`
@@ -159,11 +159,34 @@ states 键: snowluma   ← 既有字段还在
 - E2E `fault-visibility` **6 passed / 0 skipped**
 - E2E `session-config` 保持绿（未改它）
 
-### 已知未做 / 说明
+### 会话名前缀的真机验证（已补上，2026-11-26 17:2x）
+
+**先说走过的弯路**：本来想靠「把 `llm.model` 改成不存在的名字」制造 llm 故障，
+结果两轮 turn 都**成功**了 —— 因为 preflight 会**强制** `hongwang / deepseek-flash`，
+配置里的 model 根本不生效。所以这个方法被自己的 preflight 化掉了。
+
+**换成能真触发的方式**：用另一个 SQLite 连接持有写锁（`BEGIN IMMEDIATE`），
+再调一次 `session-config save` → 必然 `SQLITE_BUSY` → 触发 db 故障路径。
+
+真机日志（原文）：
+```
+[session-config] 读写失败（db-busy，聊天不受影响）：配置库被别的操作锁住了，稍等…
+[fault] 数据库 故障：配置库被别的操作锁住了，稍等一下再试
+[title] qqtest-…-g-485490399 → ⚠️ 大肥鱼乐园（485490399）      ← AC1
+…
+（锁释放后读一次配置）
+[title] qqtest-…-g-485490399 → 大肥鱼乐园（485490399）          ← AC3
+```
+
+侧栏截图：`docs/shots/title-warn-prefix.png`（真的是 `⚠️ 大肥鱼乐园（485490399）`）。
+
+**这验证了 REQ-1 的 AC1 与 AC3**（加前缀 / 恢复去前缀），而且是 db 类型 ——
+说明多 kind 聚合在真实链路上也通，不只是单测里通过。
+
+### 仍然没做的（明确记录）
 
 - `memory` / `embedding` 故障**没有产生点**（004 与 001-5.x 才有），
   `markFaultDown` 的多 kind 聚合已由单测覆盖，真实挂接等那两个 Spec。
 - `preset` 故障只进告警区，**不进**会话名前缀（用户明确选了 db/llm/memory/embedding 四种）。
-- 会话名前缀的真机验证：本次环境 WS 一直握手失败（`wsToken` 取不到），
-  没能制造一次干净的 llm 故障，所以「标题真的变成 ⚠️」只有**单测**与**E2E 之外的逻辑验证**，
-  尚未在真实标题上看到。等连接恢复后需补一次（Task 3.2 的这一半）。
+- `llm` 类型的前缀没有单独真机触发（preflight 强制路由，无法从配置端制造失败）；
+  但 llm 与 db 走的是**同一条** `markSessionFaultDown` 路径，db 已验证。
