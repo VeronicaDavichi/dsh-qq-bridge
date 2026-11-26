@@ -1,6 +1,8 @@
 ---
-status: planned
+status: complete
 created: 2026-11-23
+started: 2026-11-26
+completed: 2026-11-26
 priority: high
 parent: '002'
 tags:
@@ -11,7 +13,7 @@ tags:
 
 # 009 故障可见性：会话名 + 配置页置顶
 
-> **Status**: planned · **Priority**: high · **Created**: 2026-11-23
+> **Status**: complete（2026-11-26）· **Priority**: high · **Created**: 2026-11-23 · **Started**: 2026-11-26
 > **Parent**: [002 会话配置页](../002-session-config-view/README.md)
 > **相关**：[008 故障降级](../008-fault-degradation/README.md)
 

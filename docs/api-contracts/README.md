@@ -28,7 +28,7 @@ docs/api-contracts/
 
 | Method | Path | 用途 | 读写 | 引入 |
 |---|---|---|---|---|
-| GET | `/qq-bridge/health` | 故障快照 + 配置预检 | 只读 | 001 |
+| GET | `/qq-bridge/health` | 故障快照 + **UI 用的 faults 数组** + **why 说明** + 配置预检 | 只读 | 001 / **009** |
 | GET | `/qq-bridge/status` | 账号连接状态 | 只读 | 001 |
 | GET | `/qq-bridge/config` | 配置表单字段 + 当前值 + revision + patch 路径 | 只读 | 007 |
 | POST | `/qq-bridge/config` | 保存配置（走 `settings.update`） | 读写 | 007 |
@@ -57,3 +57,16 @@ docs/api-contracts/
 自带固定端口 + token，**默认关闭**。
 
 详细契约见 [qq-bridge-status.md](./qq-bridge-status.md)。
+
+### `/qq-bridge/health` 的字段（009 起）
+
+| 字段 | 说明 |
+|---|---|
+| `states` | 各故障种类的原始状态（`status` / `detail` / `since`），**008 起的既有字段，未改动** |
+| `history` | 最近 10 条状态变化 |
+| `faults` | **009 新增**：只含 `status=down` 的故障数组，每项 `{kind,label,impact,since,detail,severity}`，按 `severity` 升序（db=1 → llm/preset=2 → embedding=3 → memory=4 → snowluma=0）。健康时为 `[]`（**不是缺字段**） |
+| `why` | **009 新增**：`[{topic, reason, evidence, fix}]`，回答「当前为什么没生效」，`evidence` 带具体判断值（如 `sticker.enabled=false`） |
+| `config` | 配置预检结果 |
+
+> 为什么 `faults` 不直接复用 `states`：`states` 含 ok 项且无序，
+> UI 每次都要自己过滤+排序，容易各家实现不一致。服务端给一份排好序的，UI 只渲染。

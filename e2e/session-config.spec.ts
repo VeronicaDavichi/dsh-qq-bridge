@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openFirstQqSession as openQqSession } from './qq-session';
 
 /**
  * 会话配置视图的 E2E（002 REQ-1 / REQ-2）。
@@ -104,7 +105,7 @@ test.describe('002 会话配置视图', () => {
   });
 
   test('QQ 会话里有「QQ 配置」视图入口', async ({ page }) => {
-    const opened = await openSession(page, /苏维埃|914841492/);
+    const opened = await openQqSession(page, BASE, TOKEN);
     test.skip(!opened, '侧边栏没有测试群会话 —— 先让机器人在 914841492 跑一轮');
 
     // 视图切换区应该出现「QQ 配置」
@@ -112,8 +113,8 @@ test.describe('002 会话配置视图', () => {
   });
 
   test('点进去渲染出配置栏（两栏 + 保存/恢复 + 来源标注）', async ({ page }) => {
-    const opened = await openSession(page, /苏维埃|914841492/);
-    test.skip(!opened, '侧边栏没有测试群会话');
+    const opened = await openQqSession(page, BASE, TOKEN);
+    test.skip(!opened, '侧边栏里没有任何 QQ 会话（先让机器人在群里收一条消息）');
 
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
@@ -135,8 +136,8 @@ test.describe('002 会话配置视图', () => {
   });
 
   test('两栏能切换：配置 ⇄ 调试', async ({ page }) => {
-    const opened = await openSession(page, /苏维埃|914841492/);
-    test.skip(!opened, '侧边栏没有测试群会话');
+    const opened = await openQqSession(page, BASE, TOKEN);
+    test.skip(!opened, '侧边栏里没有任何 QQ 会话（先让机器人在群里收一条消息）');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -165,8 +166,8 @@ test.describe('002 会话配置视图', () => {
     // ⚠️ 这条断言的意义：之前的 E2E 只检查「元素存在」（q('[data-testid=select-mode]')），
     // 空下拉框也能通过 —— 所以没抓住这个 bug。
     // **控件存在 ≠ 控件可用**，断言必须检查内容。
-    const opened = await openSession(page, /苏维埃|914841492/);
-    test.skip(!opened, '侧边栏没有测试群会话');
+    const opened = await openQqSession(page, BASE, TOKEN);
+    test.skip(!opened, '侧边栏里没有任何 QQ 会话（先让机器人在群里收一条消息）');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -197,8 +198,8 @@ test.describe('002 会话配置视图', () => {
     // 所以百分比要能点开打数字。
     //
     // 这条必须测，因为纯手测发现不了「下次改布局又把它挤没了」。
-    const opened = await openSession(page, /苏维埃|914841492/);
-    test.skip(!opened, '侧边栏没有测试群会话');
+    const opened = await openQqSession(page, BASE, TOKEN);
+    test.skip(!opened, '侧边栏里没有任何 QQ 会话（先让机器人在群里收一条消息）');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -267,8 +268,8 @@ test.describe('002 会话配置视图', () => {
     // ⚠️ 用**群会话**而不是「嘟嘟嘟」：调试记录是按 sessionId 存的，
     // 真实记录在群会话下（嘟嘟嘟 没发过消息）。拿错会话这条会静默 skip，
     // 那就等于没测。
-    const opened = await openSession(page, /苏维埃|914841492/);
-    test.skip(!opened, '侧边栏没有测试群会话');
+    const opened = await openQqSession(page, BASE, TOKEN);
+    test.skip(!opened, '侧边栏里没有任何 QQ 会话（先让机器人在群里收一条消息）');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -308,11 +309,11 @@ test.describe('002 会话配置视图', () => {
   });
   test('**QQ 会话右键菜单有「删除 QQ 会话」**，非 QQ 会话没有', async ({ page }) => {
     // 2026-11-26 主人要求：删会话要有按钮，不要再来回手动删文件。
-    const opened = await openSession(page, /苏维埃|914841492/);
-    test.skip(!opened, '侧边栏没有测试群会话');
+    const opened = await openQqSession(page, BASE, TOKEN);
+    test.skip(!opened, '侧边栏里没有任何 QQ 会话（先让机器人在群里收一条消息）');
 
     // ① QQ 会话：菜单里有这一项，位置在「归档会话」之前
-    await page.getByRole('treeitem', { name: /苏维埃|914841492/ }).first().click({ button: 'right' });
+    await page.locator('[role="treeitem"][aria-selected="true"]').first().click({ button: 'right' });
     await page.waitForTimeout(800);
     const del = page.locator('[data-testid="qq-delete-session"]');
     await expect(del).toBeVisible();
@@ -357,8 +358,8 @@ test.describe('002 会话配置视图', () => {
     expect(b2.ok).toBe(false);
     expect(b2.error).toContain('不是 QQ');
   });
-  test('字段带来源标注（继承自全局 / 本会话）', async ({ page }) => {    const opened = await openSession(page, /苏维埃|914841492/);
-    test.skip(!opened, '侧边栏没有测试群会话');
+  test('字段带来源标注（继承自全局 / 本会话）', async ({ page }) => {    const opened = await openQqSession(page, BASE, TOKEN);
+    test.skip(!opened, '侧边栏里没有任何 QQ 会话（先让机器人在群里收一条消息）');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -428,8 +429,8 @@ test.describe('002 会话配置视图', () => {
   });
 
   test('**没有「唤醒了但不说话」的开关**（负向，REQ-6）', async ({ page }) => {
-    const opened = await openSession(page, /苏维埃|914841492/);
-    test.skip(!opened, '侧边栏没有测试群会话');
+    const opened = await openQqSession(page, BASE, TOKEN);
+    test.skip(!opened, '侧边栏里没有任何 QQ 会话（先让机器人在群里收一条消息）');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -441,8 +442,8 @@ test.describe('002 会话配置视图', () => {
   });
 
   test('**改 probability → 保存 → 重载后值还在**，再「恢复继承」回落', async ({ page, request }) => {
-    const opened = await openSession(page, /苏维埃|914841492/);
-    test.skip(!opened, '侧边栏没有测试群会话');
+    const opened = await openQqSession(page, BASE, TOKEN);
+    test.skip(!opened, '侧边栏里没有任何 QQ 会话（先让机器人在群里收一条消息）');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -468,16 +469,12 @@ test.describe('002 会话配置视图', () => {
         await page.waitForTimeout(800);
       }
     }
-    const again = page.getByRole('treeitem', { name: /苏维埃|914841492/ });
-    if ((await again.count()) > 0) {
-      await again.first().click();
-      await page.waitForTimeout(1200);
-      await page.locator('button', { hasText: 'QQ 配置' }).first().click();
-      await page.waitForTimeout(1500);
-      await expect(page.locator('[data-testid="slider-probability"]')).toHaveValue('0.5');
-      // 来源要标成「本会话」
-      await expect(page.locator('[data-testid="session-config-source-probability"]')).toContainText('本会话');
-    }
+    // ② 重载页面后重新进会话：用共用 helper，避免写死会话名
+    const againOpened = await openQqSession(page, BASE, TOKEN);
+    expect(againOpened, '重载后找不到 QQ 会话').toBe(true);
+    await expect(page.locator('[data-testid="slider-probability"]')).toHaveValue('0.5');
+    // 来源要标成「本会话」
+    await expect(page.locator('[data-testid="session-config-source-probability"]')).toContainText('本会话');
 
     // ③ 恢复继承 → 值回落 + 来源变回继承
     await page.locator('[data-testid="btn-session-reset"]').click();

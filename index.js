@@ -11,7 +11,7 @@ import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake } from './src/wake.js';
 import { buildVisibleMessage, hasSystemHead, injectHiddenContext } from './src/hidden.js';
 import { sessionKeyOf, encodeSessionId, isAllowedFor } from './src/accounts.js';
-import { FaultReporter } from './src/faults.js';
+import { FaultReporter, faultsForUi } from './src/faults.js';
 import { TitleManager, groupTitle, privateTitle } from './src/title.js';
 import { ensureAccountWorkspace } from './src/workspace.js';
 import { maybeCompact } from './src/compact.js';
@@ -183,6 +183,206 @@ export function apply(ctx, rawConfig) {
 
   /** 群名缓存：避免每次都调 get_group_info */
   const groupNames = new Map();
+
+  /**
+   * 009：`/qq-bridge/health` 的统一返回体。
+   *
+   * 在 008 的 `snapshot()` 之上加两块给人和 UI 看的东西：
+   *   `faults` ← 只含 down 的故障，带 label/impact/since/detail/severity，按严重度排序
+   *   `why`    ← 「当前为什么没生效」的人话（REQ-8）
+   *
+   * ⚠️ `states` / `history` / `config` **保持原样**：002 的 E2E 和既有排查习惯都在用，
+   * 不能因为加字段把它们改名或删掉。
+   */
+  const healthPayload = () => {
+    let snap = { states: {}, history: [] };
+    try {
+      snap = faults.snapshot();
+    } catch {
+      /* 快照挂了也要能返回结构 */
+    }
+    let why = [];
+    try {
+      why = whyNotEffective();
+    } catch (e) {
+      why = [{ topic: 'why', reason: `生成说明时出错：${String(e?.message ?? e).slice(0, 120)}` }];
+    }
+    return { ...snap, faults: faultsForUi(snap), why, config: pre };
+  };
+
+  /**
+   * 009 / REQ-8：把「当前为什么没生效」逐条说清，**带判断依据的具体值**。
+   *
+   * 反面教材（改之前）：一句 `[quick] 该账号没有可用表情分类（库为空 / 分类下没图 / 表情系统关闭）`
+   * 把三种修法完全不同的原因混在一起 —— 排查时只能自己去翻配置猜。
+   *
+   * 这里只读现成的 config / 缓存，不做任何写操作；读不到就少说一条，不抛。
+   */
+  const whyNotEffective = () => {
+    const out = [];
+
+    // ① 表情系统：三种原因分开列（开关 / 库空 / 未分类）
+    const st = config.sticker ?? {};
+    if (!st.enabled) {
+      out.push({
+        topic: 'sticker',
+        reason: '表情总开关关闭，所以不会自动发表情',
+        evidence: 'sticker.enabled=false',
+        fix: '去配置页把「响应 → 表情」打开',
+      });
+    } else {
+      try {
+        // 这里只能同步拿缓存里的统计；没同步过就不妄下结论
+        const accs = bots.map((b) => String(b.account.qq));
+        out.push({
+          topic: 'sticker',
+          reason: '表情总开关已开；具体为什么没发看 quick 日志里的分类数',
+          evidence: `sticker.enabled=true, accounts=${accs.length}`,
+          fix: '若仍不发，去表情页点「同步表情」或「重建分类」',
+        });
+      } catch {
+        /* 忽略 */
+      }
+    }
+
+    // ② 工具：开了就是白名单，没开就是零工具
+    //    ⚠️ 这里只报**真实存在的字段**（tools.enabled / tools.allow）。
+    //    2026-11-26 我一开始写了个 `config.persona.enabled` —— 那个组压根不存在
+    //    （人设是走 systemPrompt 服务注入的，没有开关），等于在 why 里撒谎。
+    //    REQ-8 要求「带判断依据的具体值」，编出来的依据比不写更糟。
+    try {
+      const t = config.tools ?? {};
+      if (!t.enabled) {
+        out.push({
+          topic: 'tools',
+          reason: '工具全关（零工具），模型无法调用任何工具',
+          evidence: 'tools.enabled=false',
+          fix: '若希望它能查资料/读写文件，去配置页打开工具并填白名单',
+        });
+      } else {
+        const allow = Array.isArray(t.allow) ? t.allow : [];
+        out.push({
+          topic: 'tools',
+          reason: allow.length ? `工具已开，白名单 ${allow.length} 项` : '工具已开但白名单为空 ⇒ 实际还是零工具',
+          evidence: `tools.enabled=true, allow.length=${allow.length}`,
+          fix: allow.length ? '无需处理' : '去配置页把要用的工具名加进白名单',
+        });
+      }
+    } catch {
+      /* 忽略 */
+    }
+
+    // ③ 快问快答：关掉不会错，但会多花 token
+    try {
+      if (config.quick && config.quick.enabled === false) {
+        out.push({
+          topic: 'quick',
+          reason: '快问快答关闭，每条消息都走完整 LLM turn（更慢更贵，但回复质量更高）',
+          evidence: 'quick.enabled=false',
+          fix: '若想省 token，去配置页打开快问快答',
+        });
+      }
+    } catch {
+      /* 忽略 */
+    }
+
+    // ③ LLM 路由：没指定 provider/model 时会走 DSH 默认，可能与预期不同
+    if (!config.llm?.provider) {
+      out.push({
+        topic: 'llm',
+        reason: '没有显式指定 provider，会用 preflight 里的强制路由',
+        evidence: `llm.provider=${JSON.stringify(config.llm?.provider ?? null)}`,
+        fix: '通常无需改；想固定就走配置页选 provider/model',
+      });
+    }
+
+    // ④ 当前有故障时，直接说「所以什么功能不可用」
+    try {
+      for (const f of faultsForUi(faults.snapshot())) {
+        if (f.kind === 'snowluma') continue; // 已经全断了，没必要再解释
+        out.push({
+          topic: `fault:${f.kind}`,
+          reason: f.impact,
+          evidence: `${f.label} down：${f.detail || '无详情'}`,
+          fix: '看 /qq-bridge/health 的 history，或重启连接后重试',
+        });
+      }
+    } catch {
+      /* 忽略 */
+    }
+
+    return out;
+  };
+
+  /**
+   * 009：给某个会话记上一种故障 ⇒ 标题加 `⚠️`（按种类聚合，集合清空才去掉）。
+   *
+   * 为什么要走 `TitleManager.markFaultDown` 而不是直接 `setWarn(true)`：
+   * 一个会话可能同时有 llm + db 两种故障，各自直接 setWarn 的话，
+   * 「llm 恢复」会把「db 还挂着」的 ⚠️ 一起去掉 —— 假恢复。
+   *
+   * @param {object} session
+   * @param {string} kind  db / llm / memory / embedding
+   */
+  const markSessionFaultDown = (session, kind) => {
+    try {
+      getTitles()?.markFaultDown(session, kind);
+    } catch (e) {
+      log(`[fault] 标记会话故障失败（不影响主流程）：${e?.message ?? e}`);
+    }
+  };
+
+  /** 009：某种故障恢复（集合清空才真的去掉 ⚠️） */
+  const markSessionFaultUp = (session, kind) => {
+    try {
+      getTitles()?.markFaultUp(session, kind);
+    } catch (e) {
+      log(`[fault] 清除会话故障失败（不影响主流程）：${e?.message ?? e}`);
+    }
+  };
+
+  /**
+   * 009：按 sessionId 标记（HTTP 路由里只有 id，没有 session 对象）。
+   * 拿不到 session 就静默跳过 —— 标题装饰是锦上添花，不能因为它让接口报错。
+   */
+  const markSessionFaultById = (sessionId, kind) => {
+    try {
+      const sid = String(sessionId ?? '').trim();
+      if (!sid) return;
+      const sessions = ctx.get('sessions') ?? ctx.sessions;
+      const sess = typeof sessions?.get === 'function' ? sessions.get(sid) : undefined;
+      if (sess) markSessionFaultDown(sess, kind);
+    } catch {
+      /* 忽略 */
+    }
+  };
+
+  /**
+   * 009：db 读写成功 ⇒ 认为 db 恢复。
+   *
+   * 注意这里 `faults.recover('db')` 是**进程级**的（db 就一个），
+   * 但会话名的 ⚠️ 是**会话级**的 —— 所以两个都要做：
+   * 全局恢复让 `/health` 的告警区消失，会话级恢复让那个群的 `⚠️` 去掉。
+   */
+  const dbOk = (sessionId) => {
+    try {
+      faults.recover('db');
+    } catch {
+      /* 忽略 */
+    }
+    clearSessionFaultById(sessionId, 'db');
+  };
+  const clearSessionFaultById = (sessionId, kind) => {
+    try {
+      const sid = String(sessionId ?? '').trim();
+      if (!sid) return;
+      const sessions = ctx.get('sessions') ?? ctx.sessions;
+      const sess = typeof sessions?.get === 'function' ? sessions.get(sid) : undefined;
+      if (sess) markSessionFaultUp(sess, kind);
+    } catch {
+      /* 忽略 */
+    }
+  };
 
   /**
    * 每个会话的「自上次触发以来的新消息」队列（001 的增量设计）。
@@ -634,7 +834,8 @@ export function apply(ctx, rawConfig) {
       }
       st.lastSpokeAt = Date.now();
       faults.recover('llm'); // 能发出回复 ⇒ LLM 通路正常
-      getTitles()?.setWarn(session, false);
+      // 009：只摘掉 llm 这一种；这个会话如果还有 db/memory 故障，⚠️ 要留着
+      markSessionFaultUp(session, 'llm');
       log(
         `[${key}] 已回复 ${parts.length} 条 / ${parts.reduce((n, p) => n + p.length, 0)} 字` +
           `${usedFallback ? '（兜底）' : ''}`,
@@ -668,7 +869,7 @@ export function apply(ctx, rawConfig) {
         // 第三个参数把原始错误交出去，faults 内部会算人话三件套（007 REQ-4）
         faults.report('llm', `${key}: ${detail}`, e);
         // 009：会话名加 ⚠️ 前缀（主人扫一眼就能发现这个群出问题）
-        if (session) getTitles()?.setWarn(session, true);
+        if (session) markSessionFaultDown(session, 'llm');
       }
     } finally {
       st.busy = false;
@@ -1554,6 +1755,8 @@ export function apply(ctx, rawConfig) {
         const mig = migrate(row.patch, row.schemaVersion);
         const merged = effective(cleanPatch, null, globalForSession(config));
         const overridden = Object.keys(cleanPatch);
+        // 009：读成功 ⇒ db 恢复（否则 ⚠️ 会一直挂着）
+        dbOk(sessionId);
         return {
           ok: true,
           isQq: true,
@@ -1584,6 +1787,7 @@ export function apply(ctx, rawConfig) {
         //    如果这里不预热，用户刚把 debugLevel 从 off 改成 trace，
         //    下一条消息仍按 off 处理 —— 表现为「设了 trace 却一条记录都没有」。
         void effectiveFor(sessionId).catch(() => {});
+        dbOk(sessionId); // 009：写成功 ⇒ db 恢复
         log(
           `[session-config] ${sessionId} 已保存（revision ${r.revision}）` +
             (r.deletions.length ? `，恢复继承 ${r.deletions.length} 项` : '') +
@@ -1605,6 +1809,7 @@ export function apply(ctx, rawConfig) {
         // 恢复继承后 debugLevel 回落到全局（可能从 trace 变回 off）—— 同样要预热
         debugLevelCache.delete(sessionId);
         void effectiveFor(sessionId).catch(() => {});
+        dbOk(sessionId); // 009：reset 也是 db 操作成功
         log(`[session-config] ${sessionId} 已恢复继承（${r.deleted ? '删除记录' : '本来就没有'}）`);
         return { ok: true, deleted: r.deleted };
       }
@@ -1620,6 +1825,9 @@ export function apply(ctx, rawConfig) {
       const { humanizeDbError } = await import('./src/session-config-db.js');
       const h = humanizeDbError(e);
       log(`[session-config] 读写失败（${h.code}，聊天不受影响）：${h.message}`);
+      // 009：db 故障要能被看见 —— 全局上报（/health 的 faults）+ 这个会话加 ⚠️
+      faults.report('db', h.message, e);
+      markSessionFaultById(sessionId, 'db');
       return {
         ok: false,
         code: h.code,
@@ -2289,6 +2497,9 @@ export function apply(ctx, rawConfig) {
         currentLevel: normLevel((await effectiveFor(sessionId)).values?.debugLevel),
       };
     } catch (e) {
+      // 009：调试记录也是插件 SQLite，读挂了同样算 db 故障
+      faults.report('db', String(e?.message ?? e).slice(0, 160), e);
+      markSessionFaultById(sessionId, 'db');
       return {
         ok: false,
         error: `调试记录读取失败：${String(e?.message ?? e).slice(0, 160)}`,
@@ -2409,7 +2620,7 @@ export function apply(ctx, rawConfig) {
       const disposers = mountRoutes(scoped.webServer, {
         // 健康快照 = 故障视图 + 配置预检（REQ-3：降级信息要能被看到，
         // 但绝不发进 QQ 群 —— 这里是 HTTP 只读路由，群里看不到）
-        health: () => ({ ...faults.snapshot(), config: pre }),
+        health: () => healthPayload(),
         status: statusProvider,
         readConfig,
         writeConfig,
@@ -2454,7 +2665,7 @@ export function apply(ctx, rawConfig) {
       log,
     });
     bridgeServer.setProviders({
-      health: () => ({ ...faults.snapshot(), config: pre }),
+      health: () => healthPayload(),
       status: statusProvider,
     });
     ctx.effect(() => {

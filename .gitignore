@@ -11,3 +11,6 @@ blob-report/
 # 临时的 commit message 文件（先 add 后删会漏进仓库）
 .commitmsg.txt
 .*.mjs
+
+# qqtest 运行日志（脱离式启动会写这里）
+logs/

@@ -15,17 +15,71 @@ import { humanize } from './errors.js';
 /**
  * 故障种类注册表。
  * notify=false 的不打扰人，只在日志里留痕。
+ *
+ * `severity`（009 新增）：数字越小越严重，UI 按它升序排列。
+ *   0 = snowluma（特殊：QQ 全断，此时群根本收不到消息，**不参与**会话名前缀）
+ *   1 = db（表情与会话配置全废）
+ *   2 = llm（回不了话） / preset（能回话但人设跑偏）
+ *   3 = embedding（表情不自动发）
+ *   4 = memory（没记忆，聊天照常）
  */
 const KINDS = {
-  snowluma: { label: 'SnowLuma 连接', impact: 'QQ 完全不可用，所有消息无法收发', notify: false },
-  llm: { label: 'LLM 调用', impact: '暂时无法回复消息', notify: true },
-  memory: { label: '记忆服务', impact: '没有记忆，但聊天不受影响', notify: false },
-  db: { label: '数据库', impact: '表情与会话配置失效，文字聊天正常', notify: true },
-  embedding: { label: '向量服务', impact: '表情不再自动发送', notify: true },
+  snowluma: {
+    label: 'SnowLuma 连接',
+    impact: 'QQ 完全不可用，所有消息无法收发',
+    notify: false,
+    severity: 0,
+  },
+  db: {
+    label: '数据库',
+    impact: '表情与会话配置失效，文字聊天正常',
+    notify: true,
+    severity: 1,
+  },
+  llm: { label: 'LLM 调用', impact: '暂时无法回复消息', notify: true, severity: 2 },
   // 2026-11-24 加：preset 激活失败 ⇒ 模型用的是 DSH 默认编程助手人设，
   // 群里会一本正经地讲 markdown。属于「不报错但明显不对」的静默故障，必须能被看见。
-  preset: { label: '人设 preset', impact: '模型用 DSH 默认编程助手人设，说话完全不像群友', notify: true },
+  preset: {
+    label: '人设 preset',
+    impact: '模型用 DSH 默认编程助手人设，说话完全不像群友',
+    notify: true,
+    severity: 2,
+  },
+  embedding: { label: '向量服务', impact: '表情不再自动发送', notify: true, severity: 3 },
+  memory: { label: '记忆服务', impact: '没有记忆，但聊天不受影响', notify: false, severity: 4 },
 };
+
+/**
+ * 009：把 `snapshot()` 变成「给 UI 直接吃」的故障数组。
+ *
+ * **纯函数**，不碰运行态 —— 这样 UI 的形状可以脱离 DSH 单测。
+ *
+ * 规则（对应 requirements REQ-3）：
+ *   - 只留 `status === 'down'`（ok 的不出现，正常时得到空数组）
+ *   - 带上 label / impact / since / detail / severity
+ *   - 按 severity 升序；同 severity 按 kind 字典序（保证顺序稳定，避免 UI 抖动）
+ *
+ * @param {{states?: Record<string, {status?: string, detail?: string, since?: number}>}} snapshot
+ * @returns {Array<{kind: string, label: string, impact: string, since: number, detail: string, severity: number}>}
+ */
+export function faultsForUi(snapshot) {
+  const states = snapshot?.states ?? {};
+  const out = [];
+  for (const [kind, st] of Object.entries(states)) {
+    if (!st || st.status !== 'down') continue;
+    const spec = KINDS[kind] ?? { label: kind, impact: '', severity: 99 };
+    out.push({
+      kind,
+      label: String(spec.label ?? kind),
+      impact: String(spec.impact ?? ''),
+      since: Number(st.since ?? 0),
+      detail: String(st.detail ?? ''),
+      severity: Number(spec.severity ?? 99),
+    });
+  }
+  out.sort((a, b) => a.severity - b.severity || String(a.kind).localeCompare(String(b.kind)));
+  return out;
+}
 
 export class FaultReporter {
   /**

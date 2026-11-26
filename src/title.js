@@ -26,6 +26,20 @@ export class TitleManager {
     this.base = new Map();
     /** @type {Map<string, {warn: boolean, lastAt: number}>} */
     this.state = new Map();
+    /**
+     * 009：会话 → 当前生效的故障种类集合。
+     *
+     * 为什么要聚合而不是直接 setWarn(true)：
+     *   一个会话可能同时有 llm + db 两种故障。如果各自直接调 setWarn，
+     *   「llm 恢复了」就会把「db 还挂着」的 ⚠️ 也去掉 —— 那是假恢复。
+     *   所以这里记着**每一种**故障，只有集合**彻底清空**才去掉前缀。
+     *
+     * @type {Map<string, Set<string>>}
+     */
+    this.faultKinds = new Map();
+
+    /** @type {Map<string, ReturnType<typeof setTimeout>>} 待触发的尾沿改名 */
+    this._pending = new Map();
   }
 
   _stateOf(sessionId) {
@@ -62,6 +76,58 @@ export class TitleManager {
     this._apply(session, warn, false);
   }
 
+  /**
+   * 009：某个会话又出现了一种故障。
+   *
+   * **只在集合从空变非空时**才动标题 —— 已有的 `⚠️` 不用重复加，
+   * 也顺手满足了「同一状态 5s 内只改一次」的节流（改名走 `_apply(force=false)`）。
+   *
+   * @param {object} session
+   * @param {string} kind  故障种类（llm / db / memory / embedding …）
+   * @returns {number} 当前该会话生效的故障种类数
+   */
+  markFaultDown(session, kind) {
+    const id = String(session.id);
+    const k = String(kind ?? '').trim() || 'unknown';
+    let set = this.faultKinds.get(id);
+    if (!set) {
+      set = new Set();
+      this.faultKinds.set(id, set);
+    }
+    const wasEmpty = set.size === 0;
+    set.add(k);
+    if (wasEmpty) this.setWarn(session, true);
+    return set.size;
+  }
+
+  /**
+   * 009：某个会话的某种故障恢复了。
+   *
+   * **只有集合彻底清空**才去掉 `⚠️` —— 否则「llm 好了但 db 还坏着」会假恢复。
+   *
+   * @param {object} session
+   * @param {string} kind
+   * @returns {number} 剩余故障种类数
+   */
+  markFaultUp(session, kind) {
+    const id = String(session.id);
+    const set = this.faultKinds.get(id);
+    if (!set) return 0;
+    set.delete(String(kind ?? '').trim() || 'unknown');
+    if (set.size === 0) {
+      this.faultKinds.delete(id);
+      this.setWarn(session, false);
+      return 0;
+    }
+    return set.size;
+  }
+
+  /** 读某会话当前挂着哪些故障种类（给测试和排查用） */
+  faultKindsOf(sessionId) {
+    const set = this.faultKinds.get(String(sessionId ?? ''));
+    return set ? [...set] : [];
+  }
+
   _apply(session, warn, force) {
     const id = String(session.id);
     const base = this.base.get(id);
@@ -71,6 +137,12 @@ export class TitleManager {
     const now = Date.now();
     if (!force && now - st.lastAt < this.throttleMs) {
       this.log(`[title] ${id} 改名被节流（${this.throttleMs}ms 内只改一次）`);
+      // ⚠️ 2026-11-26 修：原来节流后**什么都不做** —— 如果故障恰好发生在
+      //    setBase 之后的 5 秒内，这个 ⚠️ 就永远上不了标题（状态记着 warn=true，
+      //    标题却没改，除非之后又发生一次状态变化）。
+      //    现在补一次「尾沿改名」：窗口一到，按**当前真实状态**再改一次。
+      //    这样既保住节流（连续抖动最多 2 次改名），又不会丢告警。
+      this._scheduleTrailing(session, id);
       return;
     }
 
@@ -82,6 +154,25 @@ export class TitleManager {
     } catch (e) {
       this.log(`[title] ${id} 改名失败：${e?.message ?? e}`);
     }
+  }
+
+  /**
+   * 排一次「尾沿改名」：节流窗口结束后，按那时的真实状态改一次。
+   *
+   * 同一个会话只排一个，避免抖动时堆一堆定时器。
+   * `unref` 掉是为了不让一个待触发的定时器拖住进程退出。
+   */
+  _scheduleTrailing(session, id) {
+    if (this._pending.has(id)) return;
+    const st = this._stateOf(id);
+    const wait = Math.max(0, this.throttleMs - (Date.now() - st.lastAt));
+    const timer = setTimeout(() => {
+      this._pending.delete(id);
+      // 用**当前**状态重新取一次，而不是闭包里的旧值 —— 抖动时以最后一次为准
+      this._apply(session, this._stateOf(id).warn, true);
+    }, wait);
+    if (typeof timer.unref === 'function') timer.unref();
+    this._pending.set(id, timer);
   }
 
   /** 读当前应该显示的标题（给测试用） */

@@ -3095,6 +3095,28 @@ window.__ModuleLoader__.load({
           });
       };
 
+      // 009：顶部告警区用的故障列表（只含 down、已按严重度排序）
+      const faultState = react.useState([]);
+      const faultList = faultState[0];
+      const setFaultList = faultState[1];
+
+      /**
+       * 拉 /qq-bridge/health 里的 faults。
+       * 拉失败就当作「没故障」—— 告警区是锦上添花，不能因为它让整页报错。
+       */
+      const loadFaults = function () {
+        fetch('/qq-bridge/health', { headers: { accept: 'application/json' } })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (j) {
+            if (j && Array.isArray(j.faults)) setFaultList(j.faults);
+          })
+          .catch(function () {
+            /* 忽略：拉不到就不显示告警 */
+          });
+      };
+
       // 单字段恢复继承：提交 null 表示「删掉这个字段的会话覆盖」
       const inheritField = function (key) {
         setDraft(function (d) {
@@ -3142,6 +3164,8 @@ window.__ModuleLoader__.load({
       // 只跟 sessionId：同一次会话内切 tab 不该重新拉
       // 字段定义只拉一次（与会话无关）；值每次会话变都重拉
       react.useEffect(loadSchema, []);
+      // 009：故障按会话感知，所以跟 sessionId 重拉
+      react.useEffect(loadFaults, [sessionId]);
       // 只跟 sessionId：同一次会话内切 tab 不该重新拉
       react.useEffect(load, [sessionId]);
 
@@ -3283,6 +3307,10 @@ window.__ModuleLoader__.load({
             sessionId,
           ),
         ),
+
+        // 009：顶部告警区。没有故障时 FaultBanner 自己返回 null，
+        //      所以 DOM 里一点都不留（REQ-4 AC2）
+        h(FaultBanner, { faults: faultList }),
 
         data.readOnly
           ? h(
@@ -3436,6 +3464,190 @@ window.__ModuleLoader__.load({
           : null,
       );
     }
+
+    /**
+     * 故障数据结构 → 人话时长（009 REQ-5）。
+     *
+     * 不引 moment/dayjs：就三档（刚刚 / N 秒前 / N 分钟前 / N 小时前），
+     * 自己算比装依赖省事，而且**纯函数好单测**。
+     */
+    function humanDuration(ms) {
+      const n = Number(ms);
+      if (!Number.isFinite(n) || n < 0) return '刚刚';
+      const sec = Math.floor(n / 1000);
+      if (sec < 10) return '刚刚';
+      if (sec < 60) return sec + ' 秒前';
+      const min = Math.floor(sec / 60);
+      if (min < 60) return min + ' 分钟前';
+      const hr = Math.floor(min / 60);
+      if (hr < 24) return hr + ' 小时前';
+      return Math.floor(hr / 24) + ' 天前';
+    }
+
+    /**
+     * 009 REQ-6：多条故障折叠。
+     *
+     * **纯函数**：1~3 条全显示；>3 条只显示前 3 条 + 「还有 N 条」。
+     * 抽出来是为了能脱离 UI 单测折叠逻辑（而不是靠截图看）。
+     *
+     * @param {Array} faults 已按严重度排好的数组
+     * @param {boolean} expanded 是否已展开
+     * @returns {{show: Array, more: number}}
+     */
+    function collapseFaults(faults, expanded) {
+      const list = Array.isArray(faults) ? faults : [];
+      if (expanded || list.length <= 3) return { show: list, more: 0 };
+      return { show: list.slice(0, 3), more: list.length - 3 };
+    }
+
+    /**
+     * 配置页顶部告警区（009 REQ-4/5/6）。
+     *
+     * 规则（每条都对应 requirements 的一条 AC）：
+     *   - **没有故障 ⇒ 返回 null，DOM 里一点都不留**（AC2：不是空占位）
+     *   - 每条显示 标签（时长前） + 影响 + 详情（AC3）
+     *   - 颜色只用 --dsw-alias-* token（AC4）
+     *   - 每 30 秒刷新一次时长（REQ-5 AC1），卸载时清 timer
+     *   - >3 条折叠（REQ-6）
+     *   - 非 QQ 会话由父组件保证不渲染（AC5）
+     */
+    function FaultBanner(props) {
+      const faults = Array.isArray(props.faults) ? props.faults : [];
+      const testid = 'fault-banner';
+
+      // 只为了触发重渲染，让「3 分钟前」自己走字
+      const tickState = react.useState(0);
+      const setTick = tickState[1];
+      react.useEffect(
+        function () {
+          if (faults.length === 0) return undefined;
+          const t = setInterval(function () {
+            setTick(function (n) {
+              return n + 1;
+            });
+          }, 30000);
+          return function () {
+            clearInterval(t);
+          };
+        },
+        [faults.length],
+      );
+
+      const expandedState = react.useState(false);
+      const expanded = expandedState[0];
+      const setExpanded = expandedState[1];
+
+      const detailState = react.useState({}); // kind → bool（展开详情）
+      const detailOpen = detailState[0];
+      const setDetailOpen = detailState[1];
+
+      if (faults.length === 0) return null; // ← AC2：整块不存在
+
+      const { show, more } = collapseFaults(faults, expanded);
+      const now = Date.now();
+
+      return h(
+        'div',
+        {
+          'data-testid': testid,
+          'data-count': String(faults.length),
+          style: {
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            padding: '10px 12px',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-state-warn-primary)',
+            background: 'var(--dsw-alias-bg-layer-1)',
+          },
+        },
+        show.map(function (f) {
+          const isOpen = !!detailOpen[f.kind];
+          return h(
+            'div',
+            { key: f.kind, 'data-testid': testid + '-item-' + f.kind, style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' } },
+              h(
+                'span',
+                { style: { fontSize: '13px', fontWeight: 600, color: 'var(--dsw-alias-state-warn-primary)' } },
+                '⚠️ ' + f.label + '（' + humanDuration(now - Number(f.since || now)) + '）',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': testid + '-detail-' + f.kind,
+                  style: {
+                    padding: 0,
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--dsw-alias-label-tertiary)',
+                    font: 'inherit',
+                    fontSize: '11px',
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                  },
+                  onClick: function () {
+                    setDetailOpen(function (m) {
+                      const next = {};
+                      for (const k of Object.keys(m)) next[k] = m[k];
+                      next[f.kind] = !m[f.kind];
+                      return next;
+                    });
+                  },
+                },
+                isOpen ? '收起详情' : '查看详情',
+              ),
+            ),
+            h('div', { style: { ...S.hint, fontSize: '11px' } }, '影响：' + (f.impact || '未知')),
+            isOpen
+              ? h(
+                  'div',
+                  {
+                    'data-testid': testid + '-history-' + f.kind,
+                    style: {
+                      ...S.hint,
+                      fontSize: '11px',
+                      fontFamily: 'ui-monospace, monospace',
+                      whiteSpace: 'pre-wrap',
+                      padding: '4px 6px',
+                      borderLeft: '2px solid var(--dsw-alias-border-l3)',
+                    },
+                  },
+                  '详情：' + (f.detail || '（无）'),
+                )
+              : null,
+          );
+        }),
+        more > 0
+          ? h(
+              'button',
+              {
+                type: 'button',
+                'data-testid': testid + '-more',
+                style: {
+                  padding: 0,
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--dsw-alias-label-tertiary)',
+                  font: 'inherit',
+                  fontSize: '11px',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  textAlign: 'left',
+                },
+                onClick: function () {
+                  setExpanded(true);
+                },
+              },
+              '还有 ' + more + ' 条',
+            )
+          : null,
+      );
+    }
+
 
     /**
      * 调试栏（002 Task 7.4）。
