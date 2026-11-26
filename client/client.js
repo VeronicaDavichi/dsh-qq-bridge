@@ -219,6 +219,16 @@ window.__ModuleLoader__.load({
           style: { width: '15px', height: '15px', cursor: 'pointer' },
         });
       } else if (field.type === 'enum') {
+        // ⚠️ 2026-11-26 修：这里原来只读 `field.options`，而会话配置页传的是
+        // `choices`（与下面 'select' 分支一致的字段名）——
+        // 结果下拉框里**一个 option 都没有**，渲染成一个空白框，
+        // 主人截图说「这个下拉框爆了」就是这个。
+        //
+        // 两个名字都认（`options` 是老写法，`choices` 是 select 分支用的）。
+        // 与 'select' 分支的区别：enum **不加**「留空」选项 ——
+        // 会话配置的枚举是必选项（mode 只有 diving/active），
+        // 留空会得到一个非法值，保存时还得靠 sanitize 兜，不如从UI上就不给。
+        const enumOpts = field.choices ?? field.options ?? [];
         control = h(
           'select',
           {
@@ -235,9 +245,10 @@ window.__ModuleLoader__.load({
               font: 'inherit',
               fontSize: '12px',
               minWidth: '160px',
+              maxWidth: '100%',
             },
           },
-          (field.options ?? []).map((o) =>
+          enumOpts.map((o) =>
             h('option', { key: String(o.value), value: String(o.value) }, o.label),
           ),
         );

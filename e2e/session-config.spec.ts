@@ -143,10 +143,12 @@ test.describe('002 会话配置视图', () => {
     // 默认在配置栏
     await expect(page.locator('[data-testid="session-config-group-概率"]')).toBeVisible();
 
-    // 切到调试栏
+    // 切到调试栏（Phase 7 之后这里是真面板，不再是占位符）
     await page.locator('[data-testid="tab-debug"]').click();
-    await page.waitForTimeout(400);
-    await expect(page.locator('[data-testid="session-config-debug-placeholder"]')).toBeVisible();
+    await page.waitForTimeout(1200);
+    await expect(page.locator('[data-testid="session-debug"]')).toBeVisible();
+    // 级别提示必须存在 —— off 时要明确告诉用户「不会记录」
+    await expect(page.locator('[data-testid="session-debug-levelhint"]')).toBeVisible();
     await expect(page.locator('[data-testid="session-config-group-概率"]')).toHaveCount(0);
 
     // 切回配置栏
@@ -155,8 +157,42 @@ test.describe('002 会话配置视图', () => {
     await expect(page.locator('[data-testid="session-config-group-概率"]')).toBeVisible();
   });
 
-  test('字段带来源标注（继承自全局 / 本会话）', async ({ page }) => {
+  test('**每个控件都真的可用**（枚举下拉必须有选项）', async ({ page }) => {
+    // 2026-11-26 主人截图：「这个下拉框爆了」。
+    // 根因是 enum 分支只读 field.options，而会话配置传的是 choices ——
+    // 下拉框里一个 option 都没有，渲染成空白框。
+    //
+    // ⚠️ 这条断言的意义：之前的 E2E 只检查「元素存在」（q('[data-testid=select-mode]')），
+    // 空下拉框也能通过 —— 所以没抓住这个 bug。
+    // **控件存在 ≠ 控件可用**，断言必须检查内容。
     const opened = await openSession(page, /嘟嘟嘟/);
+    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
+    const clicked = await openConfigView(page);
+    test.skip(!clicked, '没找到「QQ 配置」入口');
+
+    // ① mode 下拉：必须有选项，且值在当前选项里
+    const mode = page.locator('[data-testid="select-mode"]');
+    await expect(mode).toBeVisible();
+    const optCount = await mode.locator('option').count();
+    expect(optCount, 'mode 下拉一个选项都没有 —— 又踩回 field.options / field.choices 那个坑了').toBeGreaterThan(0);
+    const modeVal = await mode.inputValue();
+    const optValues = await mode.locator('option').evaluateAll((els) =>
+      els.map((e) => (e as HTMLOptionElement).value),
+    );
+    expect(optValues, `mode 的当前值「${modeVal}」不在选项里`).toContain(modeVal);
+
+    // ② 所有 select 都不许是空的（防以后又加一个枚举字段踩同样的坑）
+    const empties = await page.evaluate(() => {
+      const bad: string[] = [];
+      document.querySelectorAll('[data-testid^="select-"]').forEach((el) => {
+        const sel = el as HTMLSelectElement;
+        if (sel.options.length === 0) bad.push(el.getAttribute('data-testid') || '?');
+      });
+      return bad;
+    });
+    expect(empties, `这些下拉框是空的：${empties.join(', ')}`).toEqual([]);
+  });
+  test('字段带来源标注（继承自全局 / 本会话）', async ({ page }) => {    const opened = await openSession(page, /嘟嘟嘟/);
     test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
