@@ -811,6 +811,15 @@ export function apply(ctx, rawConfig) {
    * @returns {Promise<boolean>} 是否已确认挂上
    */
   const attachedOnce = new Set();
+
+  /**
+   * 会话 id → AgentHandle。
+   *
+   * 「删除会话」时必须先 dispose 掉活着的 agent，否则文件删了、
+   * agent 还持着写句柄，下一条消息会写进一个已经不存在的位置。
+   */
+  const agentHandles = new Map();
+
   async function ensureAttached(bot, sessionId) {
     const id = String(sessionId ?? '');
     if (!id) return false;
@@ -905,6 +914,9 @@ export function apply(ctx, rawConfig) {
     // 写成 `ctx.effect(() => handle.dispose())` 会在创建后立刻 dispose ——
     // 表现为 followup 的消息进 inbox 后马上 outcome:"canceled"，turn 永远不启动。
     ctx.effect(() => () => handle.dispose());
+    // 记下来：会话重置时要能主动停掉这个 agent，
+    // 否则文件删了、活着的 agent 还拿着写句柄，下一条消息会写到虚空里。
+    agentHandles.set(String(sessionId), handle);
 
     // ⚠️ 2026-11-26：**这里不再 attach**。
     //
@@ -989,6 +1001,9 @@ export function apply(ctx, rawConfig) {
       dryRun: !!b.account.dryRun,
       // 只暴露「凭证从哪来」，绝不含真值
       tokenMode: b.secrets?.mode ?? 'unknown',
+      // 会话 id 前缀：客户端靠它判断「某个会话是不是本插件管的」，
+      // 决定要不要在右键菜单里显示「删除 QQ 会话」。
+      sessionPrefix: String(b.account.sessionPrefix ?? '').trim() || 'qqb-',
       preset: registeredPresets.has(accountPresetId(b.account.qq))
         ? accountPresetId(b.account.qq)
         : String(config.llm?.agentPreset ?? '').trim() || null,
@@ -2049,6 +2064,177 @@ export function apply(ctx, rawConfig) {
     }
   };
 
+  /**
+   * 删除一个 QQ 会话（彻底重置，让下一条消息从零开始）。
+   *
+   * ⚠️ 为什么不直接用「归档会话」：DSH 的归档会进「durable archive set」，
+   * 而那个集合正是 `agent/pre-step` 的闸门 —— 归档后这个会话**再也唤不醒**，
+   * 对 QQ 桥来说等于把那个群/好友永久静音。所以要真删。
+   *
+   * ⚠️ 为什么不只删我们自己的表：主人要的是「侧栏里这个会话没了、下次从零开始」，
+   * 光清 `session_config` 不动 DSH 会话，聊天记录还在，等于没重置。
+   *
+   * 安全边界（三道）：
+   *   ① 只处理本插件的会话（`isQqSessionSync`）——别人的会话一律不碰
+   *   ② 必须显式 `confirm: true`，防止误点
+   *   ③ 删除路径必须**来自** `sessionPersistence.stat().location`（不是自己拼），
+   *      并且路径里必须包含该 sessionId，否则拒绝 —— 防「算错路径删掉别的会话」
+   */
+  const sessionResetAction = async (query, body) => {
+    const sessionId = String(body?.sessionId ?? query?.sessionId ?? '').trim();
+    if (!sessionId) return { ok: false, error: '没指定会话（sessionId 缺失）' };
+    if (!isQqSessionSync(sessionId)) {
+      return { ok: false, error: '这看起来不是 QQ 桥的会话，本插件不会删别的会话' };
+    }
+    if (body?.confirm !== true) {
+      return { ok: false, error: '需要 confirm:true 才执行（会物理删除会话记录）', needConfirm: true };
+    }
+
+    const result = { agentStopped: false, path: null, filesRemoved: false, configRemoved: 0, callsRemoved: 0, cacheRemoved: false };
+
+    // ① 先停掉活着的 agent（按 id 找我们自己的 handle）
+    const handle = agentHandles.get(sessionId);
+    if (handle && typeof handle.dispose === 'function') {
+      try {
+        await handle.dispose();
+        result.agentStopped = true;
+      } catch (e) {
+        log(`[session-reset] dispose ${sessionId} 失败（继续删文件）：${String(e?.message ?? e).slice(0, 120)}`);
+      }
+    }
+    agentHandles.delete(sessionId);
+    attachedOnce.delete(sessionId);
+    sessionConfigCache.delete(sessionId);
+    debugLevelCache.delete(sessionId);
+    state.delete(sessionIdKeyOfAgent(sessionId));
+
+    // ② 问 DSH「这个会话在磁盘哪儿」——绝不自拼路径
+    let locPath = null;
+    try {
+      const sp = ctx.get('sessionPersistence');
+      if (sp && typeof sp.stat === 'function') {
+        const snap = await sp.stat(sessionId);
+        locPath = snap?.location?.path ? String(snap.location.path) : null;
+      }
+    } catch (e) {
+      log(`[session-reset] stat ${sessionId} 失败：${String(e?.message ?? e).slice(0, 120)}`);
+    }
+
+    if (locPath) {
+      result.path = locPath;
+      // ③ 安全校验：路径里必须含 sessionId
+      if (!locPath.includes(sessionId)) {
+        return { ok: false, error: `拒删：解析出的路径不含会话 id（${locPath}）`, ...result };
+      }
+      try {
+        const fs = await import('node:fs');
+        const pathMod = await import('node:path');
+        // ⚠️ 2026-11-26 踩过：`location.path` 指向的是**文件**
+        // （`<sessionId>/session.v4.jsonl.zstd`），只删这个文件会留下一个空目录，
+        // 侧栏里那个会话看起来「还在」。所以文件删完要把同名的父目录一起收掉。
+        fs.rmSync(locPath, { recursive: true, force: true });
+        const parent = pathMod.dirname(locPath);
+        if (pathMod.basename(parent) === sessionId && fs.existsSync(parent)) {
+          const left = fs.readdirSync(parent);
+          if (left.length === 0) {
+            fs.rmdirSync(parent);
+            log(`[session-reset] 顺带删掉空目录 ${parent}`);
+          } else {
+            log(`[session-reset] 目录里还有 ${left.length} 个文件，保留（${left.slice(0, 3).join(', ')}）`);
+          }
+        }
+        result.filesRemoved = !fs.existsSync(locPath) && !fs.existsSync(parent);
+      } catch (e) {
+        return { ok: false, error: `删文件失败：${String(e?.message ?? e).slice(0, 160)}`, ...result };
+      }
+    }
+
+    // ⑤ 从 workspace 摘掉（否则分组里一直挂着一条已删的会话）
+    try {
+      const registry = ctx.get('workspaceRegistry');
+      if (registry) {
+        for (const w of registry.list()) {
+          const ids = Array.isArray(w.sessionIds) ? w.sessionIds.map(String) : [];
+          if (!ids.includes(sessionId)) continue;
+          if (typeof w.detachSession === 'function') {
+            await w.detachSession(sessionId);
+            result.detachedFrom = w.title;
+            log(`[session-reset] 已从「${w.title}」摘除 ${sessionId}`);
+          }
+          break;
+        }
+      }
+    } catch (e) {
+      log(`[session-reset] 从 workspace 摘除失败（不影响删文件）：${String(e?.message ?? e).slice(0, 120)}`);
+    }
+
+    // ④ 投影缓存（DSH 自己的缓存，留着会显示幽灵条目）
+    try {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const os = await import('node:os');
+      const cacheFile = path.join(
+        os.homedir(),
+        '.dsh',
+        'storages',
+        'session_projcache',
+        'sessions',
+        `${sessionId}.json`,
+      );
+      if (fs.existsSync(cacheFile)) {
+        fs.rmSync(cacheFile, { force: true });
+        result.cacheRemoved = true;
+      }
+    } catch (e) {
+      log(`[session-reset] 清投影缓存失败（不影响）：${String(e?.message ?? e).slice(0, 120)}`);
+    }
+
+    // ⑤ 清我们自己的表
+    try {
+      const db = await getDebugDb();
+      const ids = db.prepare('SELECT id FROM llm_call WHERE session_id = ?').all(sessionId).map((r) => Number(r.id));
+      for (const id of ids) {
+        try {
+          db.prepare('DELETE FROM llm_call_payload WHERE call_id = ?').run(id);
+        } catch {
+          /* 没有 payload 行 */
+        }
+      }
+      result.callsRemoved = Number(db.prepare('DELETE FROM llm_call WHERE session_id = ?').run(sessionId).changes ?? 0);
+      result.configRemoved = Number(db.prepare('DELETE FROM session_config WHERE session_id = ?').run(sessionId).changes ?? 0);
+    } catch (e) {
+      log(`[session-reset] 清插件表失败：${String(e?.message ?? e).slice(0, 120)}`);
+    }
+
+    log(
+      `[session-reset] 已删除会话 ${sessionId}（文件=${result.filesRemoved ? '是' : '否'}` +
+        `，配置 ${result.configRemoved} 行，调试记录 ${result.callsRemoved} 行` +
+        `${result.agentStopped ? '，已停 agent' : ''}）`,
+    );
+    return { ok: true, ...result };
+  };
+
+  /** 从 agent 的 sessionId 反推运行态 key（state 是按 key 存的） */
+  function sessionIdKeyOfAgent(sessionId) {
+    for (const [k] of state) {
+      // state 的 key 形如 `2751722562:group:914841492`，对应 id 由 encodeSessionId 生成
+      if (stateKeyMatchesId(k, sessionId)) return k;
+    }
+    return sessionId;
+  }
+
+  /** state 的 key（account:scope:id）编码后是否等于 sessionId */
+  function stateKeyMatchesId(key, sessionId) {
+    try {
+      const parts = String(key).split(':');
+      if (parts.length < 3) return false;
+      const [, , id] = parts;
+      return String(sessionId).endsWith(`-${id}`);
+    } catch {
+      return false;
+    }
+  }
+
   /** 统一入口：GET/POST /qq-bridge/llm-calls（002 Phase 7 调试栏） */
   const llmCallsAction = async (query, body) => {
     const op = String(body?.op ?? 'list').trim();
@@ -2235,6 +2421,7 @@ export function apply(ctx, rawConfig) {
         // 调试记录（002 Phase 7）：list / detail / clear
         llmCallsAction,
         diagWorkspaceAction,
+        sessionResetAction,
         log,
       });
       return () => {

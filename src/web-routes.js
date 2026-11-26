@@ -367,6 +367,31 @@ export function mountRoutes(webServer, deps) {
       },
     });
   }
+  // 删除 QQ 会话（彻底重置）。POST only，必须带 confirm:true。
+  if (typeof deps.sessionResetAction === 'function') {
+    routes.push({
+      path: '/qq-bridge/session-reset',
+      handle: async (req) => {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        if (method !== 'POST') return { ok: false, error: '只支持 POST' };
+        const query = (() => {
+          try {
+            const u = new URL(String(req?.url ?? '/'), 'http://localhost');
+            const o = {};
+            for (const [k, v] of u.searchParams) o[k] = v;
+            return o;
+          } catch {
+            return {};
+          }
+        })();
+        try {
+          return await deps.sessionResetAction(query, await readJsonBody(req));
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
   for (const r of routes) {
     try {
       const dispose = webServer.register({

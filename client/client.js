@@ -35,6 +35,8 @@ window.__ModuleLoader__.load({
 
     /** 会话视图切换区（002）：list slot，scope=session，一次只渲染一个 */
     const CONVERSATION_VIEW_SLOT = 'conversation.view';
+  /** 会话右键菜单的外部条目位置（owner 契约：sessionId + displayTitle + useMenuOpenState） */
+  const SESSION_MENU_SLOT = 'sidebar.workspaces.session.menu.item';
 
     /** 与 package.json 的 name 完全一致 —— 这个槽位用包名做 key */
     const PACKAGE = '@local/dsh-qq-bridge';
@@ -2805,6 +2807,10 @@ window.__ModuleLoader__.load({
 
       // ② 侧边栏底部（工作区列表下面、登录用户名上面）
       //    owner 只给一个 `wide`（是否宽栏），所以组件要能只渲染图标。
+      //
+      // 顺便把会话前缀表预拉一次（菜单项靠它判断会话归属）。
+      // 火忘掉不管：拉不到就用默认前缀，不影响启动。
+      ensureQqPrefixes();
       safeRegister(SIDEBAR_FOOTER_SLOT, () =>
         ctx.slots.inject(SIDEBAR_FOOTER_SLOT, () =>
           ctx.slots.register(
@@ -2857,7 +2863,163 @@ window.__ModuleLoader__.load({
           ),
         ),
       );
+
+      // ④ 会话右键菜单：删除 QQ 会话（2026-11-26 主人要求）
+      //
+      // owner 契约（DSH 自带 README 的原文示例）：
+      //   ctx.slots.register({ name, id, order }, ({ sessionId, displayTitle, useMenuOpenState }) => ...)
+      // 组件自己渲染 role="menuitem" 按钮，并用 useMenuOpenState 关菜单。
+      //
+      // **只在 QQ 会话上显示** —— 我们只管自己的会话，
+      // 别人（编程会话）的右键菜单里冒出一个「删除」会吓死人。
+      safeRegister(SESSION_MENU_SLOT, () =>
+        ctx.slots.inject(SESSION_MENU_SLOT, () =>
+          ctx.slots.register(
+            {
+              name: SESSION_MENU_SLOT,
+              id: 'qq-bridge-delete-session',
+              // 内置动作（置顶/重命名/分叉/复制/归档）渲染在我们之后，
+              // order 只影响我们这些外部条目之间的顺序。
+              order: 90,
+              label: function () {
+                return '删除 QQ 会话';
+              },
+            },
+            QQSessionDeleteMenuItem,
+          ),
+        ),
+      );
+
     }
+
+    /** QQ 会话 id 前缀（从 /qq-bridge/status 拿到，用来判断会话归属） */
+    let qqSessionPrefixes = null;
+
+    /** 拉一次前缀表并缓存；失败就用默认的两个，宁可多显示也不误判成别人 */
+    function ensureQqPrefixes() {
+      if (qqSessionPrefixes) return;
+      fetch('/qq-bridge/status', { headers: { accept: 'application/json' } })
+        .then(function (r) {
+          return r.json();
+        })
+        .then(function (j) {
+          const set = new Set(['qqb-', 'qqtest-']);
+          for (const a of j.accounts || []) {
+            const pre = String(a.sessionPrefix || '').trim();
+            if (pre) set.add(pre);
+          }
+          qqSessionPrefixes = Array.from(set);
+        })
+        .catch(function () {
+          qqSessionPrefixes = ['qqb-', 'qqtest-'];
+        });
+    }
+
+    function isQqSessionId(sessionId) {
+      const id = String(sessionId || '');
+      if (!id || !qqSessionPrefixes) return false;
+      return qqSessionPrefixes.some(function (pre) {
+        return id.startsWith(pre);
+      });
+    }
+
+    /**
+     * 会话右键菜单里的「删除 QQ 会话」。
+     *
+     * **只删本插件管的东西**：这个会话的聊天记录、它的 QQ 配置覆盖、调试记录。
+     * 不动工作区、不动别的会话、不动账号配置。
+     *
+     * ⚠️ 为什么不做成「归档」：DSH 的归档会把这个会话加进 durable archive set，
+     * 而那个集合正是唤醒闸门 —— 归档后这个群/好友**再也唤不醒**，等于永久静音。
+     * 所以这里走物理删除，让下一条 QQ 消息从零建一个新会话。
+     */
+    function QQSessionDeleteMenuItem(props) {
+      const sessionId = String(props.sessionId || '');
+      const displayTitle = String(props.displayTitle || '');
+
+      // owner 通过 props 注入的 hook：返回 [open, setOpen]
+      const useMenuOpenState = props.useMenuOpenState;
+      const menuState = typeof useMenuOpenState === 'function' ? useMenuOpenState() : null;
+      const setMenuOpen = menuState && typeof menuState[1] === 'function' ? menuState[1] : function () {};
+
+      const st = react.useState(false);
+      const busy = st[0];
+      const setBusy = st[1];
+
+      // 不是 QQ 会话就什么都不渲染（菜单里不出现这一行）
+      if (!isQqSessionId(sessionId)) return null;
+
+      const onClick = function () {
+        setMenuOpen(false);
+        if (busy) return;
+        const ok = window.confirm(
+          '删除 QQ 会话「' + (displayTitle || sessionId) + '」？\n\n' +
+            '会物理删除：\n' +
+            '  · 这个会话的聊天记录\n' +
+            '  · 它的会话级配置覆盖\n' +
+            '  · 它的调试记录\n\n' +
+            '不会动：工作区、别的会话、账号配置。\n\n' +
+            '下一条 QQ 消息会从零建一个新会话。',
+        );
+        if (!ok) return;
+        setBusy(true);
+        fetch('/qq-bridge/session-reset', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ sessionId: sessionId, confirm: true }),
+        })
+          .then(function (r) {
+            return r.json();
+          })
+          .then(function (j) {
+            setBusy(false);
+            if (!j.ok) {
+              window.alert('删除失败：' + (j.error || '未知错误'));
+              return;
+            }
+            window.alert(
+              '已删除。\n\n聊天记录：' + (j.filesRemoved ? '已删' : '没找到文件') +
+                '\n配置覆盖：' + (j.configRemoved || 0) + ' 行' +
+                '\n调试记录：' + (j.callsRemoved || 0) + ' 行',
+            );
+            // 让列表刷新（DSH 自己的订阅会更新，但我们主动 reload 一下更稳）
+            window.location.reload();
+          })
+          .catch(function (e) {
+            setBusy(false);
+            window.alert('删除失败：' + String((e && e.message) || e));
+          });
+      };
+
+      return h(
+        'button',
+        {
+          type: 'button',
+          role: 'menuitem',
+          'data-testid': 'qq-delete-session',
+          disabled: busy,
+          title: '只删这个 QQ 会话的记录与配置，不动工作区',
+          onClick: onClick,
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            width: '100%',
+            padding: '6px 10px',
+            border: 'none',
+            background: 'transparent',
+            color: 'var(--dsw-alias-state-error-primary)',
+            font: 'inherit',
+            fontSize: '13px',
+            textAlign: 'left',
+            cursor: busy ? 'default' : 'pointer',
+            opacity: busy ? 0.6 : 1,
+          },
+        },
+        '🗑 ' + (busy ? '删除中…' : '删除 QQ 会话'),
+      );
+    }
+
 
     /**
      * 会话级配置视图（002 Task 3.1）。

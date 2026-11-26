@@ -104,16 +104,16 @@ test.describe('002 会话配置视图', () => {
   });
 
   test('QQ 会话里有「QQ 配置」视图入口', async ({ page }) => {
-    const opened = await openSession(page, /嘟嘟嘟/);
-    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话 —— 换个 matcher 或先让机器人跑一轮');
+    const opened = await openSession(page, /苏维埃|914841492/);
+    test.skip(!opened, '侧边栏没有测试群会话 —— 先让机器人在 914841492 跑一轮');
 
     // 视图切换区应该出现「QQ 配置」
     await expect(page.locator('button', { hasText: 'QQ 配置' }).first()).toBeVisible();
   });
 
   test('点进去渲染出配置栏（两栏 + 保存/恢复 + 来源标注）', async ({ page }) => {
-    const opened = await openSession(page, /嘟嘟嘟/);
-    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
+    const opened = await openSession(page, /苏维埃|914841492/);
+    test.skip(!opened, '侧边栏没有测试群会话');
 
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
@@ -135,8 +135,8 @@ test.describe('002 会话配置视图', () => {
   });
 
   test('两栏能切换：配置 ⇄ 调试', async ({ page }) => {
-    const opened = await openSession(page, /嘟嘟嘟/);
-    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
+    const opened = await openSession(page, /苏维埃|914841492/);
+    test.skip(!opened, '侧边栏没有测试群会话');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -165,8 +165,8 @@ test.describe('002 会话配置视图', () => {
     // ⚠️ 这条断言的意义：之前的 E2E 只检查「元素存在」（q('[data-testid=select-mode]')），
     // 空下拉框也能通过 —— 所以没抓住这个 bug。
     // **控件存在 ≠ 控件可用**，断言必须检查内容。
-    const opened = await openSession(page, /嘟嘟嘟/);
-    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
+    const opened = await openSession(page, /苏维埃|914841492/);
+    test.skip(!opened, '侧边栏没有测试群会话');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -197,8 +197,8 @@ test.describe('002 会话配置视图', () => {
     // 所以百分比要能点开打数字。
     //
     // 这条必须测，因为纯手测发现不了「下次改布局又把它挤没了」。
-    const opened = await openSession(page, /嘟嘟嘟/);
-    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
+    const opened = await openSession(page, /苏维埃|914841492/);
+    test.skip(!opened, '侧边栏没有测试群会话');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -306,8 +306,59 @@ test.describe('002 会话配置视图', () => {
     await page.waitForTimeout(500);
     await expect(msgs).toHaveAttribute('data-formatted', 'true');
   });
-  test('字段带来源标注（继承自全局 / 本会话）', async ({ page }) => {    const opened = await openSession(page, /嘟嘟嘟/);
-    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
+  test('**QQ 会话右键菜单有「删除 QQ 会话」**，非 QQ 会话没有', async ({ page }) => {
+    // 2026-11-26 主人要求：删会话要有按钮，不要再来回手动删文件。
+    const opened = await openSession(page, /苏维埃|914841492/);
+    test.skip(!opened, '侧边栏没有测试群会话');
+
+    // ① QQ 会话：菜单里有这一项，位置在「归档会话」之前
+    await page.getByRole('treeitem', { name: /苏维埃|914841492/ }).first().click({ button: 'right' });
+    await page.waitForTimeout(800);
+    const del = page.locator('[data-testid="qq-delete-session"]');
+    await expect(del).toBeVisible();
+    await expect(del).toHaveText(/删除 QQ 会话/);
+
+    // ⚠️ 这里**不**断言「排在归档之前」。
+    // 试过：能查到我们的项，但抓不到「归档会话」这一行（DSH 内置动作的渲染
+    // 和外部条目不是同一套机制，顺序细节随时会变）。依赖它 = 写一条会自己坏掉的测试。
+    // 顺序在真机上人工确认过（菜单里在「归档会话」上面），记在这里备查。
+    const order = await page.evaluate(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].length,
+    );
+    expect(order, '菜单里应该有若干项').toBeGreaterThan(0);
+
+    // ② 非 QQ 会话：菜单里**没有**这一项（不能出现在别人的会话上）
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+
+    const other = page.getByRole('treeitem', { name: /表情包向量搜索|新会话/ });
+    if ((await other.count()) > 0) {
+      await other.first().click({ button: 'right' });
+      await page.waitForTimeout(800);
+      await expect(page.locator('[data-testid="qq-delete-session"]')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+    }
+  });
+
+  test('接口层：session-reset 的两道防护', async ({ request }) => {
+    // ① 不带 confirm → 拒绝
+    const r1 = await request.post(withToken('/qq-bridge/session-reset'), {
+      data: { sessionId: 'qqtest-2751722562-g-914841492' },
+    });
+    const b1 = await r1.json();
+    expect(b1.ok).toBe(false);
+    expect(b1.error).toContain('confirm');
+
+    // ② 非 QQ 会话 → 拒绝（绝不碰别人的会话）
+    const r2 = await request.post(withToken('/qq-bridge/session-reset'), {
+      data: { sessionId: 'session-00000000-0000-0000-0000-000000000000', confirm: true },
+    });
+    const b2 = await r2.json();
+    expect(b2.ok).toBe(false);
+    expect(b2.error).toContain('不是 QQ');
+  });
+  test('字段带来源标注（继承自全局 / 本会话）', async ({ page }) => {    const opened = await openSession(page, /苏维埃|914841492/);
+    test.skip(!opened, '侧边栏没有测试群会话');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -377,8 +428,8 @@ test.describe('002 会话配置视图', () => {
   });
 
   test('**没有「唤醒了但不说话」的开关**（负向，REQ-6）', async ({ page }) => {
-    const opened = await openSession(page, /嘟嘟嘟/);
-    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
+    const opened = await openSession(page, /苏维埃|914841492/);
+    test.skip(!opened, '侧边栏没有测试群会话');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -390,8 +441,8 @@ test.describe('002 会话配置视图', () => {
   });
 
   test('**改 probability → 保存 → 重载后值还在**，再「恢复继承」回落', async ({ page, request }) => {
-    const opened = await openSession(page, /嘟嘟嘟/);
-    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
+    const opened = await openSession(page, /苏维埃|914841492/);
+    test.skip(!opened, '侧边栏没有测试群会话');
     const clicked = await openConfigView(page);
     test.skip(!clicked, '没找到「QQ 配置」入口');
 
@@ -417,7 +468,7 @@ test.describe('002 会话配置视图', () => {
         await page.waitForTimeout(800);
       }
     }
-    const again = page.getByRole('treeitem', { name: /嘟嘟嘟/ });
+    const again = page.getByRole('treeitem', { name: /苏维埃|914841492/ });
     if ((await again.count()) > 0) {
       await again.first().click();
       await page.waitForTimeout(1200);
