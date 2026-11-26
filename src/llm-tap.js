@@ -82,6 +82,34 @@ function clip(text, level) {
 }
 
 /**
+ * 从 options 里取出「这个请求的 system prompt」。
+ *
+ * ⚠️ 2026-11-26 真机发现：DSH 的 system prompt 走 `systemPrompt.section()`
+ * 机制时，最终是作为 **`messages[0]` 的 role:'system' 消息**发出去的，
+ * `options.system` 是**空串**。
+ *
+ * 真机证据（qq-bridge 的 QQ 人设就是这么注入的）：
+ * ```
+ * messages[0] = { role:'system', content:[{ type:'text', text:'You are a member of a QQ group chat…' }] }
+ * options.system = ''
+ * ```
+ *
+ * 所以只读 `options.system` 会让调试栏的「system」一栏永远是空的 ——
+ * 用户得自己去 messages 里翻，那不叫「方便调试」。
+ *
+ * @param {object} options
+ * @returns {string}
+ */
+function systemOf(options) {
+  const direct = String(options?.system ?? '');
+  if (direct) return direct;
+  const messages = Array.isArray(options?.messages) ? options.messages : [];
+  const first = messages[0];
+  if (first?.role === 'system') return textOfContent(first.content);
+  return '';
+}
+
+/**
  * 按调试级别整理「请求侧」要落库的内容。
  *
  * **纯函数**，给定 (options, level) 永远同样结果 —— 方便断言每档到底记了什么。
@@ -98,7 +126,8 @@ export function redactRequest(options, level) {
 
   if (level === 'info') return { roles, toolNames, systemPrompt: '', messages: '' };
 
-  const system = String(options?.system ?? '');
+  // system 可能藏在 messages[0]（见 systemOf 的说明）
+  const system = systemOf(options);
   const systemPrompt = level === 'trace' ? system : digestText(system);
 
   // messages：trace 存完整 JSON；debug 存「角色 + 截断正文」

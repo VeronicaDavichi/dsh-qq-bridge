@@ -105,6 +105,33 @@ await t('短于上限的正文在 debug 档不被加截断标记', () => {
   assert.ok(!r.messages.includes('truncated'));
 });
 
+await t('**system 藏在 messages[0] 时要提取出来**（真机发现）', () => {
+  // 2026-11-26：DSH 的 systemPrompt.section 机制最终把 system 作为
+  // messages[0] 的 role:'system' 消息发出去，options.system 是空串。
+  // 只读 options.system 会让调试栏的 system 一栏永远空白。
+  const o = {
+    system: '',
+    messages: [
+      { role: 'system', content: [{ type: 'text', text: '你是群成员' }] },
+      { role: 'user', content: [{ type: 'text', text: '你好' }] },
+    ],
+  };
+  assert.strictEqual(redactRequest(o, 'trace').systemPrompt, '你是群成员');
+  assert.ok(redactRequest(o, 'debug').systemPrompt.startsWith('len=5'), 'debug 档也要能提取（存摘要）');
+});
+
+await t('options.system 有值时优先（不被 messages 覆盖）', () => {
+  const o = {
+    system: '直接给的',
+    messages: [{ role: 'system', content: [{ type: 'text', text: '不该用这个' }] }],
+  };
+  assert.strictEqual(redactRequest(o, 'trace').systemPrompt, '直接给的');
+});
+
+await t('messages[0] 不是 system 时 systemPrompt 为空（不误抓）', () => {
+  const o = { messages: [{ role: 'user', content: [{ type: 'text', text: '你好' }] }] };
+  assert.strictEqual(redactRequest(o, 'trace').systemPrompt, '');
+});
 await t('没有 system / tools 时不崩', () => {
   const r = redactRequest({ messages: [] }, 'trace');
   assert.strictEqual(r.systemPrompt, '');

@@ -439,21 +439,40 @@
 - [x] **Code Review**：每个提交都附了真实日志与失败案例（见 git log）；
       两次真机 bug（来源标注全变 session、保存冲掉旧覆盖）都留了回归断言
 
-### 唯一未验项（环境限制，不是待办）
+### 真实 `llm/stream` 端到端验证 —— **2026-11-26 补验通过** ✅
 
-**真实 `llm/stream` 调用进入调试记录** —— 没验到。
+原记录见 `docs/probe-logs/probe-llm-tap-status.md`（当时没验到），
+补验结果见 `docs/probe-logs/probe-llm-tap-verified.md`。
 
-- SnowLuma 不把机器人自己发的消息推回来，试了私聊自己 / 发群消息 / 等 15 秒三种方式
-- 但**已确认真实 LLM 调用能触发**：2026-11-25 主人在测试群发了「123」，
-  日志显示完整跑了一轮（`turn 结束：completed，耗时 979ms`）
-- 当时 `debugLevel` 是 `off`（我刚清理完测试配置），所以没记录
+主人在测试群发消息后：
 
-**补验方法**（不需要改代码）：
-1. 把测试群的 `debugLevel` 设成 `trace`
-2. 在测试群发一条消息
-3. 查 `GET /qq-bridge/llm-calls?sessionId=qqtest-2751722562-g-914841492`
+```
+共 7 次调用 · 占用 29 KB · 上限 500 条 / 50 MB
+#7  deepseek-flash  trace  stop  225→3 tok  373ms
+```
 
-详见 `docs/probe-logs/probe-llm-tap-status.md`。
+点开详情：
+
+| 项 | 长度 |
+|---|---|
+| system | **521 字符**（完整 QQ 人设） |
+| messages | **4759 字符**（完整 JSON） |
+| response | `这tm是人能想出来的剧情？？？` |
+
+截图 `docs/shots/task7-debug-panel.png`。
+
+**顺带修掉一个真机 bug**：第一轮 `payload.systemPrompt` 是空的 ——
+因为 DSH 的 `systemPrompt.section()` 把 system 作为 **`messages[0]` 的
+`role:'system'` 消息**发出去，`options.system` 是空串。
+
+修复前后对比：`#5 system=0` → `#6 system=521`。已加 3 条断言锁住。
+
+### 仍然没法验的（环境限制）
+
+**工具调用块的实际内容**：该 profile 是零工具（`tools.enabled=false`），
+所以这几轮都没有工具调用，UI 正确显示「（这一轮没有调工具）」。
+要验这个需要加载 MCP 的 profile；代码路径已由单测覆盖
+（`block-end` / `tool-call-delta` 累加、trace/debug 的截断差异）。
 
 ## 风险与顺延
 
