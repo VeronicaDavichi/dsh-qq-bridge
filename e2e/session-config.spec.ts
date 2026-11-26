@@ -192,6 +192,75 @@ test.describe('002 会话配置视图', () => {
     });
     expect(empties, `这些下拉框是空的：${empties.join(', ')}`).toEqual([]);
   });
+  test('**百分比可以点开直接输入数字**（高 DPI 鼠标救星）', async ({ page }) => {
+    // 2026-11-26 主人要求：滑块 step=0.01，高灵敏鼠标根本停不住，
+    // 所以百分比要能点开打数字。
+    //
+    // 这条必须测，因为纯手测发现不了「下次改布局又把它挤没了」。
+    const opened = await openSession(page, /嘟嘟嘟/);
+    test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
+    const clicked = await openConfigView(page);
+    test.skip(!clicked, '没找到「QQ 配置」入口');
+
+    const pctBtn = page.locator('[data-testid="slider-probability-pct"]');
+    await expect(pctBtn).toBeVisible();
+    const beforeText = await pctBtn.innerText();
+    expect(beforeText).toMatch(/^\d+%$/, '常态下应该显示百分比文本');
+
+    // ① 点开 → 变成 number 输入框且拿到焦点
+    await pctBtn.click();
+    const num = page.locator('[data-testid="slider-probability-num"]');
+    await expect(num).toBeVisible();
+    await expect(num).toHaveAttribute('type', 'number');
+    expect(await num.evaluate((el) => document.activeElement === el)).toBe(true);
+
+    // ② 输入 37 + Enter → 百分比和滑块同步
+    await num.fill('37');
+    await num.press('Enter');
+    await expect(page.locator('[data-testid="slider-probability-pct"]')).toHaveText('37%');
+    await expect(page.locator('[data-testid="slider-probability"]')).toHaveValue('0.37');
+
+    // ③ 越界夹紧：150 → 100，-5 → 0
+    await page.locator('[data-testid="slider-probability-pct"]').click();
+    await num.fill('150');
+    await num.press('Enter');
+    await expect(page.locator('[data-testid="slider-probability-pct"]')).toHaveText('100%');
+
+    await page.locator('[data-testid="slider-probability-pct"]').click();
+    await num.fill('-5');
+    await num.press('Enter');
+    await expect(page.locator('[data-testid="slider-probability-pct"]')).toHaveText('0%');
+
+    // ④ Esc 取消：改回 42 再按 Esc，值不变
+    await page.locator('[data-testid="slider-probability-pct"]').click();
+    await num.fill('42');
+    await num.press('Enter');
+    await expect(page.locator('[data-testid="slider-probability-pct"]')).toHaveText('42%');
+
+    await page.locator('[data-testid="slider-probability-pct"]').click();
+    await num.fill('88');
+    await num.press('Escape');
+    await expect(page.locator('[data-testid="slider-probability-pct"]')).toHaveText('42%');
+
+    // ⑤ 所有滑块都要有可点的百分比（防以后加新滑块忘了）
+    const missing = await page.evaluate(() => {
+      const bad: string[] = [];
+      document.querySelectorAll('input[type=range]').forEach((s) => {
+        const tid = s.getAttribute('data-testid') || '';
+        if (!tid) return;
+        if (!document.querySelector(`[data-testid="${tid}-pct"]`)) bad.push(tid);
+      });
+      return bad;
+    });
+    expect(missing, `这些滑块没有可输入的百分比：${missing.join(', ')}`).toEqual([]);
+
+    // ⑥ 把值改回 100% 并恢复继承，别污染后续用例
+    await page.locator('[data-testid="slider-probability-pct"]').click();
+    await num.fill('100');
+    await num.press('Enter');
+    await page.locator('[data-testid="btn-session-reset"]').click();
+    await page.waitForTimeout(800);
+  });
   test('字段带来源标注（继承自全局 / 本会话）', async ({ page }) => {    const opened = await openSession(page, /嘟嘟嘟/);
     test.skip(!opened, '侧边栏没有「嘟嘟嘟」会话');
     const clicked = await openConfigView(page);

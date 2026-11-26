@@ -183,6 +183,161 @@ window.__ModuleLoader__.load({
       return state;
     }
 
+    /**
+     * 概率控件：滑块 + **可点击的百分比**（2026-11-26 主人要求）。
+     *
+     * 为什么百分比要能点：滑块 step=0.01，用高 DPI 鼠标很难精确停在「37%」——
+     * 稍微一动就跳到 35 或 39。允许直接输入数字是唯一能精确控制的办法。
+     *
+     * 交互：
+     *   点数字   → 变成输入框并全选
+     *   Enter    → 提交
+     *   失焦     → 提交（点别处不想白输）
+     *   Esc      → 取消
+     *   越界     → 夹紧到 0~100（不静默丢弃，否则用户以为没生效）
+     *   非数字/空 → 不改（输入框收起，值保持）
+     */
+    function RatioControl(props) {
+      const id = props.id;
+      const testid = props.testid;
+      const min = Number(props.min ?? 0);
+      const max = Number(props.max ?? 1);
+      const value = props.value;
+      const onChange = props.onChange;
+
+      const editSt = react.useState(false);
+      const editing = editSt[0];
+      const setEditing = editSt[1];
+      const draftSt = react.useState('');
+      const draft = draftSt[0];
+      const setDraft = draftSt[1];
+      const inputRef = react.useRef(null);
+
+      const span = max - min || 1;
+      const pct = Math.round(((Number(value ?? min) - min) / span) * 100);
+
+      // 进入编辑态时自动聚焦并全选：用户点数字就是奔着「重打一个」来的
+      react.useEffect(function () {
+        if (!editing) return;
+        const el = inputRef.current;
+        if (el) {
+          el.focus();
+          el.select();
+        }
+      }, [editing]);
+
+      const begin = function () {
+        setDraft(String(pct));
+        setEditing(true);
+      };
+
+      const commit = function () {
+        const raw = String(draft).trim();
+        setEditing(false);
+        setDraft('');
+        if (!raw) return; // 空 = 不改
+        let n = Number(raw);
+        if (!Number.isFinite(n)) return; // 非数字 = 不改
+        if (n < 0) n = 0;
+        if (n > 100) n = 100;
+        onChange(min + (Math.round(n) / 100) * span);
+      };
+
+      const cancel = function () {
+        setEditing(false);
+        setDraft('');
+      };
+
+      const slider = h('input', {
+        id: id,
+        type: 'range',
+        'data-testid': testid,
+        min: min,
+        max: max,
+        step: 0.01,
+        value: Number(value ?? min),
+        onChange: function (e) {
+          onChange(Number(e.target.value));
+        },
+        style: { width: '180px' },
+      });
+
+      const numberPart = editing
+        ? h('input', {
+            ref: inputRef,
+            type: 'number',
+            min: 0,
+            max: 100,
+            step: 1,
+            'data-testid': testid + '-num',
+            value: draft,
+            title: '输入 0-100；Enter 确定 / Esc 取消 / 点别处也会确定',
+            onChange: function (e) {
+              setDraft(e.target.value);
+            },
+            onBlur: commit,
+            onKeyDown: function (e) {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commit();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                cancel();
+              }
+            },
+            style: {
+              width: '56px',
+              padding: '1px 4px',
+              borderRadius: 'var(--dsw-radius-sm, 6px)',
+              border: '1px solid var(--dsw-alias-border-l3)',
+              background: 'var(--dsw-alias-bg-layer-1)',
+              color: 'inherit',
+              font: 'inherit',
+              fontSize: '11px',
+              textAlign: 'right',
+            },
+          })
+        : h(
+            'button',
+            {
+              type: 'button',
+              'data-testid': testid + '-pct',
+              title: '点一下可以直接输入 0-100 的数字',
+              onClick: begin,
+              style: {
+                minWidth: '42px',
+                padding: '1px 4px',
+                border: '1px dashed transparent',
+                borderRadius: 'var(--dsw-radius-sm, 6px)',
+                background: 'transparent',
+                color: 'var(--dsw-alias-label-secondary)',
+                font: 'inherit',
+                fontSize: '11px',
+                textAlign: 'right',
+                cursor: 'text',
+              },
+            },
+            pct + '%',
+          );
+
+      return h(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+        slider,
+        numberPart,
+        editing
+          ? h(
+              'span',
+              // nowrap：三列布局下这一格只有 340px，
+              // 「Enter 确定 / Esc 取消」会折成两行把行高撑起来
+              { style: { ...S.hint, fontSize: '10px', whiteSpace: 'nowrap' } },
+              '↵确定·Esc取消',
+            )
+          : null,
+      );
+    }
+
+
     /** 把一个字段渲染成控件 */
     function renderField(field, value, onChange, opts) {
       const id = `fld-${field.path.replace(/\./g, '-')}`;
@@ -253,27 +408,18 @@ window.__ModuleLoader__.load({
           ),
         );
       } else if (field.type === 'number' && field.isRatio) {
-        // 概率：滑块 + 实时显示人话百分比（REQ-2：不出现裸 0.05）
-        control = h(
-          'div',
-          { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
-          h('input', {
-            id,
-            type: 'range',
-            'data-testid': testid,
-            min: field.min ?? 0,
-            max: field.max ?? 1,
-            step: 0.01,
-            value: Number(value ?? 0),
-            onChange: (e) => onChange(Number(e.target.value)),
-            style: { width: '180px' },
-          }),
-          h(
-            'span',
-            { style: { ...S.hint, minWidth: '42px' } },
-            `${Math.round(Number(value ?? 0) * 100)}%`,
-          ),
-        );
+        // 概率：滑块 + **可点击改成输入框的百分比**（REQ-2：不出现裸 0.05）
+        //
+        // 2026-11-26 主人要求：滑块 step=0.01，高 DPI 鼠标很难精确停住，
+        // 所以百分比要能点开直接打数字。逻辑全在 RatioControl 里。
+        control = h(RatioControl, {
+          id: id,
+          testid: testid,
+          min: field.min ?? 0,
+          max: field.max ?? 1,
+          value: value,
+          onChange: onChange,
+        });
       } else if (field.type === 'number') {
         control = h('input', {
           id,
