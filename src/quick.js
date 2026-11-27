@@ -58,7 +58,9 @@ export function buildQuickSystem(categories = []) {
  * @returns {{ verdict: 'repetition'|'sticker'|'reply'|null, category?: string }}
  */
 export function parseQuickVerdict(raw, categories = []) {
-  const s = String(raw ?? '').trim();
+  // 只看**第一行**（原来靠 stop:['\n'] 截断，但 provider 不支持 stop）：
+  // 模型偶尔会多吐一行解释，取第一行足够，也能保住「单字符」语义。
+  const s = (String(raw ?? '').trim().split(/\r?\n/).find((x) => x.trim()) ?? '').trim();
   if (!s) return { verdict: null };
   const cats = (categories ?? []).filter(Boolean);
 
@@ -140,6 +142,8 @@ export async function quickDecide(opts) {
   let timedOut = false;
   let raw = '';
   let timer = null;
+  /** @type {any} 流结束原因（用于区分「报错」和「没说话」） */
+  let finish = null;
 
   // ⚠️ 不能只指望 stream 尊重 signal（实测假流不理会就卡住），
   // 这里**双保险**：既 abort，又跟一个超时 Promise 赛跑。
@@ -164,12 +168,23 @@ export async function quickDecide(opts) {
       messages,
       maxTokens,
       temperature: 0,
-      stop: ['\n'],
+      // ⚠️ 2026-11-27 **不能传 stop**：当前 provider 适配器（llm-pi-ai）不支持
+      //    GenerateOptions.stop，会直接返回
+      //    finish{kind:'error', failure:{code:'UNSUPPORTED_OPTION'}}，
+      //    表现是「0ms、空输出」。实测快问快答因此 160 次调用无一成功，且查不出来。
+      //    单字符语义改由 parseQuickVerdict「只看第一行」来保证。
       signal: controller.signal,
     });
     for await (const chunk of stream) {
       if (chunk?.type === 'text-delta') raw += chunk.text ?? '';
-      if (chunk?.type === 'finish') break;
+      if (chunk?.type === 'finish') {
+        // ⚠️ 2026-11-27：原来这里直接 `break`，把 `finish.reason` 丢了。
+        // 于是「模型报错」和「模型正常但没说话」在日志里长得一模一样，
+        // 全是 `未知（0ms，原始「」）` —— 实测 160 次调用无一成功，
+        // 而且查不出原因。把 reason 记下来，调用方才分得清。
+        finish = chunk.reason ?? null;
+        break;
+      }
     }
   })();
 
@@ -188,5 +203,13 @@ export async function quickDecide(opts) {
     collect.catch(() => {});
   }
 
-  return { ...parseQuickVerdict(raw, categories), raw, ms: Date.now() - t0 };
+  // finishKind：stop = 模型正常说完；error / aborted / max-tokens = 值得报警的情况。
+  // 空输出且 finishKind 不是 stop 时，调用方应当把它当失败而不是「模型不想说话」。
+  const finishKind = finish && typeof finish === 'object' ? String(finish.kind ?? '') : '';
+  // finish=error 时 reason 里带 LlmFailure{message,code,status} —— 不记下来就只知道「失败了」
+  const fail = finish && typeof finish === 'object' ? finish.failure ?? null : null;
+  const finishDetail = fail
+    ? [fail.code, fail.status, String(fail.message ?? '').slice(0, 80)].filter(Boolean).join(' / ')
+    : '';
+  return { ...parseQuickVerdict(raw, categories), raw, ms: Date.now() - t0, finishKind, finishDetail };
 }

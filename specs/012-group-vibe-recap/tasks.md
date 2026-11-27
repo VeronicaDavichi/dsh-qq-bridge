@@ -11,24 +11,42 @@
 
 ## Phase 0: 前提验证（不写实现，先确认真相）
 
-- [ ] **Task 0.1** 核实 QQ 历史消息 API 的形状与参数
+- [x] **Task 0.1** 核实 QQ 历史消息 API 的形状与参数 —— ✅ **已验**（见 notes.md 0.1）
+  - 结论：`count` 上限 **200**（缺省 20）；返回 `data.messages[]` **时间升序、末条最新**；
+    `time` 是**秒**；群不存在返回 `retcode:0 + 空数组`（**不报错**）；无 token = HTTP 401
+  - 对设计的影响：`pickHistory` 要**保留尾部**；不能靠报错判失败，要判 `length < 2`
   - 已实测：`POST /get_group_msg_history { group_id, count }` → `data.messages[]`（含 `time` / `user_id` / `sender.{card,nickname}` / `message[]` / `raw_message`）
   - 待确认：`count` 上限是多少？是否支持按时间倒序/游标？返回是「最新 N 条」还是「最老 N 条」？
   - 产出写进 `notes.md`
   - Test: 手工 curl 3 次（count=1 / 20 / 200）+ 记录返回条数与时间跨度
   - Refs: REQ-2
 
-- [ ] **Task 0.2** 核实「无人设小调用」的最小可行参数
+- [x] **Task 0.2** 核实「无人设小调用」的最小可行参数 —— ✅ **已验 + 修掉 2 个真 bug**
+  - 结论 A：`buildQuickSystem` 完全无人设，且 `quickDecide` 直调 `llm.stream`（不经 systemPrompt）⇒ 天然无人设
+  - 结论 B：**快问快答修前从未成功过**（160 次调用全 0–2ms 空输出）。真因 `stop:['\n']` →
+    provider `llm-pi-ai` 不支持 → `finish{kind:'error',UNSUPPORTED_OPTION}`；而 `for await` 遇 finish 就 break，把 reason 丢了
+  - 已修：去掉 `stop`；解析只看第一行；返回并打印 `finishKind/finishDetail`
+  - 修后真机：`[quick] reply（420ms，原始「0」，finish=max-tokens）`
+  - 结论 C：`maxTokens=200` 的质量与格式遵循度**待 Task 1.3 用真实调用补验**
   - 复用 `src/quick.js` 的 `quickDecide` 形制，但要**确认它现在用的是谁的人设**（会不会带上 QQ 人设）
   - 待确认：`maxTokens: 200` 时能否稳定输出 3 行；`timeoutMs: 3000` 够不够
   - Test: 手工调用一次，贴真实返回进 `notes.md`
   - Refs: REQ-3\n  - Refs: REQ-3
 
-- [ ] **Task 0.3** 解决「休眠怎么自动化验证」
+- [x] **Task 0.3** 解决「休眠怎么自动化验证」 —— ✅ 方案已定（实现落在 4.x / 5.1）
+  - 只读诊断 `GET /qq-bridge/recap` + 回拨钩子（仅 `dryRun` 或 `recap.debugForce` 时生效，只回拨内存值）
+  - 明确**不做** `/health?inject=...` 这类会跟着上生产的后门
+  - 单测要求：钩子关闭时回拨无效
   - 休眠是时间条件，E2E 不能等 30 分钟
   - 方案：`lastActivityAt` 允许经**只读诊断 + 显式测试钩子**回拨，钩子仅在 `dryRun` 或 `recap.debugForce` 时生效，**不提供任何写库能力**
   - Test: 单测断言「钩子关闭时无法回拨」
   - Refs: REQ-1, REQ-6\n  - Refs: REQ-1, REQ-6
+
+- [x] **Task 0.4** 修掉 `quick` 的 `stop` 缺陷（**已顺手做完** —— 它阻塞 0.3 的验证）
+  - 改 `src/quick.js`：去 `stop`；捕获 `finish.reason`；`parseQuickVerdict` 只看第一行
+  - 改 `index.js`：日志打出 `finish=kind(detail)`
+  - Test: `test/quick.test.mjs` **36 passed**（+4 条回归锁：不能带 stop / 多行只看第一行 / finish=error 要记 / 默认参数）
+  - Refs: REQ-3
 
 ## Phase 1: 纯函数层（`src/recap.js` + 单测）
 
@@ -40,7 +58,7 @@
   - Refs: REQ-1
 
 - [ ] **Task 1.2** [REQ-2] 历史裁剪 `pickHistory`
-  - 先按 `maxAgeMs` 裁，再按 `maxCount` 裁（保留最近）；输入乱序也要正确
+  - 先按 `maxAgeMs` 裁，再按 `maxCount` 裁（**保留尾部** —— API 实测返回升序、末条最新）；输入乱序也要正确
   - 夹紧：条数 5–200、时间 10–360 分钟（越界不报错）
   - 归一化：`time` 秒→毫秒、`name` 优先 `card`、只取文本段（图片记 `[图片]`）、过滤空文本
   - Test: 乱序 / 全是旧消息 / 超上限 / 只有 1 条（应判不足）
@@ -50,6 +68,7 @@
   - system **不含人设**，只描述输出格式与「不要输出隐私」
   - `parseRecap` 容忍前后空白/多余行；解析不出返回 `null`
   - Test: 正常 / 只有气氛没话题 / 完全跑偏 / 空串 / 带 markdown 代码块
+  - **真实调用验**：`maxTokens=200` 下能否稳定出 3 行（Phase 0 结论 C 留下的待办）
   - Refs: REQ-3
 
 - [ ] **Task 1.4** [REQ-4] 注入文本 `formatRecapBlock`
@@ -62,6 +81,7 @@
 
 - [ ] **Task 2.1** [REQ-2] `getGroupHistory(groupId, { count })`
   - 只返回**已归一化**的数组（同 `pickHistory` 的输入形状），失败返回 `[]` 并记日志
+  - **注意**：群不存在/无消息时 API 返回 `retcode:0 + 空数组`，**不会抛** ⇒ 不能靠 catch 判失败
   - 内部超时（默认 2000ms），**绝不抛**
   - Test: `test/inbound.test.mjs` 或新增 `test/transport-history.test.mjs`，用假 `_call` 覆盖 成功/失败/超时/返回空
   - Refs: REQ-2

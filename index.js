@@ -970,7 +970,8 @@ export function apply(ctx, rawConfig) {
         log(
           `[quick] ${q.verdict ?? '未知'}${q.category ? `/${q.category}` : ''}` +
             `（${q.ms}ms，原始「${q.raw.replace(/\s+/g, ' ').trim().slice(0, 12)}」` +
-            `${q.error ? `，${q.error}` : ''}）`,
+            `${q.finishKind ? `，finish=${q.finishKind}${q.finishDetail ? `(${q.finishDetail})` : ''}` : ''}` +
+            `${q.error ? `，error=${q.error}` : ''}）`,
         );
 
         if (q.verdict === 'repetition') {

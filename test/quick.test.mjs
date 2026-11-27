@@ -192,13 +192,44 @@ function fakeStream(text, opts = {}) {
   return fn;
 }
 
-await t('maxTokens 默认 1、temperature 0、带 stop', async () => {
+await t('maxTokens 默认 1、temperature 0', async () => {
   const stream = fakeStream('0');
   await quickDecide({ stream, provider: 'p', model: 'm', messages: [mk('在吗')] });
   const opts = stream.calls[0];
   assert.strictEqual(opts.maxTokens, 1);
   assert.strictEqual(opts.temperature, 0);
-  assert.deepStrictEqual(opts.stop, ['\n']);
+});
+
+await t('**请求里不能带 stop**（llm-pi-ai 不支持，带上必然失败）', async () => {
+  // 2026-11-27 真机：`stop:['\n']` 让 provider 直接返回
+  // finish{kind:'error', failure:{code:'UNSUPPORTED_OPTION'}}，
+  // 表现为「0ms、空输出」。实测 160 次快问快答调用无一成功。
+  const stream = fakeStream('0');
+  await quickDecide({ stream, provider: 'p', model: 'm', messages: [mk('在吗')] });
+  assert.strictEqual(stream.calls[0].stop, undefined, '带上 stop 就会一直失败');
+});
+
+await t('模型吐多行时只看第一行（替代 stop 的单字符保证）', async () => {
+  const r = await quickDecide({
+    stream: fakeStream('R\n我觉得群里在复读'),
+    provider: 'p',
+    model: 'm',
+    messages: [mk('啊')],
+  });
+  assert.strictEqual(r.verdict, VERDICTS.repeat);
+});
+
+await t('**finish=error 要被记下来**（否则「失败」和「没说话」分不清）', async () => {
+  // stream 必须是**函数**（quickDecide 里是 opts.stream({...})），不是异步可迭代对象
+  const stream = () => ({
+    async *[Symbol.asyncIterator]() {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'UNSUPPORTED_OPTION', message: 'llm-pi-ai does not support x' } } };
+    },
+  });
+  const r = await quickDecide({ stream, provider: 'p', model: 'm', messages: [mk('在吗')] });
+  assert.strictEqual(r.finishKind, 'error');
+  assert.ok(String(r.finishDetail).includes('UNSUPPORTED_OPTION'), '要带上 failure.code');
+  assert.strictEqual(r.error, undefined, '这不是抛错，是 finish 里的 error');
 });
 
 await t('吐 R → 复读', async () => {

@@ -1,49 +1,107 @@
-# 012 探针笔记
+# 012 探针笔记（Phase 0 结论）
 
-> 记录 Phase 0 的三条前提验证结论。**做实现前必须先填这张表** ——
-> 这些是「我以为」和「实际」的差别最容易出事的地方。
+> 2026-11-27 实测。三条前提全部有结论，其中 0.2 **抓到两个真 bug**。
 
-## 0.1 QQ 历史消息 API
-
-| 项 | 结论 | 证据 |
-|---|---|---|
-| 接口名 | `get_group_msg_history` | 2026-11-26 手工 curl 通过 |
-| 请求参数 | `{ group_id, count }` | 同上 |
-| 返回路径 | `data.messages[]`（**是对象里的数组，不是 `data` 直接是数组**） | 第一次探针误判成 1 条，就是这个坑 |
-| 单条字段 | `time`(秒) / `user_id` / `message_id` / `message_seq` / `message[{type,data}]` / `raw_message` / `sender{user_id,nickname,card,role}` | 同上 |
-| **`count` 上限** | 待测 | — |
-| **返回顺序**（最新N条 vs 最老N条） | 待测 | — |
-| 是否支持游标/倒序 | 待测 | — |
-| 失败形态 | 待测（retcode 非 0 还是 HTTP 非 200？） | — |
-
-## 0.2 「无人设小调用」的最小可行参数
-
-| 项 | 结论 | 证据 |
-|---|---|---|
-| 现有 `quickDecide` 用不用 QQ 人设 | 待测（看 `buildQuickSystem` 是否只拼分类，不注入人设） | — |
-| `maxTokens=200` 能否稳定出 3 行 | 待测 | — |
-| `timeoutMs=3000` 够不够 | 待测 | — |
-| 输出格式遵循度 | 待测（要求 `气氛: … / 话题: …` 时的实际稳定性） | — |
-
-## 0.3 休眠的自动化验证
+## 0.1 QQ 历史消息 API ✅
 
 | 项 | 结论 |
 |---|---|
-| 休眠是时间条件，E2E 等不起 | 需要「回拨 `lastActivityAt`」的测试钩子 |
-| 钩子生效条件 | 仅 `dryRun === true` 或 `recap.debugForce === true` |
-| 钩子能力边界 | **只读诊断 + 回拨内存值**，不写库、不改配置、不影响其它会话 |
-| 单测要求 | 断言「钩子关闭时无法回拨」 |
+| 接口 | `POST /get_group_msg_history` |
+| 请求参数 | `{ group_id, count }`；**缺 `count` 时默认 20** |
+| 返回路径 | `data.messages[]` —— **是对象里的数组**，不是 `data` 直接是数组 |
+| **`count` 上限** | **200**（传 500 只返回 200） |
+| **返回顺序** | **时间升序**（最老 → 最新），**末条 = 最新** |
+| 返回条数语义 | 「最近 N 条」再按升序排列 |
+| `time` 单位 | **秒**（要 `*1000` 才和其他地方一致） |
+| 单条字段 | `time` / `user_id` / `message_id` / `message_seq` / `message[{type,data}]` / `raw_message` / `sender{user_id,nickname,card,role}` |
+| **不存在的群** | `retcode:0, data.messages:[]` —— **不报错，静默空数组** |
+| 无 token | **HTTP 401** |
 
-### 已确认的事实（来自本次探针）
+### 对设计的三个直接影响
 
-- `POST /get_group_msg_history { group_id: 914841492, count: 10 }` 返回
-  `{"status":"ok","retcode":0,"data":{"messages":[ … 10 条 … ]}}`
-- 单条样例（真实）：
-  ```json
-  {"time":1795652903,"message_type":"group","message_id":-1626966126,
-   "message_seq":768,"group_id":914841492,"group_name":"苏维埃社会主义共和国联盟",
-   "user_id":505456846,"message":[{"type":"text","data":{"text":"123"}}],
-   "raw_message":"123","sender":{"user_id":505456846,"nickname":"Veronica Davichi",
-   "card":"苏维埃社会主义共和国联盟球","role":"owner"}}
-  ```
-- 结论：`time` 是**秒**，要 `*1000`；`sender.card` 是群名片，比 `nickname` 更适合展示。
+1. **配置上限正好卡在同一处**：我们定的 `recapMaxCount` 上限 200 = API 上限 200。
+   超过也没用，所以上限设 200 是对的。
+2. **裁剪要保留尾部**：返回是升序、末条最新 ⇒ `pickHistory` 按时间裁完后再取**最后** `maxCount` 条。
+3. **不能靠报错判失败**：群不存在/无消息都返回空数组 ⇒ 必须自己判 `length < 2` 跳过。
+
+实测原文（count=200 封顶）：
+
+```
+count=1   → 1 条
+count=20  → 20 条
+count=200 → 200 条
+count=500 → 200 条   ← 封顶
+```
+
+## 0.2 「无人设小调用」✅ + 🐛 两个真 bug
+
+### 结论 A：确实是无人设的
+
+`src/quick.js` 的 `buildQuickSystem()` 只拼「你是 QQ 群聊的动作分类器」+ 分类说明，
+**不含任何 QQ 人设**；而且 `quickDecide` 是直接 `llm.stream({ system, messages, ... })`，
+**完全不经过 `systemPrompt` 服务** —— 所以天然带不上人设。
+
+⇒ 012 复用这条通道时，可以把「群聊观察员」的 system 直接传进去，不会被插件人设污染。
+
+### 结论 B：快问快答在修之前**从未成功过**（真 bug #1）
+
+日志实测：**160 次调用，耗时全是 0–2ms，输出全空**。
+
+补上 `finish.reason` 的捕获之后，真因立刻现形：
+
+```
+[quick] 未知（1ms，原始「」，finish=error(UNSUPPORTED_OPTION / llm-pi-ai does not support GenerateOptions.stop))
+```
+
+`quickDecide` 传了 `stop: ['\n']`，而当前 provider 适配器（`llm-pi-ai`）**不支持这个选项**，
+直接返回 `finish{kind:'error', failure:{code:'UNSUPPORTED_OPTION'}}`。
+
+**为什么一直没被发现**：`quickDecide` 的 `for await` 遇到 `finish` 就 `break`，
+把 `reason`（以及里面的 failure）全丢了。于是「模型报错」和「模型正常但没说话」
+在日志里长得一模一样，都是 `未知（0ms，原始「」）`。
+
+**修法**（都在 `src/quick.js`）：
+
+1. 去掉 `stop: ['\n']`；单字符语义改由 `parseQuickVerdict` **只看第一行**保证
+2. 捕获 `finish.reason` → 返回 `finishKind` / `finishDetail`；日志里打出来
+
+**修后真机**：
+
+```
+[quick] reply（420ms，原始「0」，finish=max-tokens）
+```
+
+420ms 是**真实的模型往返**，之前那 0–2ms 全是失败。
+
+> ⚠️ 这是 001 的遗留缺陷（快问快答/复读/表情判定全靠它），
+> 只是因为 012 要复用同一条通道才被挖出来。已在 `test/quick.test.mjs` 加 4 条回归锁：
+> 「请求里不能带 stop」「多行只看第一行」「finish=error 要记下来」「默认参数」。
+
+### 结论 C：什么参数算「够用」
+
+- 小调用实测 **420ms**（`maxTokens=4`）→ 012 用 `timeoutMs=3000` 有足够余量
+- `maxTokens=200` 的**质量与格式遵循度尚未验证** —— 需要 recap 的提示词实现后才能测。
+  ⇒ 这条留到 Task 1.3 完成时用**真实调用**补验，不靠猜。
+
+## 0.3 休眠的自动化验证 ✅（方案已定，实现落在 4.x / 5.1）
+
+休眠是**时间条件**，E2E 等不起 30 分钟。定下的方案：
+
+| 项 | 结论 |
+|---|---|
+| 诊断接口 | `GET /qq-bridge/recap?sessionId=` → `enabled / sleepMinutes / sleepMs / eligible / reason / willInject / last` |
+| 回拨钩子 | 允许把 `lastActivityAt` 打到过去，**仅在 `dryRun === true` 或 `recap.debugForce === true` 时生效** |
+| 钩子边界 | **只回拨内存值**；不写库、不改配置、不影响其它会话 |
+| 必须有的单测 | 「钩子关闭时，回拨请求无效」 |
+
+> 这里刻意不做成 `/health?inject=...` 那种通用后门 —— 那种会跟着上生产。
+
+## 对 tasks.md 的影响
+
+| 任务 | 变化 |
+|---|---|
+| Task 0.1 / 0.2 / 0.3 | 全部有结论 → 可勾选 |
+| **新增** Task 0.4 | 修 `quick` 的 `stop` 缺陷 + 4 条回归锁（**已顺手做完**，因为它阻塞 0.3 的验证） |
+| Task 1.2 | 明确「保留尾部」（API 返回升序、末条最新） |
+| Task 1.3 | 增加「用真实调用验 `maxTokens=200` 的格式遵循度」作为完成条件 |
+| Task 2.1 | 明确「群不存在返回空数组，不靠报错判失败」 |
