@@ -10,6 +10,8 @@ import { Config } from './src/config.js';
 import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake } from './src/wake.js';
 import { buildVisibleMessage, hasSystemHead, injectHiddenContext } from './src/hidden.js';
+import { buildRecap } from './src/recap-runner.js';
+import { shouldRecap } from './src/recap.js';
 import { sessionKeyOf, encodeSessionId, isAllowedFor } from './src/accounts.js';
 import { FaultReporter, faultsForUi } from './src/faults.js';
 import { TitleManager, groupTitle, privateTitle } from './src/title.js';
@@ -458,7 +460,19 @@ export function apply(ctx, rawConfig) {
   /** 每个会话的运行态（内存，丢了就丢了 —— 不落盘是刻意的，重启即失忆） */
   const state = new Map();
   const stateOf = (key) => {
-    if (!state.has(key)) state.set(key, { lastSpokeAt: 0, busy: false, lastCompactedUsage: 0 });
+    if (!state.has(key)) {
+      state.set(key, {
+        lastSpokeAt: 0,
+        busy: false,
+        lastCompactedUsage: 0,
+        // 012：最后一次**活动**（收到并处理消息）的时间。
+        // 注意与 lastSpokeAt 的区别：那个记的是「发言」——
+        // 机器人整晚醒着但没说话时 lastSpokeAt 很旧，那会误判成休眠。
+        lastActivityAt: 0,
+        // 012：本轮回顾的中间结果（给诊断接口用，不落盘）
+        lastRecap: null,
+      });
+    }
     return state.get(key);
   };
 
@@ -618,6 +632,15 @@ export function apply(ctx, rawConfig) {
       // ① 群里已经在复读（纯规则、0 成本）→ 代码直接跟读
       // ② 快问快答（maxTokens=1 的 LLM 调用）→ 复读 / 表情包 / 正常回
       // ③ 什么都没命中 → 走完整回复
+      // 012：**每条被处理的消息**都刷新活动时间（不论最终是否发言）。
+      // 放在 takeIncrement 之前，保证「进程活着但群里一直没人说话」不会被误判成休眠。
+      // 012：先存**原始**上一次活动时间（0 = 首次见到这个会话）。
+      // ⚠️ 不能存「差值」：差值 0 分不清「刚启动」和「同一毫秒刚活动过」，
+      //    那会让 shouldRecap 把「刚活动过」误判成「睡醒了」。
+      const prevActivityAt = st.lastActivityAt;
+      st.lastActivityAt = Date.now();
+      st.lastActivityAt = Date.now();
+
       const fresh = takeIncrement(key, msg);
 
       const fast = await tryFastPath(bot, msg, fresh, key, st);
@@ -692,6 +715,50 @@ export function apply(ctx, rawConfig) {
           log(`[${key}] 首轮，复读提示并进可见文本`);
         }
       }
+      // ── 012：睡醒后补一段「气氛 + 话题」当背景 ──
+      //
+      // ⚠️ 三条硬约束（少一条就会出事）：
+      //   ① **只进隐藏层** —— 群友必须零感知（008）。所以 `layered === false`（首轮无
+      //      system 头）时**直接跳过**，不降级进可见层 —— 那会在屏幕上冒出一段 AI 摘要。
+      //   ② 非休眠时**一次调用都不发**（evaluated 在 shouldRecap 里先做判断）。
+      //   ③ 整段包在 try 里：回顾失败绝不能影响回复（唤醒必说）。
+      if (msg.scope === 'group') {
+        try {
+          // 复用上面唤醒判定已经算过的 evalSessionId（同一个 key，不用重算）
+          const effValues = effWake.values;
+          const gate = shouldRecap({
+            enabled: effValues.recapEnabled !== false,
+            lastActivityAt: prevActivityAt,
+            now: Date.now(),
+            sleepMinutes: effValues.recapSleepMinutes,
+          });
+          if (!gate.eligible) {
+            // 常态就走这一条：不打日志（否则每轮一条，日志会被刷爆）
+          } else if (!layered) {
+            log(`[${key}] 回顾跳过：首轮无 system 头，不能注入隐藏层（不降级到可见层）`);
+          } else {
+            const rc = await buildRecap({
+              groupId: msg.targetId,
+              sleepMs: gate.sleepMs,
+              values: effValues,
+              fetchHistory: (gid, o) => transport.getGroupHistory(gid, o),
+              stream: (args) => llm.stream(args),
+              log,
+            });
+            st.lastRecap = { at: Date.now(), ok: rc.ok, reason: rc.reason ?? '', tookMs: rc.tookMs, kept: rc.kept ?? 0 };
+            if (rc.ok) {
+              injectHiddenContext(session, rc.block);
+              log(`[${key}] 回顾已注入（睡了 ${Math.round(gate.sleepMs / 60000)} 分钟，看了 ${rc.kept} 条，${rc.tookMs}ms）`);
+            } else {
+              log(`[${key}] 回顾跳过：${rc.reason}`);
+            }
+          }
+        } catch (e) {
+          // 绝不因为回顾失败影响本轮回复
+          log(`[${key}] 回顾异常（已忽略）：${String(e?.message ?? e).slice(0, 120)}`);
+        }
+      }
+
       const finalText =
         repeatPlan.offer && !layered ? `${triggerText}\n\n${repeatPlan.hint}` : triggerText;
 

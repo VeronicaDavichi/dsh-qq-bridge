@@ -121,19 +121,35 @@
 
 ## Phase 4: index.js 接线
 
-- [ ] **Task 4.1** [REQ-1, REQ-2] 维护 `lastActivityAt` 并判定休眠
+- [x] **Task 4.1** [REQ-1, REQ-2] 维护 `lastActivityAt` 并判定休眠 —— ✅ 完成
+  - 每条**被处理**的消息都刷新（放在 `takeIncrement` 之前）；不论最终是否发言
+  - **存原始时间戳而不是差值**：差值 0 分不清「刚启动」和「同一毫秒刚活动过」，
+    会让 `shouldRecap` 把「刚活动过」误判成「睡醒」
+  - 非休眠时**零日志、零 HTTP、零 LLM**（日志只留跳过分支，常态安静）
+  - Test: 编排器测试里「recapEnabled=false 连历史都不拉」锁住零开销
   - 每条**被处理**的消息（不论是否发言）刷新 `lastActivityAt`
   - 唤醒后、`finalText` 之前判定；非休眠直接跳过（**零开销**）
   - Test: 单测断言「非休眠时 recap 相关函数调用次数为 0」
   - Refs: REQ-1, REQ-2
 
-- [ ] **Task 4.2** [REQ-4] 注入（注意首轮限制）
+- [x] **Task 4.2** [REQ-4] 注入（注意首轮限制）—— ✅ 完成
+  - 只在 `layered === true`（session 已有 system 头）时 `injectHiddenContext`
+  - **首轮跳过且不降级**：日志明说「首轮无 system 头，不能注入隐藏层（不降级到可见层）」
+  - 整段包在 try/catch 里 —— 回顾异常绝不影响「唤醒必说」
+  - **没有**任何路径把回顾文本交给 `buildVisibleMessage` / `sendText`
+  - Test: 端到端脚本核对「注入文本只进 session.append / 不进 sendText」
   - 总结成功 → `hasSystemHead(session)` 为真才 `injectHiddenContext`；否则跳过并记日志
   - **绝不**走 `buildVisibleMessage` / `sendText`
   - Test: 集成测试用假 session 覆盖「有 system 头 / 无 system 头」两条
   - Refs: REQ-4
 
-- [ ] **Task 4.3** [REQ-3] 编排器 `buildRecap`
+- [x] **Task 4.3** [REQ-3] 编排器 `buildRecap`（新文件 `src/recap-runner.js`）—— ✅ 完成
+  - 串起 拉历史 → 裁剪 → 提示词 → 小调用 → 解析 → 注入文本；**永不抛**
+  - 7 种失败分支全返回 `{ok:false, reason}`：关闭 / 拉历史抛错 / 非数组 /
+    历史不足 2 条 / 调用抛错 / finish=error / 解析失败
+  - 防御性夹紧（`maxCount 100000 → 200`、`maxTokens 99999 → 400`）；**不传 `stop`**
+  - 超时赛跑：卡住也能按时返回（测试实测 < 5s）
+  - Test: `test/recap-runner.test.mjs` **15 passed**
   - 串：`getGroupHistory → pickHistory → buildRecapPrompt → quick 调用 → parseRecap → formatRecapBlock`
   - 6 种失败分支各自静默返回 `null`
   - Test: `test/recap-runner.test.mjs`（假 transport + 假 llm）覆盖 6 分支
@@ -201,3 +217,38 @@
 - [ ] **负向断言**：`sendText` 参数里不含回顾文本
 - [ ] 首轮（无 system 头）跳过注入，且日志说明
 - [ ] 5 个字段在 002 配置页可见、范围正确、来源标注正确
+
+---
+
+## Phase 4 的真机验证状态（如实记录）
+
+### 已验（真实历史 API + 完整链路）
+
+去掉 LLM 那一步，用真实 `getGroupHistory` 串了一遍：
+
+```
+① 休眠判定（42 分钟前活动过）
+   eligible = true | 距上次活动 42 分钟前，已达 30 分钟阈值
+② 编排器
+   ok = true | fetched = 50 | kept = 50 | 859ms
+③ 注入文本
+   【群聊背景 · 你刚睡了 42 分钟】
+   气氛：大家在聊手机套餐，语气随意
+   话题：流量套餐 / 4G 够不够
+   （这是给你的背景，正常接话即可，不要提起这段背景本身）
+④ 送进模型的实际参数
+   maxTokens = 200    has stop = false    system 无人设 = true
+   历史条数 = 50（含真实群名片与内容）
+```
+
+### 未验（环境限制，不是代码问题）
+
+**「真 LLM 返回 + 真的注入到 session」这一段没有真机跑到。**
+
+原因：`index.js` 里接的是 `llm.stream`，要触发它必须让**白名单群真的有人说话**
+（`914841492` 测试群 / `485490399` 大肥鱼乐园）。本次等待期间只有非白名单群在聊，
+两个白名单群静默 —— 我不能自己伪造一条入站消息。
+
+**所以 Task 6.2（真机验证）仍然待办**，等下次白名单群有人说话时补：
+看日志是否出现 `回顾已注入（睡了 N 分钟，看了 M 条，Xms）`，
+并用 002 的调试视图核对背后的 messages 里真的有这段背景。
