@@ -50,28 +50,33 @@
 
 ## Phase 1: 纯函数层（`src/recap.js` + 单测）
 
-- [ ] **Task 1.1** [REQ-1] 休眠判定 `shouldRecap`
+- [x] **Task 1.1** [REQ-1] 休眠判定 `shouldRecap`
+  - ✅ 完成：边界全覆盖（==阈值算「是」/ lastActivityAt=0 算「是」/ enabled=false 一律否 / 阈值被夹紧 / 时钟回拨不崩）
   - `shouldRecap({ enabled, lastActivityAt, now, sleepMinutes })` → `{ eligible, sleepMs, reason }`
   - 边界：恰好等于阈值算「是」；`lastActivityAt=0`（刚启动）算「是」；`enabled=false` 一律否
   - `reason` 必须带具体值（`距上次活动仅 3 分钟，未达 30 分钟`）
   - Test: `test/recap.test.mjs` 覆盖 AC1/AC2/AC3/AC4/AC5 全部边界
   - Refs: REQ-1
 
-- [ ] **Task 1.2** [REQ-2] 历史裁剪 `pickHistory`
+- [x] **Task 1.2** [REQ-2] 历史裁剪 `pickHistory`
+  - ✅ 完成：**保留尾部**（API 升序、末条最新）；null/undefined 走默认值而不是 0；归一化含秒→毫秒、card 优先、纯图片也算内容
   - 先按 `maxAgeMs` 裁，再按 `maxCount` 裁（**保留尾部** —— API 实测返回升序、末条最新）；输入乱序也要正确
   - 夹紧：条数 5–200、时间 10–360 分钟（越界不报错）
   - 归一化：`time` 秒→毫秒、`name` 优先 `card`、只取文本段（图片记 `[图片]`）、过滤空文本
   - Test: 乱序 / 全是旧消息 / 超上限 / 只有 1 条（应判不足）
   - Refs: REQ-2
 
-- [ ] **Task 1.3** [REQ-3] 提示词与解析 `buildRecapPrompt` / `parseRecap`
+- [x] **Task 1.3** [REQ-3] 提示词与解析 `buildRecapPrompt` / `parseRecap`
+  - ✅ 纯函数完成：system 无人设（有断言）；解析容忍 markdown/全角冒号/顿号；没气氛行返回 null
+  - ⚠️ **真实调用验挪到 Task 6.3** —— 完整链路（Phase 2+4）还不存在，没有载体
   - system **不含人设**，只描述输出格式与「不要输出隐私」
   - `parseRecap` 容忍前后空白/多余行；解析不出返回 `null`
   - Test: 正常 / 只有气氛没话题 / 完全跑偏 / 空串 / 带 markdown 代码块
   - **真实调用验**：`maxTokens=200` 下能否稳定出 3 行（Phase 0 结论 C 留下的待办）
   - Refs: REQ-3
 
-- [ ] **Task 1.4** [REQ-4] 注入文本 `formatRecapBlock`
+- [x] **Task 1.4** [REQ-4] 注入文本 `formatRecapBlock`
+  - ✅ 完成：mood 为空返回空串；无话题时不输出空的「话题：」行；必带「不要提起这段背景」
   - 形如「【群聊背景 · 你刚睡了 42 分钟】气氛：… / 话题：… /（不要提起这段背景本身）」
   - 时长人话：<60s「刚刚」、<60min「N 分钟」、否则「N 小时」
   - Test: 三种时长 + 空话题（只输出气氛）
@@ -145,6 +150,13 @@
   - UI 层：002 配置页出现「回顾」分组，5 个字段可见且有来源标注
   - Test: `./harness/verify-e2e.sh recap` 或 `npx playwright test recap` 跑绿
   - Refs: REQ-5, REQ-6
+
+- [ ] **Task 6.3** [REQ-3] 真实调用验 maxTokens=200 的格式遵循度（从 Task 1.3 挪来）
+  - 用真实历史跑一次总结，确认能稳定输出「气氛: … / 话题: …」两行、不被截断
+  - 记录：耗时、maxTokens 是否够（不够就调到 300）、解析成功率
+  - 若格式遵循度差 → 调整 buildRecapSystem 的措辞（这条闭环必须走完）
+  - Test: 真实返回原文贴进 notes.md
+  - Refs: REQ-3
 
 - [ ] **Task 6.2** 真机验证（qqtest profile）
   - 把 `recapSleepMinutes` 调到下限 30，把 `recapMaxAgeMinutes` 调到最小，制造一次冷场后唤醒
