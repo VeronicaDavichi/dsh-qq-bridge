@@ -84,7 +84,13 @@
 
 ## Phase 2: transport 拉历史
 
-- [ ] **Task 2.1** [REQ-2] `getGroupHistory(groupId, { count })`
+- [x] **Task 2.1** [REQ-2] `getGroupHistory(groupId, { count, timeoutMs })` —— ✅ 完成
+  - 返回**已归一化**数组（`{time,userId,name,text}`，time 毫秒、name 优先群名片、时间升序）
+  - **永不抛**：超时 / 401 / 形状不对 / 群不存在 → 一律 `[]` + 一条带原因的日志
+  - `count` 夹到 1..200（API 上限）；缺省 50；**显式判 null/undefined，避免 `0` 被当成没传**
+  - `_call` 增加了可选 `timeoutMs`（默认仍是 10s），历史拉取用 2000ms —— 旁路操作慢不起
+  - Test: `test/transport-history.test.mjs` **12 passed**；另做了真实联调（活跃群拿到 5 条归一化数据、
+    不存在的群返回 `[]`、`getLoginInfo` 未被 `_call` 改动影响）
   - 只返回**已归一化**的数组（同 `pickHistory` 的输入形状），失败返回 `[]` 并记日志
   - **注意**：群不存在/无消息时 API 返回 `retcode:0 + 空数组`，**不会抛** ⇒ 不能靠 catch 判失败
   - 内部超时（默认 2000ms），**绝不抛**

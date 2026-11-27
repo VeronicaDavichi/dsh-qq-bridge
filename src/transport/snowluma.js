@@ -6,6 +6,7 @@
 // 早期版本靠 homeDir 扫 config/onebot_*.json 自动发现 wsToken，
 // 但那个设计极易误解（填错目录就静默失败）。已改成显式配置。
 import fs from 'node:fs';
+import { normalizeHistoryItem } from '../recap.js';
 import path from 'node:path';
 
 /**
@@ -238,7 +239,7 @@ export class SnowLumaTransport {
 
   // ── 发送 ────────────────────────────────────────────────
 
-  async _call(action, params) {
+  async _call(action, params, timeoutMs = 10000) {
     const url = `${this.opts.httpUrl.replace(/\/+$/, '')}/${action}`;
     const headers = { 'content-type': 'application/json' };
     // 每次调用重新取 token（credentials 契约：不跨操作缓存）
@@ -248,7 +249,8 @@ export class SnowLumaTransport {
       method: 'POST',
       headers,
       body: JSON.stringify(params),
-      signal: AbortSignal.timeout(10000),
+      // 默认 10s；「拉历史」这类可选的旁路操作会传更小的值（它慢不起）
+      signal: AbortSignal.timeout(Math.max(200, Number(timeoutMs) || 10000)),
     });
     if (!res.ok) throw new Error(`${action} HTTP ${res.status}`);
     const json = await res.json();
@@ -306,6 +308,55 @@ export class SnowLumaTransport {
       return { qq: String(r?.data?.user_id ?? ''), name: String(r?.data?.nickname ?? '') };
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * 拿群历史消息（012 Phase 2）。
+   *
+   * ⚠️ 三个实测坑（见 specs/012-group-vibe-recap/notes.md 0.1）：
+   *   ① 返回是 `data.messages[]` —— **对象里的数组**，不是 `data` 直接是数组
+   *   ② `count` 上限 **200**（传 500 也只给 200）
+   *   ③ **群不存在 / 没消息时不报错**，返回 `retcode:0 + 空数组`
+   *      ⇒ 不能靠 catch 判失败，调用方要自己判 `length`
+   *
+   * 这是**可选的旁路操作**：慢不起，所以超时 2000ms 且**永不抛**。
+   * 拿不到就返回 `[]`，让上层静默跳过回顾（008 的降级原则）。
+   *
+   * @param {string|number} groupId
+   * @param {object} [opts]
+   * @param {number} [opts.count=50]      最多要几条（会被夹到 1..200）
+   * @param {number} [opts.timeoutMs=2000]
+   * @returns {Promise<Array<{time:number, userId:string, name:string, text:string}>>}
+   *   已归一化（time 毫秒、name 优先群名片），时间升序
+   */
+  async getGroupHistory(groupId, opts = {}) {
+    const gid = String(groupId ?? '').trim();
+    if (!gid) return [];
+    // ⚠️ 不能用 `Number(opts.count) || 50`：`0` 是 falsy，会被当成「没传」变 50。
+    //    显式判 undefined/null/NaN，再把 0 夹到下限 1。
+    const rawCount = opts.count;
+    const n = rawCount === undefined || rawCount === null ? NaN : Number(rawCount);
+    const count = Math.min(200, Math.max(1, Number.isFinite(n) ? Math.trunc(n) : 50));
+
+    try {
+      const r = await this._call('get_group_msg_history', { group_id: Number(gid), count }, opts.timeoutMs ?? 2000);
+      const list = r?.data?.messages;
+      if (!Array.isArray(list)) {
+        // 形状不对（可能是别的实现）—— 说清楚，别静默当成「没消息」
+        this.log(`[transport] 拉历史：返回里没有 data.messages 数组（拿到 ${typeof list}）`);
+        return [];
+      }
+      const out = [];
+      for (const raw of list) {
+        const it = normalizeHistoryItem(raw);
+        if (it) out.push(it);
+      }
+      return out;
+    } catch (e) {
+      // 超时 / 401 / 网络 —— 都只记一条，不抛
+      this.log(`[transport] 拉历史失败（跳过回顾）：${String(e?.message ?? e).slice(0, 120)}`);
+      return [];
     }
   }
 
