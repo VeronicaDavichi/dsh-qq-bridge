@@ -191,21 +191,40 @@
 
 ## Phase 6: E2E 与真机
 
-- [ ] **Task 6.1** [REQ-5, REQ-6] `e2e/recap.spec.ts`
+- [x] **Task 6.1** [REQ-5, REQ-6] `e2e/recap.spec.ts` —— ✅ 完成（**7 passed / 0 skipped**）
+  - token 预检 / 诊断接口字段完整性 / 非 QQ 会话被拒 / 缺 sessionId 明确报错
+  - **rewind 钩子的生产安全断言**：非 dryRun 时必须被拒（这条防的是「钩子被放出去」）
+  - UI：回顾组 5 个字段可见 + 都有来源标注 + 休眠默认值 30
+  - UI：**四个字段的 min/max 与 CLAMPS 一致**（30–240 / 5–200 / 10–360 / 60–400）
+  - 刻意不做：真的等 30 分钟、真跑 LLM 总结（那两段由单测 + 真机日志覆盖）
+  - Test: `npx playwright test recap` 跑绿
   - 接口层：`/recap` 的 `eligible` 随 `sleepMs` 变化（用测试钩子回拨 `lastActivityAt`）
   - 接口层：非 QQ 会话 `ok:false`
   - UI 层：002 配置页出现「回顾」分组，5 个字段可见且有来源标注
   - Test: `./harness/verify-e2e.sh recap` 或 `npx playwright test recap` 跑绿
   - Refs: REQ-5, REQ-6
 
-- [ ] **Task 6.3** [REQ-3] 真实调用验 maxTokens=200 的格式遵循度（从 Task 1.3 挪来）
+- [x] **Task 6.3** [REQ-3] 真实调用验 maxTokens=200 的格式遵循度（从 Task 1.3 挪来）—— ✅ 完成
+  - 真机真实返回解析成功：`气氛：轻松打趣，互相调侃玩笑` /
+    `话题：拆字谐音梗 / 许愿与开源 / 熟人间的玩笑互怼`
+  - 两行都在、没被 `maxTokens` 截断、三个话题刚好是解析器上限
+  - 耗时 1.2–1.6s（`maxTokens=200` **够用，不需要调到 300**）
+  - 解析成功率：本轮 9 次注入全部解析成功（0 次「解析不出结构」）
   - 用真实历史跑一次总结，确认能稳定输出「气氛: … / 话题: …」两行、不被截断
   - 记录：耗时、maxTokens 是否够（不够就调到 300）、解析成功率
   - 若格式遵循度差 → 调整 buildRecapSystem 的措辞（这条闭环必须走完）
   - Test: 真实返回原文贴进 notes.md
   - Refs: REQ-3
 
-- [ ] **Task 6.2** 真机验证（qqtest profile）
+- [x] **Task 6.2** 真机验证（qqtest profile）—— ✅ 完成，但绕了两个弯（都记进 notes）
+  - **首轮跳过**已验证：`回顾跳过：首轮无 system 头，不能注入隐藏层（不降级到可见层）`
+  - **真 LLM + 真注入**已验证：`回顾已注入（睡了 90 分钟，看了 46 条，1597ms）`；
+    诊断接口同步 `last={ok:true, sleepMs:5408987, blockHead:'【群聊背景 · 你刚睡了 1 小时】'}`
+  - **内容真的进了模型上下文**：用 002 的 trace 调试视图在 `payload.messages` 里找到背景段
+  - **群里零感知**：只在隐藏层，`sendText` 参数里没有
+  - ⚠️ 绕弯 1：真机暴露 3 个 bug（`llm is not defined` / `NO_ADAPTER` / `睡了 Infinity 分钟`）
+  - ⚠️ 绕弯 2：发现 `injectHiddenContext` 是 append-only，背景会累积（真机数到 9 段）——
+    已加「更早的背景已过期，以这段为准」缓解，详见 notes.md 0.4
   - 把 `recapSleepMinutes` 调到下限 30，把 `recapMaxAgeMinutes` 调到最小，制造一次冷场后唤醒
   - 看日志：拉了多少条 → 裁到多少条 → 总结耗时 → 「已注入」
   - 看调试视图（002 Phase 7）的 messages：确认背后的 system/user 里能看到这段背景
@@ -215,7 +234,7 @@
 
 ## Phase 7: 收口
 
-- [ ] **Task 7.1** 更新文档
+- [x] **Task 7.1** 更新文档
   - `docs/api-contracts/README.md` 增 `/qq-bridge/recap`
   - README 状态改 `complete` + `completed:`
   - Test: 链接可达性抽查

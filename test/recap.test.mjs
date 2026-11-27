@@ -316,6 +316,13 @@ t('**必须带「不要提起这段背景」**（不加会出 AI 味）', () => 
   assert.ok(s.includes('不要提起'), s);
 });
 
+t('**必须声明「以这段为准」**（injectHiddenContext 是 append-only，背景会累积）', () => {
+  // 2026-11-27 真机：同一会话里累积了 9 段背景，模型会同时看到
+  // 「你刚睡了 刚刚」和「你刚睡了 1 小时」两份矛盾信息。
+  const s = formatRecapBlock({ mood: 'x', topics: ['A'], sleepMs: 3600000 });
+  assert.ok(s.includes('以这段为准'), s);
+  assert.ok(s.includes('更早的背景已过期'), s);
+});
 t('没有话题时不出「话题：」空行', () => {
   const s = formatRecapBlock({ mood: 'x', topics: [] });
   assert.ok(!s.includes('话题：'));

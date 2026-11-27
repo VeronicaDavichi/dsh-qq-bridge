@@ -21,6 +21,15 @@ export const CLAMPS = {
   maxTokens: { min: 60, max: 400, def: 200 },
 };
 
+/**
+ * 模块版本标记（只读诊断用）。
+ *
+ * 为什么需要：2026-11-27 真机遇到「日志说 90 分钟、注入文本却说刚刚」——
+ * 改完代码重启后行为没变，靠猜查不出来。有了这个标记，
+ * GET /qq-bridge/recap 会带上它，一眼就能确认运行中的进程到底加载了哪个版本。
+ */
+export const RECAP_MODULE_VERSION = '2026-11-27T11:31-humanDuration-guard';
+
 /** 历史条数少于这个数就不值得总结 */
 export const MIN_HISTORY = 2;
 
@@ -267,7 +276,10 @@ export function formatRecapBlock(recap = {}) {
   const lines = [head];
   lines.push(`气氛：${mood}`);
   if (topics.length) lines.push(`话题：${topics.join(' / ')}`);
-  lines.push('（这是给你的背景，正常接话即可，不要提起这段背景本身）');
+  // ⚠️「以这段为准」是必要的：`injectHiddenContext` 是 **append-only**，
+  //    同一会话里可能累积多段背景（2026-11-27 真机看到过 9 段）。
+  //    不加这句，模型会同时看到「你刚睡了 刚刚」和「你刚睡了 1 小时」两份互相矛盾的信息。
+  lines.push('（这是给你的背景，正常接话即可，不要提起这段背景本身；更早的背景已过期，以这段为准）');
   return lines.join('\n');
 }
 

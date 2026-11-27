@@ -11,7 +11,7 @@ import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake } from './src/wake.js';
 import { buildVisibleMessage, hasSystemHead, injectHiddenContext } from './src/hidden.js';
 import { buildRecap } from './src/recap-runner.js';
-import { shouldRecap } from './src/recap.js';
+import { shouldRecap, RECAP_MODULE_VERSION } from './src/recap.js';
 import { sessionKeyOf, encodeSessionId, isAllowedFor } from './src/accounts.js';
 import { FaultReporter, faultsForUi } from './src/faults.js';
 import { TitleManager, groupTitle, privateTitle } from './src/title.js';
@@ -769,7 +769,17 @@ export function apply(ctx, rawConfig) {
                 }),
               log,
             });
-            st.lastRecap = { at: Date.now(), ok: rc.ok, reason: rc.reason ?? '', tookMs: rc.tookMs, kept: rc.kept ?? 0 };
+            st.lastRecap = {
+              at: Date.now(),
+              ok: rc.ok,
+              reason: rc.reason ?? '',
+              tookMs: rc.tookMs,
+              kept: rc.kept ?? 0,
+              // 排查用：把「收到多少 sleepMs」和「生成的第一行」都留下。
+              // 2026-11-27 就是靠这个才能看出「日志说 90 分钟、文本却说刚刚」的错位。
+              sleepMs: Number.isFinite(gate.sleepMs) ? gate.sleepMs : null,
+              blockHead: rc.ok ? String(rc.block).split('\n')[0] : '',
+            };
             if (rc.ok) {
               injectHiddenContext(session, rc.block);
               // ⚠️ `gate.sleepMs` 在「进程刚启动（lastActivityAt=0）」时是 Infinity，
@@ -2407,6 +2417,8 @@ export function apply(ctx, rawConfig) {
         maxAgeMinutes: Number(values.recapMaxAgeMinutes),
         maxTokens: Number(values.recapMaxTokens),
       },
+      // 模块版本标记：确认运行中的进程到底加载了哪版 recap.js
+      version: RECAP_MODULE_VERSION,
       // Phase 4 那次回顾的中间结果（内存态，重启即失忆）
       last: st?.lastRecap ?? null,
     };

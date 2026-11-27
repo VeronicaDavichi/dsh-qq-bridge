@@ -1,7 +1,8 @@
 ---
-status: in-progress
+status: complete
 created: 2026-11-26
 started: 2026-11-27
+completed: 2026-11-27
 priority: high
 parent: '001'
 type: design-first
@@ -13,7 +14,7 @@ tags:
 
 # 012 群聊气氛快照（休眠唤醒背景）
 
-> **Status**: in-progress · **Priority**: high · **Created**: 2026-11-26 · **Started**: 2026-11-27
+> **Status**: complete（2026-11-27）· **Priority**: high · **Created**: 2026-11-26 · **Started**: 2026-11-27
 > **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
 > **相关**：[002 会话配置页](../002-session-config-view/README.md)（复用它的三层继承 UI）、
 > [008 故障降级](../008-fault-degradation/README.md)（静默降级原则）
@@ -85,7 +86,7 @@ tags:
 
 ## 进度
 
-**17 / 21 个任务**（Phase 0/1/2/3/4/5 已收口）
+**21 / 21 个任务 —— 全部完成**
 
 | Phase | 状态 |
 |---|---|
@@ -95,5 +96,5 @@ tags:
 | 3 会话级配置 | ✅ 2/2 |
 | 4 index 接线 | ✅ 3/3 |
 | 5 可观测性 | ✅ 3/3 |
-| 6 E2E 与真机 | ⬜ 0/2 |
+| 6 E2E 与真机 | ✅ 3/3 |
 | 7 收口 | ⬜ 0/1 |

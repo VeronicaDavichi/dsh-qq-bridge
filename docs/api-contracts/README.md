@@ -17,7 +17,7 @@ docs/api-contracts/
 ## 本项目的 HTTP 面
 
 > **2026-11-25 更新**：本文档原先写「只有两条只读状态路由」。
-> 007 / 002 / Phase 7 陆续加了内部读写路由，现在一共 9 条 —— 原文已不符合事实。
+> 007 / 002 / 009 / 012 陆续加了内部路由，现在一共 11 条 —— 原文已不符合事实。
 
 **仍然成立的部分**：插件不自建端口、不自管 token，全部挂在 DSH 自己的
 `webServer` 上，鉴权交给 DSH（见 [../standards/integration.md](../standards/integration.md)）。
