@@ -104,7 +104,7 @@ function cosine(qv, qnorm, vec, norm) {
  * @param {string} query  当前群聊的语境（几条消息拼起来）
  * @param {object} [opts]
  * @param {number} [opts.topK=8]      最多返回几条
- * @param {number} [opts.minScore=0] 低于这个分数丢掉
+ * @param {number} [opts.minScore=0] 低于这个分数丢掉（**零分永远丢掉**，见下）
  *   ⚠️ **默认 0 = 不过滤**。这一步只是粗筛，精度交给后面的快问快答；
  *   而「要不要发」也由模型输出 0 来否决。绝对分数在这里不可靠 ——
  *   实测同一批 218 张，明显相关的一组也只有 0.12（因为 IDF 把高频 bigram 压得很低），
@@ -133,7 +133,11 @@ export function retrieveScenes(index, query, opts = {}) {
   const scored = [];
   for (const it of index.items) {
     const score = cosine(qv, qnorm, it.vec, it.norm);
-    if (score >= minScore) scored.push({ row: it.row, score });
+    // ⚠️ 2026-11-27 真机踩到：分数 0 表示「和 query 一个 bigram 都不重叠」，
+    // 那不是「相关度低」，是**完全不相关**。原来 minScore=0 让它通过了，
+    // 于是返回 8 条随机候选 → 模型看到一堆不相关的场景 → 输出 0 不发。
+    // 表现就是「表情永远发不出来」，而且日志看不出问题。
+    if (score > 0 && score >= minScore) scored.push({ row: it.row, score });
   }
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, topK);

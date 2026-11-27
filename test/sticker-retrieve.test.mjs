@@ -121,10 +121,17 @@ t('空 query / 空索引 → 空结果', () => {
   assert.deepStrictEqual(retrieveScenes({ count: 0, items: [], idf: () => 1 }, '吹牛'), []);
 });
 
-t('**minScore 默认 0 = 不过滤**（精度交给 LLM，不由阈值决定）', () => {
+t('**零分不算命中**（完全没词重叠 ≠ 相关度低）', () => {
+  // 2026-11-27 真机踩到：分数 0 时原来也放进候选，结果给模型 8 条随机场景，
+  // 它当然输出 0（不发）—— 表现就是「表情永远发不出来」。
   const top = retrieveScenes(idx, '完全无关的一句话呀', { topK: 4 });
-  // 不该因为分数低就返回空 —— 要不要发是模型的事
-  assert.ok(top.length > 0, '默认不该过滤');
+  assert.deepStrictEqual(top, [], '零分必须丢掉');
+});
+
+t('有词重叠时不过滤（精度交给 LLM）', () => {
+  const top = retrieveScenes(idx, '吹牛', { topK: 4 });
+  assert.ok(top.length > 0, '有重叠就该给候选');
+  assert.ok(top.every((x) => x.score > 0));
 });
 
 t('显式传 minScore 才过滤', () => {

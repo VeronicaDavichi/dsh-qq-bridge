@@ -1066,6 +1066,14 @@ export function apply(ctx, rawConfig) {
               const query = (fresh ?? []).slice(-5).map((m) => String(m?.text ?? '')).join(' ');
               const idx = sceneIndexFor(account.qq, rows);
               scenes = retrieveScenes(idx, query, { topK: 8 });
+              // 留一句可查的日志：真机排查「为什么没发表情」时，
+              // 一眼能看出是「没候选」还是「有候选但模型选了不发」
+              const top1 = scenes[0];
+              log(
+                `[sticker] 场景检索：库 ${rows.length} 张 → 命中 ${scenes.length} 条` +
+                  (top1 ? `（top1 ${top1.score.toFixed(3)}「${String(top1.row?.note ?? '').slice(0, 24)}」）` : '') +
+                  ` 语境「${query.replace(/\s+/g, ' ').slice(0, 30)}」`,
+              );
 
               if (scenes.length === 0) {
                 // 场景检索没命中 → 退回分类（老行为），别让整轮直接失去发表情的能力
@@ -2288,6 +2296,44 @@ export function apply(ctx, rawConfig) {
    *   ② 失败项不写库（note 仍为空）→ 下次一跑就接着标；同一次运行里也会再试一遍
    *   ③ 任务状态只存内存 —— 进程重启丢状态，但库里已标的是真的，重跑接着来
    */
+  /**
+   * 只读诊断：给一段「群聊语境」，返回场景检索的候选（001 Task 5.3 验证用）。
+   *
+   * 和真实链路走**同一条**检索：同一个索引缓存、同一批过滤规则
+   *（排除 excluded / 无 url / 无描述）。所以这里看到什么，运行时就是什么。
+   */
+  const stickerProbe = async (qq, query) => {
+    const targets = targetBots(qq, { requireOne: true });
+    const acc = String(targets[0].account.qq);
+    const db = await getStickerDb();
+    const { listStickers } = await import('./src/sticker-db.js');
+    const { retrieveScenes } = await import('./src/sticker-retrieve.js');
+    const { buildQuickSystem } = await import('./src/quick.js');
+
+    const rows = listStickers(db, acc);
+    const idx = sceneIndexFor(acc, rows);
+    const top = retrieveScenes(idx, query, { topK: 8 });
+    const scenes = top.map((x) => ({ note: String(x.row?.note ?? '') }));
+
+    return {
+      ok: true,
+      account: acc,
+      query,
+      library: rows.length,
+      indexed: idx.count,
+      hit: top.length,
+      candidates: top.map((x, i) => ({
+        no: i + 1,
+        score: Number(x.score.toFixed(4)),
+        note: String(x.row?.note ?? ''),
+        tags: Array.isArray(x.row?.tags) ? x.row.tags : [],
+        url: String(x.row?.url ?? ''),
+      })),
+      // 把「模型这次会看到什么」原样给出来，省得再猜
+      systemPreview: buildQuickSystem([], scenes),
+    };
+  };
+
   const stickerRedesc = async (qq, { force = false } = {}) => {
     // 这个动作按图计费、一张要 1 秒多 —— 多账号时不允许「不小心批量跑了」
     const targets = targetBots(qq, { requireOne: true });
@@ -2490,7 +2536,17 @@ export function apply(ctx, rawConfig) {
       if (op === 'sync') return await stickerSync(qq);
       if (op === 'retag') return await stickerRetag(qq);
       if (op === 'redesc') return await stickerRedesc(qq, { force: body?.force === true });
-      return { ok: false, error: `未知操作「${op}」（只支持 status / sync / retag / redesc）` };
+      // 只读诊断：拿一段话当「群聊语境」，看场景检索会给出哪几张候选。
+      //
+      // 为什么需要：2026-11-27 真机验「群聊→快问快答→发图」时，日志只有
+      // `[quick] reply（原始「0」）` —— 看不出是「没检索到候选」还是
+      // 「有候选但模型选了不发」，只能干等群消息重试。有了它，随便一句话
+      // 都能立刻验证检索链路。
+      if (op === 'probe') return await stickerProbe(qq, String(body?.query ?? ''));
+      return {
+        ok: false,
+        error: `未知操作「${op}」（只支持 status / sync / retag / redesc / probe）`,
+      };
     } catch (e) {
       // 参数类错误（没账号 / 找不到账号 / 不支持批量）在这里统一翻成 ok:false
       return { ok: false, error: String(e?.message ?? e) };
