@@ -256,7 +256,15 @@ export function formatRecapBlock(recap = {}) {
   const topics = (Array.isArray(recap.topics) ? recap.topics : []).map((t) => String(t ?? '').trim()).filter(Boolean);
   if (!mood) return '';
 
-  const lines = [`【群聊背景 · 你刚睡了 ${humanDuration(recap.sleepMs ?? 0).replace(/前$/, '')}】`];
+  // ⚠️ `sleepMs` 在「进程刚启动」时是 Infinity —— humanDuration(Infinity) 会算出
+  //    「NaN 天前」（2026-11-27 真机踩到）。非有限值就说「刚回来」，不编一个时长出来。
+  //    另外 `humanDuration` 对 <10s 返回「刚刚」，拼成「刚睡了 刚刚」很别扭 —— 也要排除。
+  const ms = Number(recap.sleepMs);
+  const human = Number.isFinite(ms) ? humanDuration(ms).replace(/前$/, '') : '';
+  const slept = human && human !== '刚刚' ? human : '';
+  const head = slept ? `【群聊背景 · 你刚睡了 ${slept}】` : '【群聊背景 · 你刚回来】';
+
+  const lines = [head];
   lines.push(`气氛：${mood}`);
   if (topics.length) lines.push(`话题：${topics.join(' / ')}`);
   lines.push('（这是给你的背景，正常接话即可，不要提起这段背景本身）');

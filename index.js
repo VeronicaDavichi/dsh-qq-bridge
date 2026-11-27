@@ -298,7 +298,22 @@ export function apply(ctx, rawConfig) {
       });
     }
 
-    // ④ 当前有故障时，直接说「所以什么功能不可用」
+    // ④ 回顾（012）：说清「会不会补背景」。
+    //
+    // ⚠️ 只报**真实存在**的字段。插件 Config 里**没有 recap 组**
+    // （回顾的 5 个配置项是会话级的，走 002 的三层继承），
+    // 所以不能编一个 `config.recap.enabled` 出来 —— 那和 009 修过的坑一样，
+    // 等于在「为什么没生效」里撒谎。
+    out.push({
+      topic: 'recap',
+      reason:
+        '回顾是会话级配置：默认「距上次活动 30 分钟以上」才在睡醒后补一段群聊背景；' +
+        '具体某个群此刻会不会注入，用 /qq-bridge/recap?sessionId= 查',
+      evidence: 'recap 的 5 个字段在会话配置的「回顾」分组里',
+      fix: '想关掉就在该群的会话配置里把「回顾」关掉',
+    });
+
+    // ⑤ 当前有故障时，直接说「所以什么功能不可用」
     try {
       for (const f of faultsForUi(faults.snapshot())) {
         if (f.kind === 'snowluma') continue; // 已经全断了，没必要再解释
@@ -742,13 +757,27 @@ export function apply(ctx, rawConfig) {
               sleepMs: gate.sleepMs,
               values: effValues,
               fetchHistory: (gid, o) => transport.getGroupHistory(gid, o),
-              stream: (args) => llm.stream(args),
+              // ⚠️ `llm` 不是外层变量（2026-11-27 真机踩过：直接写 `llm.stream`
+              //    会抛 `llm is not defined`，而且被 catch 吞成一句「总结调用失败」）。
+              //    provider/model 也必须传 —— 不传会 `NO_ADAPTER / provider "undefined"`
+              //    （同一个坑：quickDecide 那边也是这么处理的）。
+              stream: (args) =>
+                ctx.get('llm').stream({
+                  ...args,
+                  provider: config.llm?.provider || undefined,
+                  model: config.llm?.model || undefined,
+                }),
               log,
             });
             st.lastRecap = { at: Date.now(), ok: rc.ok, reason: rc.reason ?? '', tookMs: rc.tookMs, kept: rc.kept ?? 0 };
             if (rc.ok) {
               injectHiddenContext(session, rc.block);
-              log(`[${key}] 回顾已注入（睡了 ${Math.round(gate.sleepMs / 60000)} 分钟，看了 ${rc.kept} 条，${rc.tookMs}ms）`);
+              // ⚠️ `gate.sleepMs` 在「进程刚启动（lastActivityAt=0）」时是 Infinity，
+              //    直接取整会打出「睡了 Infinity 分钟」（2026-11-27 真机踩到）。
+              const sleptText = Number.isFinite(gate.sleepMs)
+                ? `睡了 ${Math.round(gate.sleepMs / 60000)} 分钟`
+                : '刚启动（没有上次活动记录）';
+              log(`[${key}] 回顾已注入（${sleptText}，看了 ${rc.kept} 条，${rc.tookMs}ms）`);
             } else {
               log(`[${key}] 回顾跳过：${rc.reason}`);
             }
@@ -2286,6 +2315,103 @@ export function apply(ctx, rawConfig) {
    * 从外部完全看不到 `workspace.sessionIds` 里到底有什么 ——
    * 只能靠猜 cwd、猜 attachSession。这个接口把事实直接摊开。
    */
+  /**
+   * 012：回顾的只读诊断 + 测试钩子（GET/POST /qq-bridge/recap?sessionId=）。
+   *
+   * 为什么必须有它：
+   *   休眠是**时间条件**，E2E 不可能等 30 分钟；而「真机验证」又要等白名单群有人说话。
+   *   有了这个接口，就能随时回答「此刻会不会注入、为什么不会」——
+   *   Phase 4 那个没验完的缺口，靠它补。
+   *
+   * 测试钩子的边界（刻意收得很紧）：
+   *   - op=rewind 只在 dryRun=true 或 recap.debugForce=true 时生效
+   *   - 只回拨**内存里**的 lastActivityAt：不写库、不改配置、不影响别的会话
+   *   - 不做类似 /health?inject=... 的通用后门（那种会跟着上生产）
+   */
+  const recapAction = async (query, body) => {
+    const op = String(body?.op ?? query?.op ?? 'status').trim();
+    const sessionId = String(body?.sessionId ?? query?.sessionId ?? '').trim();
+    if (!sessionId) return { ok: false, error: '没指定会话（sessionId 缺失）' };
+    if (!isQqSessionSync(sessionId)) {
+      return { ok: false, isQq: false, error: '这不是 QQ 会话，没有回顾可看' };
+    }
+
+    // 找到这个 sessionId 对应的运行态 key（state 是按 account:scope:id 存的）
+    let key = '';
+    for (const [k] of state) {
+      if (stateKeyMatchesId(k, sessionId)) {
+        key = k;
+        break;
+      }
+    }
+    const st = key ? state.get(key) : null;
+
+    const eff = await effectiveFor(sessionId);
+    const values = eff.values ?? {};
+
+    // ── 测试钩子：把 lastActivityAt 回拨到过去 ──
+    if (op === 'rewind') {
+      const dryRunAll = bots.every((b) => !!b.account.dryRun);
+      const allowed = dryRunAll || values.recapDebugForce === true || config.recap?.debugForce === true;
+      if (!allowed) {
+        return {
+          ok: false,
+          error: '回拨钩子未启用：需要 dryRun=true 或 recap.debugForce=true（生产不开放）',
+        };
+      }
+      if (!st) return { ok: false, error: '找不到运行态（这个会话还没收到过消息）' };
+      const minutes = Math.max(1, Number(body?.minutes ?? 60) || 60);
+      st.lastActivityAt = Date.now() - minutes * 60000;
+      return {
+        ok: true,
+        rewound: minutes,
+        lastActivityAt: st.lastActivityAt,
+        hint: '接下来给这个群发一条消息，就会走「睡醒」分支',
+      };
+    }
+
+    // ── 默认：报状态 ──
+    const gate = shouldRecap({
+      enabled: values.recapEnabled !== false,
+      lastActivityAt: st?.lastActivityAt ?? 0,
+      now: Date.now(),
+      sleepMinutes: values.recapSleepMinutes,
+    });
+
+    // 「会不会真的注入」还要看有没有 system 头（首轮不行）——
+    // 拿不到 session 就报 null，不猜
+    let willInject = false;
+    if (gate.eligible) {
+      willInject = null;
+      try {
+        const sessions = ctx.get('sessions') ?? ctx.sessions;
+        const sess = typeof sessions?.get === 'function' ? sessions.get(sessionId) : undefined;
+        if (sess) willInject = hasSystemHead(sess);
+      } catch {
+        willInject = null;
+      }
+    }
+
+    return {
+      ok: true,
+      isQq: true,
+      sessionId,
+      enabled: values.recapEnabled !== false,
+      sleepMinutes: Number(values.recapSleepMinutes),
+      sleepMs: Number.isFinite(gate.sleepMs) ? gate.sleepMs : null,
+      eligible: gate.eligible,
+      reason: gate.reason,
+      willInject,
+      config: {
+        maxCount: Number(values.recapMaxCount),
+        maxAgeMinutes: Number(values.recapMaxAgeMinutes),
+        maxTokens: Number(values.recapMaxTokens),
+      },
+      // Phase 4 那次回顾的中间结果（内存态，重启即失忆）
+      last: st?.lastRecap ?? null,
+    };
+  };
+
   const diagWorkspaceAction = async (query, body) => {
     const registry = ctx.get('workspaceRegistry');
     if (!registry) return { ok: false, error: 'workspaceRegistry 未就绪' };
@@ -2706,6 +2832,7 @@ export function apply(ctx, rawConfig) {
         // 调试记录（002 Phase 7）：list / detail / clear
         llmCallsAction,
         diagWorkspaceAction,
+        recapAction,
         sessionResetAction,
         log,
       });

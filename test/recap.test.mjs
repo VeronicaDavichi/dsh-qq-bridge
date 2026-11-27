@@ -326,6 +326,21 @@ t('**mood 为空 → 返回空串**（调用方据此跳过注入）', () => {
   assert.strictEqual(formatRecapBlock({ mood: '   ' }), '');
 });
 
+t('**sleepMs=Infinity（刚启动）→ 说「你刚回来」，不编时长**', () => {
+  // 2026-11-27 真机：进程刚启动时 lastActivityAt=0 → sleepMs=Infinity，
+  // 直接拼会打出「睡了 Infinity 分钟」，humanDuration 则算出「NaN 天前」。
+  const s = formatRecapBlock({ mood: 'x', topics: [], sleepMs: Infinity });
+  assert.ok(s.includes('你刚回来'), s);
+  assert.ok(!/Infinity|NaN/.test(s), s);
+});
+
+t('sleepMs=0 / 太小 → 也是「你刚回来」（不出现「刚睡了 刚刚」）', () => {
+  for (const ms of [0, 5000]) {
+    const s = formatRecapBlock({ mood: 'x', topics: [], sleepMs: ms });
+    assert.ok(s.includes('你刚回来'), s);
+    assert.ok(!s.includes('刚刚'), s);
+  }
+});
 t('时长人话：三档', () => {
   assert.strictEqual(humanDuration(5_000), '刚刚');
   assert.strictEqual(humanDuration(45_000), '45 秒前');

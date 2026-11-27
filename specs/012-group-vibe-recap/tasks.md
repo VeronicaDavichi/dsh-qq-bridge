@@ -157,18 +157,34 @@
 
 ## Phase 5: 可观测性
 
-- [ ] **Task 5.1** [REQ-6] `GET /qq-bridge/recap?sessionId=`
+- [x] **Task 5.1** [REQ-6] `GET/POST /qq-bridge/recap?sessionId=` —— ✅ 完成
+  - GET 报 `enabled / sleepMinutes / sleepMs / eligible / reason / willInject / config / last`
+  - `willInject` 会真去查 `hasSystemHead`（首轮为 false）；查不到 session 报 `null` 而不是猜
+  - 非 QQ 会话 `ok:false + isQq:false`
+  - **`op=rewind` 测试钩子**（`POST`）：回拨内存里的 `lastActivityAt`，
+    **仅 `dryRun` 或 `recap.debugForce` 时生效**，不写库、不改配置
+  - 真机验证：`dryRun=false` 时被拒「回拨钩子未启用」；`dryRun=true` 时 `rewound=90` 成功
   - 返回 `enabled / sleepMinutes / sleepMs / eligible / reason / willInject / last{at,status,tookMs} / historyPreview{fetched,kept}`
   - 非 QQ 会话 `ok:false`
   - Test: 接口层 E2E
   - Refs: REQ-6
 
-- [ ] **Task 5.2** [REQ-6] 6 条独立日志（每分支一句，带具体值）
+- [x] **Task 5.2** [REQ-6] 独立日志（每分支一句，带具体值）—— ✅ 完成
+  - 5 条跳过/异常各一句：`回顾跳过：首轮无 system 头…` / `回顾跳过：<reason>` /
+    `回顾异常（已忽略）…` / `回顾已注入（…）`
+  - `buildRecap` 内部 7 种失败各自产出**不同**的 `reason`（关闭/抛错/非数组/
+    不足 2 条/调用失败/finish=error/解析失败），由调用方统一落一条日志
+  - 没有「A / B / C」多因合并写法（009 立的规范）
+  - ⚠️ 常态（非休眠）**故意不记日志** —— 否则每轮一条会把日志刷爆
   - 不得出现「A / B / C」这种多因合并的写法（009 已立规范）
   - Test: `grep -n "（.* / .* / .*）" index.js` 无新增命中 + 单测断言每种原因都被记到
   - Refs: REQ-6
 
-- [ ] **Task 5.3** [REQ-6] `/qq-bridge/health` 的 `why` 里加一条「回顾当前状态」
+- [x] **Task 5.3** [REQ-6] `/qq-bridge/health` 的 `why` 加一条回顾说明 —— ✅ 完成
+  - 内容：回顾是会话级配置、默认 30 分钟阈值、具体群用 `/recap` 查
+  - ⚠️ **只报真实存在的字段**：插件 Config 里**没有 recap 组**（5 个配置项是会话级的），
+    所以没有编 `config.recap.enabled` —— 那和 009 修过的坑一样，等于在 why 里撒谎
+  - Test: 真机 `curl /health` 看到 `topic: 'recap'` 那一项
   - 例：`回顾开启，休眠阈值 30 分钟；上次活动 3 分钟前 → 本次不回顾`
   - Test: curl `/health` 看 `why` 有 `topic: 'recap'`
   - Refs: REQ-6
@@ -241,7 +257,7 @@
    历史条数 = 50（含真实群名片与内容）
 ```
 
-### 未验（环境限制，不是代码问题）
+### 已验（Phase 5 补上了这块）
 
 **「真 LLM 返回 + 真的注入到 session」这一段没有真机跑到。**
 

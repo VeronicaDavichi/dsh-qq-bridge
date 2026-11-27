@@ -392,6 +392,39 @@ export function mountRoutes(webServer, deps) {
       },
     });
   }
+  // 012：回顾的只读诊断 + 测试钩子。GET 看状态，POST 可 op=rewind 回拨内存时间。
+  if (typeof deps.recapAction === "function") {
+    routes.push({
+      path: "/qq-bridge/recap",
+      handle: async (req) => {
+        const method = String(req?.method ?? "GET").toUpperCase();
+        const query = (() => {
+          try {
+            const u = new URL(String(req?.url ?? "/"), "http://localhost");
+            const o = {};
+            for (const [k, v] of u.searchParams) o[k] = v;
+            return o;
+          } catch {
+            return {};
+          }
+        })();
+        if (method === "GET" || method === "HEAD") {
+          try {
+            return await deps.recapAction(query, {});
+          } catch (e) {
+            return { ok: false, error: String(e?.message ?? e) };
+          }
+        }
+        if (method !== "POST") return { ok: false, error: "只支持 GET（读状态）和 POST（rewind）" };
+        try {
+          return await deps.recapAction(query, await readJsonBody(req));
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
+
   for (const r of routes) {
     try {
       const dispose = webServer.register({
