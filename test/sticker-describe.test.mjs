@@ -191,11 +191,12 @@ await t('**manual 的条目根本不在处理列表里**', () => withDb(async (d
 
 await t('**单张失败不拖垮整批**', () => withDb(async (db) => {
   syncStickers(db, ACC, [item('1'), item('2'), item('3')], { complete: true });
-  let n = 0;
+  // ⚠️ 按 url 失败，而不是「第二次调用就失败」：
+  //    现在失败会重试一次（maxRetries 默认 1），用调用次序当条件的话
+  //    重试那一下会「碰巧成功」，测出来的就不是「一张坏了」了。
   const { deps } = mkDeps({
-    download: async () => {
-      n++;
-      if (n === 2) throw new Error('网络炸了');
+    download: async (url) => {
+      if (String(url).includes('/2.gif')) throw new Error('网络炸了');
       return { data: new Uint8Array([1]), mediaType: 'image/gif' };
     },
     describe: async () => '装死',
@@ -231,7 +232,9 @@ await t('下载超时会中断（不永远卡住）', () => withDb(async (db) =>
     download: () => new Promise(() => {}), // 永远不 resolve
   });
   const t0 = Date.now();
-  const r = await redecorateStickers({ db, account: ACC, deps, timeoutMs: 100 });
+  // maxRetries=0：这条测的是「超时本身能中断」，不是重试（timeoutMs 有 1s 下限，
+  // 带重试会花 2s 以上，那是另一条测试的事）
+  const r = await redecorateStickers({ db, account: ACC, deps, timeoutMs: 100, maxRetries: 0 });
   const spent = Date.now() - t0;
   assert.strictEqual(r.failed, 1);
   assert.ok(spent < 2000, `该在超时后返回，实际花了 ${spent}ms`);
@@ -275,6 +278,109 @@ await t('返回里带耗时', () => withDb(async (db) => {
   const { deps } = mkDeps();
   const r = await redecorateStickers({ db, account: ACC, deps, timeoutMs: 2000 });
   assert.ok(typeof r.ms === 'number' && r.ms >= 0);
+}));
+
+console.log('\n=== 失败重试 & 逐条进度（2026-11-27 后台化时补）===');
+
+await t('**失败一次 → 重试成功**（一次网络抖动不该让这张永远没描述）', () => withDb(async (db) => {
+  syncStickers(db, ACC, [item('1')], { complete: true });
+  let n = 0;
+  const { deps } = mkDeps({
+    download: async () => {
+      n++;
+      if (n === 1) throw new Error('网络抖了一下');
+      return { data: new Uint8Array([1]), mediaType: 'image/gif' };
+    },
+  });
+  const r = await redecorateStickers({ db, account: ACC, deps, timeoutMs: 2000 });
+  assert.strictEqual(r.done, 1, '重试该把它救回来');
+  assert.strictEqual(r.failed, 0, '救回来的不该算失败');
+  assert.strictEqual(r.retried, 1, '要能看出重试了几次');
+  assert.strictEqual(listStickers(db, ACC)[0].noteSource, 'auto');
+}));
+
+await t('确定性失败（内网 url）**不重试**', () => withDb(async (db) => {
+  syncStickers(db, ACC, [item('1', { url: 'http://10.0.0.9/x.gif' })], { complete: true });
+  const { deps, calls } = mkDeps();
+  const r = await redecorateStickers({ db, account: ACC, deps, timeoutMs: 2000 });
+  assert.strictEqual(r.failed, 1);
+  assert.strictEqual(r.retried, 0, 'url 非法重试也是白试');
+  assert.strictEqual(calls.download.length, 0);
+}));
+
+await t('maxRetries=0 → 完全不重试（可显式关掉）', () => withDb(async (db) => {
+  syncStickers(db, ACC, [item('1')], { complete: true });
+  let n = 0;
+  const { deps } = mkDeps({
+    download: async () => {
+      n++;
+      throw new Error('一直炸');
+    },
+  });
+  const r = await redecorateStickers({ db, account: ACC, deps, timeoutMs: 2000, maxRetries: 0 });
+  assert.strictEqual(r.failed, 1);
+  assert.strictEqual(r.retried, 0);
+  assert.strictEqual(n, 1, '只该试一次');
+}));
+
+await t('重试后仍失败 → 只算**一次**失败，原因保留', () => withDb(async (db) => {
+  syncStickers(db, ACC, [item('1')], { complete: true });
+  let n = 0;
+  const { deps } = mkDeps({
+    download: async () => {
+      n++;
+      throw new Error('一直炸');
+    },
+  });
+  const r = await redecorateStickers({ db, account: ACC, deps, timeoutMs: 2000 });
+  assert.strictEqual(r.failed, 1, '两次失败不能算成两张');
+  assert.strictEqual(r.retried, 1);
+  assert.strictEqual(r.errors.length, 1);
+  assert.strictEqual(r.errors[0].id, `${ACC}_1`);
+  assert.ok(r.errors[0].reason.includes('一直炸'));
+  assert.strictEqual(n, 2, '默认重试 1 轮 = 一共试 2 次');
+}));
+
+await t('onItem 每张都报最终状态（后台进度靠它）', () => withDb(async (db) => {
+  syncStickers(db, ACC, [item('1'), item('2', { url: 'http://192.168.0.5/x.gif' })], { complete: true });
+  const { deps } = mkDeps();
+  const seen = [];
+  await redecorateStickers({
+    db, account: ACC, deps, timeoutMs: 2000,
+    onItem: (x) => seen.push(`${x.id.split('_')[1]}:${x.status}:${x.attempt}`),
+  });
+  assert.deepStrictEqual(seen, ['1:done:1', '2:failed:1']);
+}));
+
+await t('onItem 在重试时报 attempt=2，且成功会覆盖掉之前的 failed', () => withDb(async (db) => {
+  syncStickers(db, ACC, [item('1')], { complete: true });
+  let n = 0;
+  const { deps } = mkDeps({
+    download: async () => {
+      n++;
+      if (n === 1) throw new Error('抖了一下');
+      return { data: new Uint8Array([1]), mediaType: 'image/gif' };
+    },
+  });
+  const seen = [];
+  const r = await redecorateStickers({
+    db, account: ACC, deps, timeoutMs: 2000,
+    onItem: (x) => seen.push(`${x.status}:${x.attempt}`),
+  });
+  assert.deepStrictEqual(seen, ['failed:1', 'done:2']);
+  assert.deepStrictEqual([r.done, r.failed, r.skipped], [1, 0, 0]);
+}));
+
+await t('onItem 抛错不影响整批（观察者坏了也得把活干完）', () => withDb(async (db) => {
+  syncStickers(db, ACC, [item('1'), item('2')], { complete: true });
+  const { deps } = mkDeps();
+  const r = await redecorateStickers({
+    db, account: ACC, deps, timeoutMs: 2000,
+    onItem: () => {
+      throw new Error('观察者炸了');
+    },
+  });
+  assert.strictEqual(r.done, 2);
 }));
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);

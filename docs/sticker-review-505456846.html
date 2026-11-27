@@ -1,0 +1,2285 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>表情标注对照 · 505456846</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#e6edf3;--dim:#8b949e;--acc:#58a6ff;--ok:#3fb950;--warn:#d29922;--bad:#f85149}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 -apple-system,"Segoe UI",system-ui,"Microsoft YaHei",sans-serif}
+header{position:sticky;top:0;z-index:9;background:rgba(13,17,23,.96);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:14px 20px}
+h1{margin:0 0 10px;font-size:17px;font-weight:600}
+.stats{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 11px;font-size:12.5px}
+.stat b{color:var(--acc);font-size:15px;margin-left:4px}
+.bar{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+button{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:5px 11px;font-size:12.5px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);color:#0d1117;border-color:var(--acc);font-weight:600}
+input[type=search]{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:6px 11px;font-size:12.5px;min-width:220px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px;padding:16px 20px 60px}
+.card{display:flex;gap:11px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}
+.card.flagged{border-color:var(--warn);box-shadow:0 0 0 1px rgba(210,153,34,.25)}
+.thumb{flex:0 0 96px;height:96px;background:#0b0f14;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.thumb img{max-width:100%;max-height:100%;object-fit:contain}
+.meta{min-width:0;flex:1}
+.top{display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--dim);margin-bottom:4px}
+.no{font-weight:700;color:var(--fg)}
+code{font-family:ui-monospace,Consolas,monospace;font-size:11px;background:#0b0f14;padding:1px 5px;border-radius:4px}
+.desc{font-size:12px;color:var(--dim);margin-bottom:4px;word-break:break-word}
+.desc b{color:var(--acc);font-weight:600;margin-right:5px;font-size:11px}
+.note{font-size:13px;margin-bottom:6px;word-break:break-word}
+.tags{display:flex;flex-wrap:wrap;gap:4px}
+.b{font-size:10.5px;padding:1px 6px;border-radius:999px;border:1px solid var(--line)}
+.b-desc{color:var(--ok);border-color:rgba(63,185,80,.45)}
+.b-vis{color:var(--dim)}
+.b-tag{color:var(--acc);border-color:rgba(88,166,255,.45)}
+.b-notag{color:var(--bad);border-color:rgba(248,81,73,.45)}
+.b-tmpl{color:var(--warn);border-color:rgba(210,153,34,.45)}
+.flag{margin-top:6px;font-size:11.5px;color:var(--warn);border-top:1px dashed var(--line);padding-top:5px}
+.hide{display:none}
+footer{padding:0 20px 40px;color:var(--dim);font-size:12px}
+footer li{margin:3px 0}
+</style></head><body>
+<header>
+  <h1>表情标注对照 · 账号 505456846</h1>
+  <div class="stats">
+    <div class="stat">总数<b>218</b></div>
+    <div class="stat">有 QQ 原备注<b>63</b></div>
+    <div class="stat">纯视觉标注<b>155</b></div>
+    <div class="stat">有标签<b>201</b></div>
+    <div class="stat">无标签<b>17</b></div>
+    <div class="stat">含套话<b>135</b></div>
+    <div class="stat">已标疑<b>5</b></div>
+  </div>
+  <div class="bar">
+    <button class="on" data-f="all">全部</button>
+    <button data-f="desc">有原备注</button>
+    <button data-f="vis">纯视觉（无备注）</button>
+    <button data-f="notags">无标签（发不出去）</button>
+    <button data-f="tmpl">含套话</button>
+    <button data-f="flag">🚩 怀疑跑偏</button>
+    <input type="search" id="q" placeholder="搜备注 / 标注 / 标签…">
+  </div>
+</header>
+<div class="grid" id="grid">
+<div class="card" data-no="1" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发出极其离谱或逆天的言论时用来表达震惊和无语。 麻 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_00B7357E56D4BBBD94FA5059FE5FD8B6_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#1</span><code>FE5FD8B6</code></div>
+    
+    <div class="note">看到群友发出极其离谱或逆天的言论时用来表达震惊和无语。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 草</span><span class="b b-tmpl">套话：离谱/无语/逆天/震惊</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="2" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方发了让人极度无语或离谱的内容时用来表达无奈和嫌弃 乐 冒泡">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_011C513F863C2E06E0DB6FF9673578F5_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#2</span><code>673578F5</code></div>
+    
+    <div class="note">对方发了让人极度无语或离谱的内容时用来表达无奈和嫌弃</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · 冒泡</span><span class="b b-tmpl">套话：离谱/无语/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="3" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 别人分享优秀操作或观点时，发它表示认可与赞赏。 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_05E9916F48C1561BA1CF91C369276477_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#3</span><code>69276477</code></div>
+    
+    <div class="note">别人分享优秀操作或观点时，发它表示认可与赞赏。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="4" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方发了离谱的话时发这张图表示无语又无奈 麻 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_05FF8C53035B7C2791A2D9C79A99DB32_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#4</span><code>9A99DB32</code></div>
+    
+    <div class="note">对方发了离谱的话时发这张图表示无语又无奈</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 草</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="5" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 看到可爱事物时表达被萌到心化了的喜爱 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_064C1FC9D5C69F5E1860E7FF08A6C309_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#5</span><code>08A6C309</code></div>
+    
+    <div class="note">看到可爱事物时表达被萌到心化了的喜爱</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="6" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 朋友骑车带你却把你甩飞时用来吐槽 excluded">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0693AA670BCAA69CAD6907B2A6094D56_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#6</span><code>A6094D56</code></div>
+    
+    <div class="note">朋友骑车带你却把你甩飞时用来吐槽</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">excluded</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="7" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 被人催更或追问时满头大汗地表示心虚和慌张 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_06CC35FBDA5953247BABBD1AA5AAD309_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#7</span><code>A5AAD309</code></div>
+    
+    <div class="note">被人催更或追问时满头大汗地表示心虚和慌张</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span></div>
+    
+  </div>
+</div>
+<div class="card flagged" data-no="8" data-desc="1" data-tags="1" data-flag="1" data-tmpl="0" data-text="无生命体征雕 朋友熬夜打游戏不回消息时发图调侃他是不是没生命体征了 装死 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_075ADD1507532E93C734676DFDBE28E3_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#8</span><code>FDBE28E3</code></div>
+    <div class="desc"><b>QQ 原备注</b>无生命体征雕</div>
+    <div class="note">朋友熬夜打游戏不回消息时发图调侃他是不是没生命体征了</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">装死 · 麻</span></div>
+    <div class="flag">🚩 备注「无生命体征雕」，标注编出「熬夜打游戏不回消息」，图上只有「喂！喂！」</div>
+  </div>
+</div>
+<div class="card" data-no="9" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方发了让人极度无语的离谱言论时用来表达冷漠鄙视 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_07CF9D3AC776368213B5D4870E278121_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#9</span><code>0E278121</code></div>
+    
+    <div class="note">对方发了让人极度无语的离谱言论时用来表达冷漠鄙视</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="10" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 有人装杯或说大话时发它表示不屑和嘲讽 excluded">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0804F3DB187C03B3E1A05842C860541A_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#10</span><code>C860541A</code></div>
+    
+    <div class="note">有人装杯或说大话时发它表示不屑和嘲讽</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">excluded</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="11" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发言过于逆天离谱时用来吐槽自己不够变态跟不上节奏 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0900E9287BA04350A152C684385BDA3B_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#11</span><code>385BDA3B</code></div>
+    
+    <div class="note">群友发言过于逆天离谱时用来吐槽自己不够变态跟不上节奏</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="12" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发逆天言论时用来表达极度无语和心累 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0A50FDB0DD03AA4219C64D3056FCD3AF_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#12</span><code>56FCD3AF</code></div>
+    
+    <div class="note">看到群友发逆天言论时用来表达极度无语和心累</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草</span><span class="b b-tmpl">套话：无语/逆天/心累</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="13" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发逆天言论时用来表达无语和嫌弃 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0B46DEDA4E1213B18C8C8ACA7E843AAD_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#13</span><code>7E843AAD</code></div>
+    
+    <div class="note">看到群友发逆天言论时用来表达无语和嫌弃</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：无语/逆天/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="14" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 朋友分享好消息或取得成就时发图祝贺庆祝 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0BDF8E9C621860AA76A2C8C4743C4B4E_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#14</span><code>743C4B4E</code></div>
+    
+    <div class="note">朋友分享好消息或取得成就时发图祝贺庆祝</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="15" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 朋友发出离谱尖叫或怪声时用来吐槽对方叫得像无糖芋泥面包 冒泡">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0CB6BDFA9D1F779A04D2BB8764B4A372_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#15</span><code>64B4A372</code></div>
+    
+    <div class="note">朋友发出离谱尖叫或怪声时用来吐槽对方叫得像无糖芋泥面包</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">冒泡</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="16" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 听到离谱发言时满脸震惊又强装镇定 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0D398821F99DD06BE4020DD5E5FBF331_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#16</span><code>E5FBF331</code></div>
+    
+    <div class="note">听到离谱发言时满脸震惊又强装镇定</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷</span><span class="b b-tmpl">套话：离谱/震惊</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="17" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="草 别人问了个让人摸不着头脑的问题时发它表示疑惑 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0D73CE83E010E03403CBE5C0B9CA02AA_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#17</span><code>B9CA02AA</code></div>
+    <div class="desc"><b>QQ 原备注</b>草</div>
+    <div class="note">别人问了个让人摸不着头脑的问题时发它表示疑惑</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">草</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="18" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 朋友遇到倒霉事哭诉时用来表达心疼又好笑 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0D9CFB7504D413274E0DC6E5358722EF_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#18</span><code>358722EF</code></div>
+    
+    <div class="note">朋友遇到倒霉事哭诉时用来表达心疼又好笑</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="19" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="拍完记得装回去好吗 有人拆台或搞破坏后，提醒对方别忘了恢复原样。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0EAFFF58A2DE08067C8D4505C96F6366_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#19</span><code>C96F6366</code></div>
+    <div class="desc"><b>QQ 原备注</b>拍完记得装回去好吗</div>
+    <div class="note">有人拆台或搞破坏后，提醒对方别忘了恢复原样。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="20" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群友上班上课期间闲聊或偷懒时，发这张图表示自己正在摸鱼。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_0FAF765AF27CCB3CE65C84DA02DF876F_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#20</span><code>02DF876F</code></div>
+    
+    <div class="note">群友上班上课期间闲聊或偷懒时，发这张图表示自己正在摸鱼。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="21" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="德棍degun在东线战场经过冷冻而僵硬的 有人吹牛说冬天不怕冷时用来嘲讽 乐 excluded">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_10015908B80E31C2BD2C0D7DECD1FB57_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#21</span><code>ECD1FB57</code></div>
+    <div class="desc"><b>QQ 原备注</b>德棍degun在东线战场经过冷冻而僵硬的</div>
+    <div class="note">有人吹牛说冬天不怕冷时用来嘲讽</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">乐 · excluded</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="22" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="你这像素是用这个拍的吗 有人发来画质极差的截图或照片时，用来吐槽对方像素太低。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_10368A6237851D01016646FD24358689_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#22</span><code>24358689</code></div>
+    <div class="desc"><b>QQ 原备注</b>你这像素是用这个拍的吗</div>
+    <div class="note">有人发来画质极差的截图或照片时，用来吐槽对方像素太低。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="23" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 有人装腔作势或说大话时发它表示不屑和无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_1262D9B16938FBD16C9A82237C865FA4_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#23</span><code>7C865FA4</code></div>
+    
+    <div class="note">有人装腔作势或说大话时发它表示不屑和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="24" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="你说的这个朋友到底是不是你自己 有人找借口掩饰自己时，发图调侃他说的朋友是不是本人。 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_13C8D3645C4B7C494F5D52CABA2E28DA_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#24</span><code>BA2E28DA</code></div>
+    <div class="desc"><b>QQ 原备注</b>你说的这个朋友到底是不是你自己</div>
+    <div class="note">有人找借口掩饰自己时，发图调侃他说的朋友是不是本人。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">绷</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="25" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 朋友发了极其离谱的逆天言论时用来表达无语和看傻子的眼神 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_17CF5021658F282B2E24DC97951214AB_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#25</span><code>951214AB</code></div>
+    
+    <div class="note">朋友发了极其离谱的逆天言论时用来表达无语和看傻子的眼神</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">装死</span><span class="b b-tmpl">套话：离谱/无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card flagged" data-no="26" data-desc="0" data-tags="1" data-flag="1" data-tmpl="1" data-text=" 看到群友发出极其离谱的言论时，用来表达震惊和无语。 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_18BB97904EDFA19063AD1CF559792F87_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#26</span><code>59792F87</code></div>
+    
+    <div class="note">看到群友发出极其离谱的言论时，用来表达震惊和无语。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷</span><span class="b b-tmpl">套话：离谱/无语/震惊</span></div>
+    <div class="flag">🚩 与 8570F523 措辞不同但意思几乎一样，至少一张错</div>
+  </div>
+</div>
+<div class="card" data-no="27" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="他媽的血压 看到有人发离谱言论气得血压飙升时用来表达无语和暴躁 急 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_1D3E89AAD093D22597D96198AE5E4506_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#27</span><code>AE5E4506</code></div>
+    <div class="desc"><b>QQ 原备注</b>他媽的血压</div>
+    <div class="note">看到有人发离谱言论气得血压飙升时用来表达无语和暴躁</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">急 · 麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="28" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 朋友展示离谱厨艺时用它表示期待和夸赞 excluded">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_1DF9759BF4DB435E395C5D0E93423E1A_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#28</span><code>93423E1A</code></div>
+    
+    <div class="note">朋友展示离谱厨艺时用它表示期待和夸赞</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">excluded</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="29" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="mbc水哈哈好啊 对方吹牛或说离谱话时发这张图表示嘲讽大笑 乐 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_2216DF9115843C4B373C9E8D1973C6E3_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#29</span><code>1973C6E3</code></div>
+    <div class="desc"><b>QQ 原备注</b>MBC水哈哈好啊</div>
+    <div class="note">对方吹牛或说离谱话时发这张图表示嘲讽大笑</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">乐 · 草</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="30" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="genesis他在生命的每个阶段 有人一本正经地吹牛或说离谱话时，用来表示无语和看穿。 绷 典 孝">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_2271E55095A2A54D2CFB1B26C2CBC8BE_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#30</span><code>C2CBC8BE</code></div>
+    <div class="desc"><b>QQ 原备注</b>GENESIS他在生命的每个阶段</div>
+    <div class="note">有人一本正经地吹牛或说离谱话时，用来表示无语和看穿。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">绷 · 典 · 孝</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="31" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="您缺笔还是纸还是电脑键盘会用word吗手 有人求文却不说平台账号时催对方给lof或ao3的id 急 催更">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_22DAC7F27516E4007CFC77552292BB26_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#31</span><code>2292BB26</code></div>
+    <div class="desc"><b>QQ 原备注</b>您缺笔还是纸还是电脑键盘会用Word吗手</div>
+    <div class="note">有人求文却不说平台账号时催对方给lof或AO3的id</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">急 · 催更</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="32" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="mbc我都看不下去了贴韩剧吧 有人反复作死或操作太离谱时，用来表达实在看不下去 麻 急">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_236EC38EE6450F2D07D232E75BED7C7F_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#32</span><code>5BED7C7F</code></div>
+    <div class="desc"><b>QQ 原备注</b>mBC我都看不下去了贴韩剧吧</div>
+    <div class="note">有人反复作死或操作太离谱时，用来表达实在看不下去</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻 · 急</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="33" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 遇到极度伤心或崩溃的事时用来夸张表达自己泪流成河 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_24223CAF28BB88C3BFA46D1B44655882_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#33</span><code>44655882</code></div>
+    
+    <div class="note">遇到极度伤心或崩溃的事时用来夸张表达自己泪流成河</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="34" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 对方一直不回消息，我伸手试探却只等到冷雨 麻 excluded">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_25C0FCDBF64BA9C02D6FD0127C56F99D_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#34</span><code>7C56F99D</code></div>
+    
+    <div class="note">对方一直不回消息，我伸手试探却只等到冷雨</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · excluded</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="35" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发逆天言论时用来表达嫌弃和无语。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_27802D0A8390A4BBFB37F6ECFCFBDED1_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#35</span><code>FCFBDED1</code></div>
+    
+    <div class="note">看到群友发逆天言论时用来表达嫌弃和无语。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：无语/逆天/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="36" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 熬夜赶工或打游戏累了，瘫在椅子上喝饮料摆烂时发。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_2A096EAF507F893C950BDC9467D08FBE_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#36</span><code>67D08FBE</code></div>
+    
+    <div class="note">熬夜赶工或打游戏累了，瘫在椅子上喝饮料摆烂时发。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="37" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发病或说离谱话时，发此图催其赶紧去治病出院。 麻 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_2A0DC9E85D7042C2AB7220A324A585B2_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#37</span><code>24A585B2</code></div>
+    
+    <div class="note">群友发病或说离谱话时，发此图催其赶紧去治病出院。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 草</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="38" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到队友操作离谱或说出蠢话时，用来表达无语和疑惑。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_2AF001AEF8027B53A8A27130C224F5E5_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#38</span><code>C224F5E5</code></div>
+    
+    <div class="note">看到队友操作离谱或说出蠢话时，用来表达无语和疑惑。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="39" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群里潜水看大家聊天时冒泡表示自己一直在暗中观察。 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_2B28C93B46D26985B3077E06BB082BB8_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#39</span><code>BB082BB8</code></div>
+    
+    <div class="note">群里潜水看大家聊天时冒泡表示自己一直在暗中观察。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">装死</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="40" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="哈哈哈 群里太吵或有人刷屏时，发它表示要调低音量或让大家安静。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_2B51C4567051F4A2B1180D3508258E83_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#40</span><code>08258E83</code></div>
+    <div class="desc"><b>QQ 原备注</b>哈哈哈</div>
+    <div class="note">群里太吵或有人刷屏时，发它表示要调低音量或让大家安静。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="41" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 朋友分享可爱事物时发它表示被萌到 乐 excluded">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_2C078B400FBA9834754F1CBE7C4CB1ED_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#41</span><code>7C4CB1ED</code></div>
+    
+    <div class="note">朋友分享可爱事物时发它表示被萌到</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · excluded</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="42" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方提出离谱要求时发这个表示强烈反对和无语 装死 冒泡">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_2DED0B8390181301993CD9B6636C06EC_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#42</span><code>636C06EC</code></div>
+    
+    <div class="note">对方提出离谱要求时发这个表示强烈反对和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">装死 · 冒泡</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="43" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 有人提出看似正经实则离谱的建议时用来敷衍赞同 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_303783C690AAE936EFA6B8AC35BB1C82_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#43</span><code>35BB1C82</code></div>
+    
+    <div class="note">有人提出看似正经实则离谱的建议时用来敷衍赞同</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="44" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="拉鸡巴倒吧老子都在政协给新中国工作了你们 有人拿封建老一套说事时用来嘲讽对方落后离谱。 典 孝">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_30D49F59D349CB826C41692D2F0ABF52_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#44</span><code>2F0ABF52</code></div>
+    <div class="desc"><b>QQ 原备注</b>拉鸡巴倒吧老子都在政协给新中国工作了你们</div>
+    <div class="note">有人拿封建老一套说事时用来嘲讽对方落后离谱。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">典 · 孝</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="45" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="其他退出该群只要我按下这个键你群就全是d 群友装逼吹牛时发图威胁要按下按钮让全群变大佬 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_30F0087ACFDE5E62EEF9C625288AB5FE_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#45</span><code>288AB5FE</code></div>
+    <div class="desc"><b>QQ 原备注</b>其他退出该群只要我按下这个键你群就全是d</div>
+    <div class="note">群友装逼吹牛时发图威胁要按下按钮让全群变大佬</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">草</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="46" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 对方开始长篇大论时用这张芙宁娜歪嘴笑表情表示看戏 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_3268839EC097A9576E1AF88FD15F5F22_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#46</span><code>D15F5F22</code></div>
+    
+    <div class="note">对方开始长篇大论时用这张芙宁娜歪嘴笑表情表示看戏</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="47" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 有人提出离谱要求或说蠢话时用来搞笑地宣判对方死刑 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_33400642B2107BDD9295B5190F3FD7B5_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#47</span><code>0F3FD7B5</code></div>
+    
+    <div class="note">有人提出离谱要求或说蠢话时用来搞笑地宣判对方死刑</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="48" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友提出离谱要求时流汗无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_34010A6B4A6A7DC0CF8DCFF12C6A261D_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#48</span><code>2C6A261D</code></div>
+    
+    <div class="note">看到群友提出离谱要求时流汗无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="49" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 看到群友装萌新或卖惨时用来调侃对方可爱又欠揍 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_35E27365EFE3D2F7628DA396D5579987_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#49</span><code>D5579987</code></div>
+    
+    <div class="note">看到群友装萌新或卖惨时用来调侃对方可爱又欠揍</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="50" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 复习到脑子快炸了或看到别人疯狂内卷时用来吐槽。 典 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_379D71EE6DC58E96BEAC9334B2BB4699_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#50</span><code>B2BB4699</code></div>
+    
+    <div class="note">复习到脑子快炸了或看到别人疯狂内卷时用来吐槽。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 绷</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="51" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 朋友分享美食或下午茶时，表示自己正在享用并开心围观。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_3802069B4BEBC5FC37E944D7DD966B12_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#51</span><code>DD966B12</code></div>
+    
+    <div class="note">朋友分享美食或下午茶时，表示自己正在享用并开心围观。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="52" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 对方发了很可爱的内容时用来卖萌贴贴 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_3862730EC5FBA426356F64D252E09C04_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#52</span><code>52E09C04</code></div>
+    
+    <div class="note">对方发了很可爱的内容时用来卖萌贴贴</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="53" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="我即使是死了钉在棺村里了也要用腐朽的声音 有人想撤回刚发的离谱消息时，发图嘲讽他撤了也没用自己已看见。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_38F610274C55FCAF6E7BA1221A6F83CF_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#53</span><code>1A6F83CF</code></div>
+    <div class="desc"><b>QQ 原备注</b>我即使是死了钉在棺村里了也要用腐朽的声音</div>
+    <div class="note">有人想撤回刚发的离谱消息时，发图嘲讽他撤了也没用自己已看见。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">乐</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="54" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 有人装杯或说大话时发这张图表示冷眼旁观并带点不屑 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_3930FB64B3E05CFCCB2B327EFF35EFFC_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#54</span><code>FF35EFFC</code></div>
+    
+    <div class="note">有人装杯或说大话时发这张图表示冷眼旁观并带点不屑</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="55" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="考哥 有人把角色和声优强行关联时用来吐槽制止 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_3B1A4C91EB08B44E3E38B13BDC9D2F26_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#55</span><code>DC9D2F26</code></div>
+    <div class="desc"><b>QQ 原备注</b>考哥</div>
+    <div class="note">有人把角色和声优强行关联时用来吐槽制止</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="56" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="小陶罐也很担心呢 朋友遇到麻烦时发图表达关切和担忧 excluded">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_3B29B96FAD250C6A1FF27161E4A3FBEF_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#56</span><code>E4A3FBEF</code></div>
+    <div class="desc"><b>QQ 原备注</b>小陶罐也很担心呢</div>
+    <div class="note">朋友遇到麻烦时发图表达关切和担忧</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">excluded</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="57" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="meaicaniaadyendopres 群友炫耀各种支付方式或哭穷时，发图吐槽自己所有渠道都没钱。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_3B3EE996564A3C23A870101A7F622F80_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#57</span><code>7F622F80</code></div>
+    <div class="desc"><b>QQ 原备注</b>MEAICANiaadyenDOPRES</div>
+    <div class="note">群友炫耀各种支付方式或哭穷时，发图吐槽自己所有渠道都没钱。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="58" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 朋友发来离谱消息时用锤子敲头表示无语和想打人 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_46B6E4C00FF3E75FBA82E14117BDC204_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#58</span><code>17BDC204</code></div>
+    
+    <div class="note">朋友发来离谱消息时用锤子敲头表示无语和想打人</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="59" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群里有人刚睡醒冒泡或长时间没回消息时发图调侃。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_473C5AF3433C05692D1F7D93DDF1BA3A_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#59</span><code>DDF1BA3A</code></div>
+    
+    <div class="note">群里有人刚睡醒冒泡或长时间没回消息时发图调侃。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="60" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 朋友发来难吃或寡淡的食物照片时，用它吐槽这面包的报复。 装死 excluded 冒泡">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_47B2EDF868C9407B89E976078A49BCED_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#60</span><code>8A49BCED</code></div>
+    
+    <div class="note">朋友发来难吃或寡淡的食物照片时，用它吐槽这面包的报复。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">装死 · excluded · 冒泡</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="61" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="绝不出来了 当群里话题离谱到层层套娃或陷入死循环时用来表达彻底无语。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_486E43E513FF9DA4EA8E135D6D4BB944_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#61</span><code>6D4BB944</code></div>
+    <div class="desc"><b>QQ 原备注</b>绝不出来了</div>
+    <div class="note">当群里话题离谱到层层套娃或陷入死循环时用来表达彻底无语。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="62" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到离谱发言时用来表达极度无语和呆滞 乐 冒泡">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_488F4BF2A1DE9F659644BFBAD20774A5_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#62</span><code>D20774A5</code></div>
+    
+    <div class="note">看到离谱发言时用来表达极度无语和呆滞</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · 冒泡</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="63" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到别人把中文随意拼接出离谱句子时表达震惊 绷 草 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_48C82482784AABE1782D2B0332325B27_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#63</span><code>32325B27</code></div>
+    
+    <div class="note">看到别人把中文随意拼接出离谱句子时表达震惊</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷 · 草 · 麻</span><span class="b b-tmpl">套话：离谱/震惊</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="64" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 有人炫耀吃大餐或抱怨伙食差时，发图调侃对方没口福。 典 梗">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_498CC7BB919BAE5B7F308FFA59BEAD1F_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#64</span><code>59BEAD1F</code></div>
+    
+    <div class="note">有人炫耀吃大餐或抱怨伙食差时，发图调侃对方没口福。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 梗</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="65" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 有人一直盯着你看或暗中观察时，发这张图调侃对方像猫头鹰一样盯着自己。 装死 冒泡">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_4B1F3DDD50E7B5CD4F6289443626CAF3_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#65</span><code>3626CAF3</code></div>
+    
+    <div class="note">有人一直盯着你看或暗中观察时，发这张图调侃对方像猫头鹰一样盯着自己。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">装死 · 冒泡</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="66" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="801太怪了准备把群友弹射出去 群友发言太离谱时，用来调侃想把他弹射出去。 绷 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_4B910858C7D025FE4EF1ECA7B0C31A3F_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#66</span><code>B0C31A3F</code></div>
+    <div class="desc"><b>QQ 原备注</b>801太怪了准备把群友弹射出去</div>
+    <div class="note">群友发言太离谱时，用来调侃想把他弹射出去。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">绷 · 典</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="67" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群里有人疯狂刷屏或发违规内容时，用来警告大家要严肃安静。 草 管理">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_4BAF19C51795B2B64B444829937D9EF0_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#67</span><code>937D9EF0</code></div>
+    
+    <div class="note">群里有人疯狂刷屏或发违规内容时，用来警告大家要严肃安静。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草 · 管理</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="68" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群里有人刚放完狠话又秒怂道歉时发它嘲讽。 草 管理">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_4E0358A5E1C70E86D1424F201FEB0AEA_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#68</span><code>1FEB0AEA</code></div>
+    
+    <div class="note">群里有人刚放完狠话又秒怂道歉时发它嘲讽。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草 · 管理</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="69" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方发了极其离谱的话时用来表达无语和看傻子的神情 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_4EB735DDD1BA6044EDC5E8C22F36F9C6_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#69</span><code>2F36F9C6</code></div>
+    
+    <div class="note">对方发了极其离谱的话时用来表达无语和看傻子的神情</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="70" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友提出离谱要求时发图表示我要拿望远镜看看你脑子在想什么 乐 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_4EB7B30B9292DBBBE2F77FCF359C2DBB_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#70</span><code>359C2DBB</code></div>
+    
+    <div class="note">群友提出离谱要求时发图表示我要拿望远镜看看你脑子在想什么</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · 草</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="71" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方一直不回消息时发这张图表达委屈和无语。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_4F459D491D4B26FD1E0727C6BDCCDBB5_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#71</span><code>BDCCDBB5</code></div>
+    
+    <div class="note">对方一直不回消息时发这张图表达委屈和无语。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="72" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="gif 看到群友发了极其离谱或搞笑的内容时用来憋笑 乐 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_5053F53E421CF4F512D00E3C57671637_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#72</span><code>57671637</code></div>
+    <div class="desc"><b>QQ 原备注</b>GIF</div>
+    <div class="note">看到群友发了极其离谱或搞笑的内容时用来憋笑</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">乐 · 绷</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="73" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发逆天言论时用来表达气到破防又无可奈何 急">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_505E2E4A8BE1D04029879E8C2B3940DA_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#73</span><code>2B3940DA</code></div>
+    
+    <div class="note">看到群友发逆天言论时用来表达气到破防又无可奈何</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">急</span><span class="b b-tmpl">套话：逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="74" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 朋友提出离谱计划时发它表示无语又无奈 乐 冒泡">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_5446073DE4E83CDD6485CF936322DC89_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#74</span><code>6322DC89</code></div>
+    
+    <div class="note">朋友提出离谱计划时发它表示无语又无奈</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · 冒泡</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="75" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群里气氛热闹大家都在嗨时发它一起蹦迪 乐 冒泡">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_5533BCB551A59F1A259AE11DD00C5A4F_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#75</span><code>D00C5A4F</code></div>
+    
+    <div class="note">群里气氛热闹大家都在嗨时发它一起蹦迪</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · 冒泡</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="76" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方发了很离谱的话时用来表示无奈又好笑 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_556B7C521C94D1C1792A5CD6A3B6950F_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#76</span><code>A3B6950F</code></div>
+    
+    <div class="note">对方发了很离谱的话时用来表示无奈又好笑</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card flagged" data-no="77" data-desc="1" data-tags="1" data-flag="1" data-tmpl="1" data-text="太太 朋友发癫说离谱话时用来表示极度无语和嫌弃 急 催更">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_5631B44E65C2A31A8CFB0D1C219F95FD_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#77</span><code>219F95FD</code></div>
+    <div class="desc"><b>QQ 原备注</b>太太</div>
+    <div class="note">朋友发癫说离谱话时用来表示极度无语和嫌弃</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">急 · 催更</span><span class="b b-tmpl">套话：离谱/无语/嫌弃</span></div>
+    <div class="flag">🚩 同一套梗（拎起来抖）另一张标对了，这张标成「发癫/想揍人」</div>
+  </div>
+</div>
+<div class="card" data-no="78" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="射击实施 有人提出离谱要求时，表示准备武力伺候或强烈警告。 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_5699D1BF56B3D610DF837253A0129F4D_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#78</span><code>A0129F4D</code></div>
+    <div class="desc"><b>QQ 原备注</b>射击实施</div>
+    <div class="note">有人提出离谱要求时，表示准备武力伺候或强烈警告。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">绷</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="79" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="mbc嗯最近的年轻记者根本没有经验 遇到不懂装懂还瞎提问的年轻人时用来嘲讽对方没经验 麻 梗">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_57302B75D0A02919F5028474E4D69CC0_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#79</span><code>E4D69CC0</code></div>
+    <div class="desc"><b>QQ 原备注</b>mBC嗯最近的年轻记者根本没有经验</div>
+    <div class="note">遇到不懂装懂还瞎提问的年轻人时用来嘲讽对方没经验</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻 · 梗</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="80" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="不要再给我安利 朋友疯狂推荐某样东西时表示抗拒拒绝 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_58C501DC570296F33C878118AACC0164_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#80</span><code>AACC0164</code></div>
+    <div class="desc"><b>QQ 原备注</b>不要再给我安利</div>
+    <div class="note">朋友疯狂推荐某样东西时表示抗拒拒绝</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="81" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 朋友提出离谱要求时表示无奈又不好拒绝 装死 冒泡">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_5957CC1FDE7106F7EF6F9DE7E2F43AD3_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#81</span><code>E2F43AD3</code></div>
+    
+    <div class="note">朋友提出离谱要求时表示无奈又不好拒绝</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">装死 · 冒泡</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="82" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 朋友发了很可爱的内容时，发这张图表示喜欢和贴贴。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_599F33EFD7469C3AB7F5CF52FA14AF27_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#82</span><code>FA14AF27</code></div>
+    
+    <div class="note">朋友发了很可爱的内容时，发这张图表示喜欢和贴贴。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="83" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 深夜刷到离谱内容时用来表达震惊和无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_59C0C6D1EAD2E9AF11402F3CC5242E2F_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#83</span><code>C5242E2F</code></div>
+    
+    <div class="note">深夜刷到离谱内容时用来表达震惊和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语/震惊</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="84" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到离谱发言时表示震惊又无语 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_5A0635410F1C3E10F7AFA35AF655B31E_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#84</span><code>F655B31E</code></div>
+    
+    <div class="note">看到离谱发言时表示震惊又无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草</span><span class="b b-tmpl">套话：离谱/无语/震惊</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="85" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="有粮吗 在群里催更同人文、求资源或等群友发图时使用 急 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_5A952B2EE7304A9128725695E203CDDC_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#85</span><code>E203CDDC</code></div>
+    <div class="desc"><b>QQ 原备注</b>有粮吗</div>
+    <div class="note">在群里催更同人文、求资源或等群友发图时使用</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">急 · 乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="86" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群里有人吹牛炫耀时发这张图表示看戏 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_5B49EC5BC2BC7B54FCAAEAE22A688FF7_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#86</span><code>2A688FF7</code></div>
+    
+    <div class="note">群里有人吹牛炫耀时发这张图表示看戏</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="87" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到离谱发言时用来表达极度无语和嫌弃 乐 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_5D9312D8D7E60C9FDAEA6435B98BA914_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#87</span><code>B98BA914</code></div>
+    
+    <div class="note">看到离谱发言时用来表达极度无语和嫌弃</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · 装死</span><span class="b b-tmpl">套话：离谱/无语/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="88" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="mbc他妈的国家怎么成了这么个样子 看到离谱新闻或现状时表达痛心又无奈的吐槽 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_5DDC5A24DECAD3FD6B1D1606195C0487_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#88</span><code>195C0487</code></div>
+    <div class="desc"><b>QQ 原备注</b>MBC他妈的国家怎么成了这么个样子</div>
+    <div class="note">看到离谱新闻或现状时表达痛心又无奈的吐槽</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="89" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群里有人无视规则胡闹时用来表达愤怒和斥责 急">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_60ED1FAA2FECC0577BD50785DFF7F681_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#89</span><code>DFF7F681</code></div>
+    
+    <div class="note">群里有人无视规则胡闹时用来表达愤怒和斥责</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">急</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="90" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 催问进度时对方一直拖延，用来表示等待遥遥无期。 绷 草 梗">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_611B2CF3BA3F35EF464DE3D1F26E0816_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#90</span><code>F26E0816</code></div>
+    
+    <div class="note">催问进度时对方一直拖延，用来表示等待遥遥无期。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷 · 草 · 梗</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="91" data-desc="0" data-tags="0" data-flag="0" data-tmpl="1" data-text=" 有人吹牛说能搞定难题时，发图表示要请出终极离谱方案。 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_61730A878BA9029C4200A4B44CAEC3CB_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#91</span><code>4CAEC3CB</code></div>
+    
+    <div class="note">有人吹牛说能搞定难题时，发图表示要请出终极离谱方案。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-notag">无标签</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="92" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方装模作样说大话时，用它表达嫌弃和无语。 草 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_63176619E6C3A32B7606AE6CA847C3E9_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#92</span><code>A847C3E9</code></div>
+    
+    <div class="note">对方装模作样说大话时，用它表达嫌弃和无语。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草 · 麻</span><span class="b b-tmpl">套话：无语/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="93" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 有人吹牛或说离谱话时发，表示没眼看、无语。 麻 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_6404A41221C63F35004389032247C9AA_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#93</span><code>2247C9AA</code></div>
+    
+    <div class="note">有人吹牛或说离谱话时发，表示没眼看、无语。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 草</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="94" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 看到可爱事物时表达被萌到心化 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_686987D95AC1093C8D57133B549FCBD9_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#94</span><code>549FCBD9</code></div>
+    
+    <div class="note">看到可爱事物时表达被萌到心化</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">装死</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="95" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 被人戳穿尴尬事时用来表示心虚又强装镇定地移开视线。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_68A948799B079154B9D27C540FBABFDD_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#95</span><code>0FBABFDD</code></div>
+    
+    <div class="note">被人戳穿尴尬事时用来表示心虚又强装镇定地移开视线。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="96" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发逆天言论时用来表达无奈和无语 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_6A24B799E49CFA70CADBA52E374F811C_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#96</span><code>374F811C</code></div>
+    
+    <div class="note">看到群友发逆天言论时用来表达无奈和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span><span class="b b-tmpl">套话：无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="97" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到离谱发言时用来表达震惊和无语 草 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_6D4BB5693305D40079A467EE28BD72EE_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#97</span><code>28BD72EE</code></div>
+    
+    <div class="note">看到离谱发言时用来表达震惊和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草 · 麻</span><span class="b b-tmpl">套话：离谱/无语/震惊</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="98" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="这片大地还是你最有希望 群友发表逆天言论时发图表示极度无语和嘲讽 绷 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_6EC46F5A2AE55F6960A364BF22712981_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#98</span><code>22712981</code></div>
+    <div class="desc"><b>QQ 原备注</b>这片大地还是你最有希望</div>
+    <div class="note">群友发表逆天言论时发图表示极度无语和嘲讽</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">绷 · 麻</span><span class="b b-tmpl">套话：无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="99" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="又不是不能用 别人吐槽东西难用或凑合时，表示将就着也能用。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_6F2A6D6B413A4A29A599FCD5C25E5884_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#99</span><code>C25E5884</code></div>
+    <div class="desc"><b>QQ 原备注</b>又不是不能用</div>
+    <div class="note">别人吐槽东西难用或凑合时，表示将就着也能用。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="100" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 朋友提出离谱要求时，用它哭着指人表示强烈抗议和委屈。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_6F3CE138D40D4A7FC6D2E8EA4FE61645_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#100</span><code>4FE61645</code></div>
+    
+    <div class="note">朋友提出离谱要求时，用它哭着指人表示强烈抗议和委屈。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="101" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群友发涩图或诱惑内容时，调侃对方想让人点开却已来不及。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_719324C8651789E76310DBD93036616F_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#101</span><code>3036616F</code></div>
+    
+    <div class="note">群友发涩图或诱惑内容时，调侃对方想让人点开却已来不及。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="102" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 朋友分享开心事时发它表示一起乐呵 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_71B1811FE9B43AB62A5339E83F817822_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#102</span><code>3F817822</code></div>
+    
+    <div class="note">朋友分享开心事时发它表示一起乐呵</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="103" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="血压血压血压血压血压他媽的血压血压血压 看到对方反复作死或说离谱话导致自己血压飙升时用。 急">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_7288DF874F3705C93D1015E9C670F0CD_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#103</span><code>C670F0CD</code></div>
+    <div class="desc"><b>QQ 原备注</b>血压血压血压血压血压他媽的血压血压血压</div>
+    <div class="note">看到对方反复作死或说离谱话导致自己血压飙升时用。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">急</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="104" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群里有人开始装腔作势时发这张图表示不屑和无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_735C8D5040A957DAABBDCA930F9CF911_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#104</span><code>0F9CF911</code></div>
+    
+    <div class="note">群里有人开始装腔作势时发这张图表示不屑和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="105" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 有人反复追问或打扰时，用来表达不耐烦和有事吗。 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_74E066A92D2CA77F3208F376C8A8B48B_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#105</span><code>C8A8B48B</code></div>
+    
+    <div class="note">有人反复追问或打扰时，用来表达不耐烦和有事吗。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="106" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群友开始表演或整活时用来捧场，表示期待好戏开场。 冒泡">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_752683BF48D73FCDCDC15CEC89A8913D_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#106</span><code>89A8913D</code></div>
+    
+    <div class="note">群友开始表演或整活时用来捧场，表示期待好戏开场。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">冒泡</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="107" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 被对方离谱发言无语到，或遇到烦人事情想吐槽时 麻 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_75D715649C64A164F6538B9B656D7F21_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#107</span><code>656D7F21</code></div>
+    
+    <div class="note">被对方离谱发言无语到，或遇到烦人事情想吐槽时</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 绷</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="108" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发逆天言论或卖萌时，用来调侃对方是&quot;猪咪&quot;并封王 乐 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_75E5FE311536DC9B8F9E66CF30632B2C_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#108</span><code>30632B2C</code></div>
+    
+    <div class="note">群友发逆天言论或卖萌时，用来调侃对方是&quot;猪咪&quot;并封王</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · 绷</span><span class="b b-tmpl">套话：逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="109" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群友开始长篇大论或装逼时，发这张图优雅地嘲讽对方 典 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_767794CF0FABE4F95F2B7A720C084208_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#109</span><code>0C084208</code></div>
+    
+    <div class="note">群友开始长篇大论或装逼时，发这张图优雅地嘲讽对方</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="110" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 被群友的离谱发言或操作整得心累，直接趴地上不想动弹 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_7682E78B73E642F7E59DF4690E45E2DB_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#110</span><code>0E45E2DB</code></div>
+    
+    <div class="note">被群友的离谱发言或操作整得心累，直接趴地上不想动弹</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱/心累</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="111" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发离谱言论或逆天操作时 麻 典 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_77322051AE48051E46A086DCC10FA1E2_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#111</span><code>C10FA1E2</code></div>
+    
+    <div class="note">看到群友发离谱言论或逆天操作时</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 典 · 绷</span><span class="b b-tmpl">套话：离谱/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="112" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方一直发离谱言论或反复问同一个蠢问题，我懒得再解释时 麻 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_7780A054A3014BD37BFF86643BC58E51_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#112</span><code>3BC58E51</code></div>
+    
+    <div class="note">对方一直发离谱言论或反复问同一个蠢问题，我懒得再解释时</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 典</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="113" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发了离谱或逆天言论，你无语又忍不住想笑时 绷 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_78355F53EE8A709674393BC5F4C49EA0_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#113</span><code>F4C49EA0</code></div>
+    
+    <div class="note">群友发了离谱或逆天言论，你无语又忍不住想笑时</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷 · 典</span><span class="b b-tmpl">套话：离谱/无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="114" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发逆天言论或整烂活时，发这张图表示无语又想笑 绷 典 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_79FD74E96FF1ABB0AF7AAFD2510B19B5_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#114</span><code>510B19B5</code></div>
+    
+    <div class="note">群友发逆天言论或整烂活时，发这张图表示无语又想笑</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷 · 典 · 乐</span><span class="b b-tmpl">套话：无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="115" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 被对方的话无语到，或者遇到麻烦事不想面对时发 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_7A063DC6AE659478F401E8262364057C_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#115</span><code>2364057C</code></div>
+    
+    <div class="note">被对方的话无语到，或者遇到麻烦事不想面对时发</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="116" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="看看资产阶级又发了些什么sb东西 群友发离谱言论或逆天内容时，用来嘲讽对方 典 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_7A5FB17D5E5271465E9C0D3EC1F8BD52_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#116</span><code>C1F8BD52</code></div>
+    <div class="desc"><b>QQ 原备注</b>看看资产阶级又发了些什么SB东西</div>
+    <div class="note">群友发离谱言论或逆天内容时，用来嘲讽对方</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">典 · 乐</span><span class="b b-tmpl">套话：离谱/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="117" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发出离谱或逆天言论时，用来表达震惊和无语 草 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_7B8FACB4B2C85B639C27CA8A6D921D7F_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#117</span><code>6D921D7F</code></div>
+    
+    <div class="note">看到群友发出离谱或逆天言论时，用来表达震惊和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草 · 绷</span><span class="b b-tmpl">套话：离谱/无语/逆天/震惊</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="118" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="不能再犹豫了一定要出重拳 群友犯蠢或事情离谱到极点，决定不再忍让要下狠手时 急 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_7C6B54ECAD08D0EC922F1CB1F788C7DE_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#118</span><code>F788C7DE</code></div>
+    <div class="desc"><b>QQ 原备注</b>不能再犹豫了一定要出重拳</div>
+    <div class="note">群友犯蠢或事情离谱到极点，决定不再忍让要下狠手时</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">急 · 绷</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="119" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群里有人发出离谱言论或逆天操作，大家集体震惊吐槽时 草 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_7D9EBA4E6BE9D5224445A41796DC0736_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#119</span><code>96DC0736</code></div>
+    
+    <div class="note">群里有人发出离谱言论或逆天操作，大家集体震惊吐槽时</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草 · 绷 · 乐</span><span class="b b-tmpl">套话：离谱/逆天/震惊</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="120" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友又开始发癫或说离谱言论，我无语地低头看手机 麻 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_7E516BFF3CE2C328C252E5B8E48EB771_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#120</span><code>E48EB771</code></div>
+    
+    <div class="note">群友又开始发癫或说离谱言论，我无语地低头看手机</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 典</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="121" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 新人入群时管理员发送的自动欢迎与群规提示 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_7F66093FA3EDEAA1F17C76D499F900C9_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#121</span><code>99F900C9</code></div>
+    
+    <div class="note">新人入群时管理员发送的自动欢迎与群规提示</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="122" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="阿巴阿巴 对方反复说些让人无语的废话或装傻时，用来表达无奈和嘲讽 麻 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_812DEA6ECFAA3B293EE1A30282093547_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#122</span><code>82093547</code></div>
+    <div class="desc"><b>QQ 原备注</b>阿巴阿巴</div>
+    <div class="note">对方反复说些让人无语的废话或装傻时，用来表达无奈和嘲讽</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻 · 典</span><span class="b b-tmpl">套话：无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="123" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友说了离谱的话，我笑着指出来嘲讽对方 典 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_85524025234409DC0D78E14CAE5A3F5E_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#123</span><code>AE5A3F5E</code></div>
+    
+    <div class="note">群友说了离谱的话，我笑着指出来嘲讽对方</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 乐</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="124" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方说了很离谱或很典的话时，用来嘲讽或表示无语 典 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_85A8F36A01D2A822F3FB684041028573_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#124</span><code>41028573</code></div>
+    
+    <div class="note">对方说了很离谱或很典的话时，用来嘲讽或表示无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 乐</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="125" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群友自嘲又菜又爱吃，或者调侃某人干啥啥不行干饭第一名时发。 乐 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_878BF0DC70DCC22CDE54407B76C0417D_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#125</span><code>76C0417D</code></div>
+    
+    <div class="note">群友自嘲又菜又爱吃，或者调侃某人干啥啥不行干饭第一名时发。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · 装死</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="126" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发了逆天言论或烂活，看得人血压飙升想顺着网线爬过去打人 麻 急">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_87A44DE988E1766E13BAD2F15318CC19_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#126</span><code>5318CC19</code></div>
+    
+    <div class="note">群友发了逆天言论或烂活，看得人血压飙升想顺着网线爬过去打人</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 急</span><span class="b b-tmpl">套话：逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="127" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到离谱内容时自嘲读太快，意识到不对劲已经晚了 绷 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_87A4B84CD99EDD38B799823F049B0639_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#127</span><code>049B0639</code></div>
+    
+    <div class="note">看到离谱内容时自嘲读太快，意识到不对劲已经晚了</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷 · 草</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="128" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友端出离谱的黑暗料理或逆天发言时 草 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_88226E80436099916D2034CE6FEBF8B3_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#128</span><code>6FEBF8B3</code></div>
+    
+    <div class="note">看到群友端出离谱的黑暗料理或逆天发言时</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">草 · 绷</span><span class="b b-tmpl">套话：离谱/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="129" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方说了离谱的话，我无语地叉腰盯着屏幕 麻 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_88367D47FC32E2693594347D8DE1F31A_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#129</span><code>8DE1F31A</code></div>
+    
+    <div class="note">对方说了离谱的话，我无语地叉腰盯着屏幕</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 典</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="130" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发逆天言论或整烂活时，发这张图表示无语又忍不住想笑 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_8953066841976A6625CF5FC8C0223BBB_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#130</span><code>C0223BBB</code></div>
+    
+    <div class="note">群友发逆天言论或整烂活时，发这张图表示无语又忍不住想笑</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷 · 乐</span><span class="b b-tmpl">套话：无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="131" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发离谱言论或整烂活时，用来嘲讽对方像被线牵着的提线木偶 典 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_8983BA53368C0471FA623E773E882E8C_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#131</span><code>3E882E8C</code></div>
+    
+    <div class="note">群友发离谱言论或整烂活时，用来嘲讽对方像被线牵着的提线木偶</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 绷 · 乐</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="132" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="垃圾箱 对方说了离谱或烦人的话，想表达“闭嘴吧你”并把人丢进垃圾桶 麻 典 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_8A86948E100CD8F25EA7F656886DC0CB_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#132</span><code>886DC0CB</code></div>
+    <div class="desc"><b>QQ 原备注</b>垃圾箱</div>
+    <div class="note">对方说了离谱或烦人的话，想表达“闭嘴吧你”并把人丢进垃圾桶</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻 · 典 · 绷</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="133" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 对方话里有话或阴阳怪气时，发这张图逼对方把话挑明 典 急">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_8CD3FF4686D9F2B9A2E3CA41B7DB947C_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#133</span><code>B7DB947C</code></div>
+    
+    <div class="note">对方话里有话或阴阳怪气时，发这张图逼对方把话挑明</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 急</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="134" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方发来离谱言论或逆天操作，我懒得反驳直接摆烂 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_8D95DB08E840FAA4A6F066441BA8FCBC_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#134</span><code>1BA8FCBC</code></div>
+    
+    <div class="note">对方发来离谱言论或逆天操作，我懒得反驳直接摆烂</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="135" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友犯蠢或说逆天言论时，发图敲锤子宣判死刑 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_8E6631007ECB0E1D3875D5206F14AD2A_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#135</span><code>6F14AD2A</code></div>
+    
+    <div class="note">群友犯蠢或说逆天言论时，发图敲锤子宣判死刑</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷 · 乐</span><span class="b b-tmpl">套话：逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="136" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群里全是复读机或大佬发言，自己插不上话时发 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_92476C108E9CFD3ABEB6895C062457B6_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#136</span><code>062457B6</code></div>
+    
+    <div class="note">群里全是复读机或大佬发言，自己插不上话时发</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="137" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发离谱言论或逆天操作时，用来表达无语和嘲讽 典 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_92B4D224D5CCA52F81340602F41E28B1_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#137</span><code>F41E28B1</code></div>
+    
+    <div class="note">看到群友发离谱言论或逆天操作时，用来表达无语和嘲讽</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 绷</span><span class="b b-tmpl">套话：离谱/无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="138" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发逆天言论或装逼时，发这张图嘲讽对方 典 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_976B890D8B02767CAEA6E71E8F95AFEE_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#138</span><code>8F95AFEE</code></div>
+    
+    <div class="note">群友发逆天言论或装逼时，发这张图嘲讽对方</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 绷 · 乐</span><span class="b b-tmpl">套话：逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="139" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方说了离谱或烦人的话，我无语到不想接茬时发 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_978FB54BB15846A262E096CFFDA02753_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#139</span><code>FDA02753</code></div>
+    
+    <div class="note">对方说了离谱或烦人的话，我无语到不想接茬时发</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="140" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="太太 群友发逆天言论或整烂活时，发这个表示无语并想顺着网线过去敲打对方 麻 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_9912E6CBD7266DA2DC62D3E074DF2C0B_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#140</span><code>74DF2C0B</code></div>
+    <div class="desc"><b>QQ 原备注</b>太太</div>
+    <div class="note">群友发逆天言论或整烂活时，发这个表示无语并想顺着网线过去敲打对方</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻 · 绷</span><span class="b b-tmpl">套话：无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="141" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 被对方无语到或撒娇耍赖时发，表示无奈又好笑 麻 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_9B60A292D689588A56EF89AF0908F5AE_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#141</span><code>0908F5AE</code></div>
+    
+    <div class="note">被对方无语到或撒娇耍赖时发，表示无奈又好笑</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 绷</span><span class="b b-tmpl">套话：无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="142" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方说了离谱或逆天的话，用来嘲讽或表示无语 典 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_9CC09839083D8A2EAEA34443979893F1_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#142</span><code>979893F1</code></div>
+    
+    <div class="note">对方说了离谱或逆天的话，用来嘲讽或表示无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 绷</span><span class="b b-tmpl">套话：离谱/无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="143" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友又开始发逆天言论或装逼时，发这张图表示无语围观 典 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_9D610E7BE6A0DF6F4C0F51254086B990_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#143</span><code>4086B990</code></div>
+    
+    <div class="note">群友又开始发逆天言论或装逼时，发这张图表示无语围观</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 绷 · 乐</span><span class="b b-tmpl">套话：无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="144" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发离谱言论或秀恩爱时，用来表达无语又忍不住想笑 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_9EB00EC1AC2D2C11D1F3B94CFC858841_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#144</span><code>FC858841</code></div>
+    
+    <div class="note">群友发离谱言论或秀恩爱时，用来表达无语又忍不住想笑</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷 · 乐</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="145" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发离谱言论或秀恩爱时，用来表达无语又忍不住想笑 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_A05BF4198238818E17B2C07B82AF54A1_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#145</span><code>82AF54A1</code></div>
+    
+    <div class="note">群友发离谱言论或秀恩爱时，用来表达无语又忍不住想笑</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷 · 乐</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="146" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发离谱言论或逆天操作时，用来阴阳怪气地围观 典 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_A0F943E9F71B9D02186720CB45F0EFE6_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#146</span><code>45F0EFE6</code></div>
+    
+    <div class="note">群友发离谱言论或逆天操作时，用来阴阳怪气地围观</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 绷 · 乐</span><span class="b b-tmpl">套话：离谱/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="147" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="含水喷人 群友发离谱言论或逆天操作时，用来吐槽对方满嘴喷水、胡说八道 绷 乐 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_A1CC41DB6FFB6BC28DF7D08ED9F0B1AB_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#147</span><code>D9F0B1AB</code></div>
+    <div class="desc"><b>QQ 原备注</b>含水喷人</div>
+    <div class="note">群友发离谱言论或逆天操作时，用来吐槽对方满嘴喷水、胡说八道</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">绷 · 乐 · 典</span><span class="b b-tmpl">套话：离谱/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="148" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群友嘴硬或抬杠时，发图威胁要开坦克上门“查水表 乐 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_A26AFE97B1D30C5F2D93D40191429C61_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#148</span><code>91429C61</code></div>
+    
+    <div class="note">群友嘴硬或抬杠时，发图威胁要开坦克上门“查水表</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · 绷</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="149" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="禁言 群友发癫或整活时，发这张图假装抽奖决定怎么禁言他 乐 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_A513E5A3EDDE47F5618A5EB0D805BF3E_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#149</span><code>D805BF3E</code></div>
+    <div class="desc"><b>QQ 原备注</b>禁言</div>
+    <div class="note">群友发癫或整活时，发这张图假装抽奖决定怎么禁言他</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">乐 · 绷</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="150" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方说了很离谱或很烦人的话，我懒得反驳只想摆烂 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_A8596E21F81CAD69105FD69462EEB092_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#150</span><code>62EEB092</code></div>
+    
+    <div class="note">对方说了很离谱或很烦人的话，我懒得反驳只想摆烂</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="151" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="关于人民日报等报纸的理论水平的批语一九五 群友发离谱言论或烂活时，用来嘲讽对方水平不够、太典了 典 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_A8ADF1BFA8BACAB5AE0A101DD8828119_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#151</span><code>D8828119</code></div>
+    <div class="desc"><b>QQ 原备注</b>关于人民日报等报纸的理论水平的批语一九五</div>
+    <div class="note">群友发离谱言论或烂活时，用来嘲讽对方水平不够、太典了</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">典 · 绷</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="152" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方说了极其离谱或逆天的话，我无言以对只能背过身去 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_A8C4F55B3A91CB57E1C41FF37FE6EB29_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#152</span><code>7FE6EB29</code></div>
+    
+    <div class="note">对方说了极其离谱或逆天的话，我无言以对只能背过身去</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="153" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友又开始发癫或说些让人无语的逆天言论时 麻 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_AA43B666684D12C281A7700028871F6F_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#153</span><code>28871F6F</code></div>
+    
+    <div class="note">群友又开始发癫或说些让人无语的逆天言论时</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 典</span><span class="b b-tmpl">套话：无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="154" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="算逑嘍心跳xx 被对方离谱发言或操作整得无语心累，直接躺平摆烂时发 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_AB5632DC750D9F9E78359E6AFD4DE991_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#154</span><code>FD4DE991</code></div>
+    <div class="desc"><b>QQ 原备注</b>算逑嘍心跳XX</div>
+    <div class="note">被对方离谱发言或操作整得无语心累，直接躺平摆烂时发</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱/无语/心累</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="155" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方又开始发癫或说些让人无语的逆天言论时 麻 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_B128F3435029F340149858AC7FC812A2_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#155</span><code>7FC812A2</code></div>
+    
+    <div class="note">对方又开始发癫或说些让人无语的逆天言论时</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 典</span><span class="b b-tmpl">套话：无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="156" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方说了离谱或难懂的话，我盯着屏幕试图理解其逻辑时 麻 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_B22AC90791D0F82BAC2ACBF9D8620EA3_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#156</span><code>D8620EA3</code></div>
+    
+    <div class="note">对方说了离谱或难懂的话，我盯着屏幕试图理解其逻辑时</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 典</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="157" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方说了很离谱或很气人的话，我无语又有点破防时发 麻 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_B345B92B6BD41990EAE0DFA0FF2588BA_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#157</span><code>FF2588BA</code></div>
+    
+    <div class="note">对方说了很离谱或很气人的话，我无语又有点破防时发</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 绷</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="158" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="c 对方说了让人无语或离谱的话，用来表达无奈和服气 麻 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_B3929D29AA8204A2D9BDDE44348EF9D5_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#158</span><code>348EF9D5</code></div>
+    <div class="desc"><b>QQ 原备注</b>C</div>
+    <div class="note">对方说了让人无语或离谱的话，用来表达无奈和服气</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻 · 典</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="159" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群友开始疯狂刷屏或发癫时，用来假装严肃地整顿群纪律 典 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_B4B05390ED8A8F4A1CDBB02F81EEC466_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#159</span><code>81EEC466</code></div>
+    
+    <div class="note">群友开始疯狂刷屏或发癫时，用来假装严肃地整顿群纪律</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 绷 · 乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="160" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发了离谱或搞笑的内容时，用来调侃对方吃瓜看戏 乐 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_B659755C435F8D0AC0A7AD698A767A1D_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#160</span><code>8A767A1D</code></div>
+    
+    <div class="note">群友发了离谱或搞笑的内容时，用来调侃对方吃瓜看戏</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · 绷</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="161" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="目光呆滞 对方发来一堆离谱言论或逆天操作，自己看完直接无语愣住 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_B6C5BAEFE75FC18FD823F9240B8FC773_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#161</span><code>0B8FC773</code></div>
+    <div class="desc"><b>QQ 原备注</b>目光呆滞</div>
+    <div class="note">对方发来一堆离谱言论或逆天操作，自己看完直接无语愣住</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱/无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="162" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="mbc啊这面相不太好我看是没戏了 群友发照片求看面相或算命，结果被吐槽没戏了 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_B707AE2EF228B005B9AE3FC895D92965_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#162</span><code>95D92965</code></div>
+    <div class="desc"><b>QQ 原备注</b>MBC啊这面相不太好我看是没戏了</div>
+    <div class="note">群友发照片求看面相或算命，结果被吐槽没戏了</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">绷 · 乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="163" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发癫或说离谱话时，用来表达无语和看戏 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_B8EA6E3C0574C33802EF53D92FD4AB5D_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#163</span><code>2FD4AB5D</code></div>
+    
+    <div class="note">群友发癫或说离谱话时，用来表达无语和看戏</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷 · 乐</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="164" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群友玩谐音梗或抠字眼被抓包时，用来吐槽对方不要断章取义 典 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_BA3E96B965DCAE793F58ED062204146B_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#164</span><code>2204146B</code></div>
+    
+    <div class="note">群友玩谐音梗或抠字眼被抓包时，用来吐槽对方不要断章取义</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">典 · 乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="165" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群友发了好吃的或分享开心事时，用来表达自己馋了或跟着乐。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_BD4890881CD251C63587CA6B2E542191_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#165</span><code>2E542191</code></div>
+    
+    <div class="note">群友发了好吃的或分享开心事时，用来表达自己馋了或跟着乐。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="166" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发了逆天或搞笑言论时，用来表达看乐子的反应 乐 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_BD4BF5278AD824BC5FB7DFE73D88E605_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#166</span><code>3D88E605</code></div>
+    
+    <div class="note">群友发了逆天或搞笑言论时，用来表达看乐子的反应</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">乐 · 绷</span><span class="b b-tmpl">套话：逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="167" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方说了很离谱或很欠揍的话，用来表达无语和嫌弃 麻 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_BD617970797F9A7E7F8749F1E60C19D8_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#167</span><code>E60C19D8</code></div>
+    
+    <div class="note">对方说了很离谱或很欠揍的话，用来表达无语和嫌弃</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 典</span><span class="b b-tmpl">套话：离谱/无语/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="168" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友说了离谱的话，我闭眼无语不想接茬时发。 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_BDD7229F0FDC030B32A354101ECA6E53_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#168</span><code>1ECA6E53</code></div>
+    
+    <div class="note">群友说了离谱的话，我闭眼无语不想接茬时发。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="169" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方说了很离谱或很烦人的话，我懒得反驳只能无语地看着 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_BDDFE21782A3CCE0326520C54C3EF13B_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#169</span><code>4C3EF13B</code></div>
+    
+    <div class="note">对方说了很离谱或很烦人的话，我懒得反驳只能无语地看着</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="170" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="gif 群友发逆天言论或整烂活时，用来表达无语和看戏 绷 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_BEB3490D698F0137F0075F0526980F72_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#170</span><code>26980F72</code></div>
+    <div class="desc"><b>QQ 原备注</b>GIF</div>
+    <div class="note">群友发逆天言论或整烂活时，用来表达无语和看戏</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">绷 · 乐</span><span class="b b-tmpl">套话：无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="171" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发离谱言论或迷惑操作时，用来表达满头问号 麻 典">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_BF3B47C8FC5241A924C349340C315570_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#171</span><code>0C315570</code></div>
+    
+    <div class="note">看到群友发离谱言论或迷惑操作时，用来表达满头问号</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 典</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="172" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 群友发的内容过于离谱变态，用来吐槽这简直是scp收容物 麻 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_C161BBDCDE64A9F462A251297C80A128_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#172</span><code>7C80A128</code></div>
+    
+    <div class="note">群友发的内容过于离谱变态，用来吐槽这简直是SCP收容物</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 绷</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="173" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="太太 被群里众人连续调侃围攻后，发图表示自己身经百战毫发无损 装死 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_C1BEC6D4525985047F3130C7ACED1A53_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#173</span><code>ACED1A53</code></div>
+    <div class="desc"><b>QQ 原备注</b>太太</div>
+    <div class="note">被群里众人连续调侃围攻后，发图表示自己身经百战毫发无损</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">装死 · 乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="174" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 被对方离谱发言或操作整无语，瘫着不想动弹时发 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_C27BC86878E59D6D707D27DA184FF69C_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#174</span><code>184FF69C</code></div>
+    
+    <div class="note">被对方离谱发言或操作整无语，瘫着不想动弹时发</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="175" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 被群友催更或遇到麻烦事时，发这张图表示自己已经累瘫、不想动弹。 装死 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_C3004188F1DD19D14F8F60C410F11D5D_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#175</span><code>10F11D5D</code></div>
+    
+    <div class="note">被群友催更或遇到麻烦事时，发这张图表示自己已经累瘫、不想动弹。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">装死 · 麻</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="176" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="心跳xxw 被对方离谱操作或反复折腾搞得心跳血压双双报警时 麻 急">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_C81A587CC1DCB3DC2FBD0CB0C5BB8017_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#176</span><code>C5BB8017</code></div>
+    <div class="desc"><b>QQ 原备注</b>心跳XXw</div>
+    <div class="note">被对方离谱操作或反复折腾搞得心跳血压双双报警时</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻 · 急</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="177" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 被群友的离谱发言或操作整无语，瘫倒在地不想面对时 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_C8264F11996D16EB259E09B5D38D8EAA_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#177</span><code>D38D8EAA</code></div>
+    
+    <div class="note">被群友的离谱发言或操作整无语，瘫倒在地不想面对时</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="178" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发逆天言论时用来表达嫌弃和无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_C9AC2E60B3621CB96B150C2763DDA248_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#178</span><code>63DDA248</code></div>
+    
+    <div class="note">看到群友发逆天言论时用来表达嫌弃和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：无语/逆天/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="179" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发逆天言论时用来表达嫌弃和无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_CA6574F140EE499CE8580293BCCEB3C2_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#179</span><code>BCCEB3C2</code></div>
+    
+    <div class="note">看到群友发逆天言论时用来表达嫌弃和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：无语/逆天/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="180" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 有人提出离谱或愚蠢的问题时，用来表达质疑和无语。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_CC97878E5CBD882AA430F74DD83434E7_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#180</span><code>D83434E7</code></div>
+    
+    <div class="note">有人提出离谱或愚蠢的问题时，用来表达质疑和无语。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="181" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到离谱新闻或群友发逆天言论时表达震惊无语 麻 草">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_CD320698A344664C38EC7591FA8C64ED_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#181</span><code>FA8C64ED</code></div>
+    
+    <div class="note">看到离谱新闻或群友发逆天言论时表达震惊无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 草</span><span class="b b-tmpl">套话：离谱/无语/逆天/震惊</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="182" data-desc="1" data-tags="0" data-flag="0" data-tmpl="0" data-text="太太有粮吗太太 群友哭穷求资源时发图调侃，表示要粮没有只有满屏车 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_CD5AED07A626050899FA49D0331AACDD_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#182</span><code>331AACDD</code></div>
+    <div class="desc"><b>QQ 原备注</b>太太有粮吗太太</div>
+    <div class="note">群友哭穷求资源时发图调侃，表示要粮没有只有满屏车</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="183" data-desc="1" data-tags="0" data-flag="0" data-tmpl="0" data-text="发生什么事了 群里突然冷场或话题跑偏时，用来表达茫然和疑惑。 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_CEF5D567874DE8EB2066114CE5B34101_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#183</span><code>E5B34101</code></div>
+    <div class="desc"><b>QQ 原备注</b>发生什么事了</div>
+    <div class="note">群里突然冷场或话题跑偏时，用来表达茫然和疑惑。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="184" data-desc="0" data-tags="0" data-flag="0" data-tmpl="0" data-text=" 群里有人突然说漏嘴或爆出惊人内幕时用来起哄追问。 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_CF3094B0E061AE87DE96D5D763241490_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#184</span><code>63241490</code></div>
+    
+    <div class="note">群里有人突然说漏嘴或爆出惊人内幕时用来起哄追问。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="185" data-desc="1" data-tags="0" data-flag="0" data-tmpl="0" data-text="不要慌问题不大 游戏里满屏弹幕濒临死亡时发图强装镇定。 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_CF34913A4AD4E76DC4D52E6D62A51B2C_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#185</span><code>62A51B2C</code></div>
+    <div class="desc"><b>QQ 原备注</b>不要慌问题不大</div>
+    <div class="note">游戏里满屏弹幕濒临死亡时发图强装镇定。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="186" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 玩射击游戏吐槽自己命中率低得离谱时 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_D01CE64C204393B7C8150CAA1F6F9A19_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#186</span><code>1F6F9A19</code></div>
+    
+    <div class="note">玩射击游戏吐槽自己命中率低得离谱时</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="187" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 被人逗急眼了想装凶反驳却毫无威慑力时用 急 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_D09B347B74384191AF7895B5DE05CEC6_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#187</span><code>DE05CEC6</code></div>
+    
+    <div class="note">被人逗急眼了想装凶反驳却毫无威慑力时用</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">急 · 乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="188" data-desc="0" data-tags="0" data-flag="0" data-tmpl="0" data-text=" 朋友熬夜太晚时发图催他去睡觉休息 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_D179E8265F8A05A0A5A609E6876ECF18_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#188</span><code>876ECF18</code></div>
+    
+    <div class="note">朋友熬夜太晚时发图催他去睡觉休息</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="189" data-desc="1" data-tags="0" data-flag="0" data-tmpl="1" data-text="帮我拉下盖jt垃 朋友抱怨心累想摆烂时发图表示自己已躺进垃圾箱 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_D1A9DE20E06AB38148CEEC4CB03DA60F_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#189</span><code>B03DA60F</code></div>
+    <div class="desc"><b>QQ 原备注</b>帮我拉下盖Jt垃</div>
+    <div class="note">朋友抱怨心累想摆烂时发图表示自己已躺进垃圾箱</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span><span class="b b-tmpl">套话：心累</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="190" data-desc="1" data-tags="0" data-flag="0" data-tmpl="0" data-text="久dokidoki 看到喜欢的人或事物时表达心动和喜欢 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_D50484F2FF747E9BFC6656325997DF13_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#190</span><code>5997DF13</code></div>
+    <div class="desc"><b>QQ 原备注</b>久dokidoki</div>
+    <div class="note">看到喜欢的人或事物时表达心动和喜欢</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="191" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到离谱发言时用来表达呆滞无语和难以置信 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_D603755ABC4B09031A029C78FB5B6FF0_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#191</span><code>FB5B6FF0</code></div>
+    
+    <div class="note">看到离谱发言时用来表达呆滞无语和难以置信</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card flagged" data-no="192" data-desc="1" data-tags="0" data-flag="1" data-tmpl="0" data-text="太太有粮吗太太拎起太太抖一抖 群里有人哭穷喊饿时发图调侃抖一抖看有没有粮 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_D65F54B2B9C7E5C678566D310D00A7EB_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#192</span><code>0D00A7EB</code></div>
+    <div class="desc"><b>QQ 原备注</b>太太有粮吗太太拎起太太抖一抖</div>
+    <div class="note">群里有人哭穷喊饿时发图调侃抖一抖看有没有粮</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span></div>
+    <div class="flag">🚩 同套梗，这张标成「抖一抖看有没有粮」（对照用）</div>
+  </div>
+</div>
+<div class="card" data-no="193" data-desc="0" data-tags="1" data-flag="0" data-tmpl="0" data-text=" 群里突然冷场没人接话时发它表示尴尬或不知所措 绷">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_D9B7928E4D554B55E2F181E25BCF51E1_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#193</span><code>5BCF51E1</code></div>
+    
+    <div class="note">群里突然冷场没人接话时发它表示尴尬或不知所措</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">绷</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="194" data-desc="1" data-tags="0" data-flag="0" data-tmpl="0" data-text="我重伤倒地但还活着vw 熬夜赶工或打游戏到快撑不住时，自嘲快不行了但还能坚持。 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_DAF34A1B6A95F1BEA6CF3EB31717A645_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#194</span><code>1717A645</code></div>
+    <div class="desc"><b>QQ 原备注</b>我重伤倒地但还活着Vw</div>
+    <div class="note">熬夜赶工或打游戏到快撑不住时，自嘲快不行了但还能坚持。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="195" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="pla 朋友突然说离谱的话时用来表达呆滞无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_DF8EF14C6124CE2C7A669850A152EE3A_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#195</span><code>A152EE3A</code></div>
+    <div class="desc"><b>QQ 原备注</b>pla</div>
+    <div class="note">朋友突然说离谱的话时用来表达呆滞无语</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="196" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 对方发了极其离谱的言论时用来表达无语和看傻子的眼神 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E0519FCF12459C82CD33B4D9E3624A37_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#196</span><code>E3624A37</code></div>
+    
+    <div class="note">对方发了极其离谱的言论时用来表达无语和看傻子的眼神</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card flagged" data-no="197" data-desc="0" data-tags="1" data-flag="1" data-tmpl="1" data-text=" 看到群友发了极其离谱或装傻的言论时用来表达无语和嫌弃。 麻 装死">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E0CB753EF6E89173E5AD695B8570F523_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#197</span><code>8570F523</code></div>
+    
+    <div class="note">看到群友发了极其离谱或装傻的言论时用来表达无语和嫌弃。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻 · 装死</span><span class="b b-tmpl">套话：离谱/无语/嫌弃</span></div>
+    <div class="flag">🚩 与 59792F87 同上</div>
+  </div>
+</div>
+<div class="card" data-no="198" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="gif 有人吹牛或说离谱话时发这个表示无语和怀疑 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E0DF77A919A6E481DC02C14E9F2BC6DE_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#198</span><code>9F2BC6DE</code></div>
+    <div class="desc"><b>QQ 原备注</b>GIF</div>
+    <div class="note">有人吹牛或说离谱话时发这个表示无语和怀疑</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="199" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 当有人说了极其离谱或愚蠢的话时，用来表达强烈无语和嫌弃。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E2776EF90F932EFED1A23C44B241FA40_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#199</span><code>B241FA40</code></div>
+    
+    <div class="note">当有人说了极其离谱或愚蠢的话时，用来表达强烈无语和嫌弃。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="200" data-desc="1" data-tags="1" data-flag="0" data-tmpl="0" data-text="暗中观察 群里有人偷偷搞小动作或暗中围观时用来调侃。 乐">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E31402F523889C1BD302C5EE6B258808_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#200</span><code>6B258808</code></div>
+    <div class="desc"><b>QQ 原备注</b>暗中观察</div>
+    <div class="note">群里有人偷偷搞小动作或暗中围观时用来调侃。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">乐</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="201" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发逆天言论时用来表达冷漠和无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E3B063B22C5F594C192BE48E1B64C63C_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#201</span><code>1B64C63C</code></div>
+    
+    <div class="note">看到群友发逆天言论时用来表达冷漠和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：无语/逆天</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="202" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="太太 有人反复追问离谱问题，我懒得解释只想把他倒过来抖一抖 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E3BA8157E0595440ECBA5DC9494A6C48_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#202</span><code>494A6C48</code></div>
+    <div class="desc"><b>QQ 原备注</b>太太</div>
+    <div class="note">有人反复追问离谱问题，我懒得解释只想把他倒过来抖一抖</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="203" data-desc="0" data-tags="0" data-flag="0" data-tmpl="0" data-text=" 群里讨论数学题或复杂问题时发它表示自己脑子过载正在硬想。 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E57CAD68AC818636063C27BD2B883379_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#203</span><code>2B883379</code></div>
+    
+    <div class="note">群里讨论数学题或复杂问题时发它表示自己脑子过载正在硬想。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="204" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="龙威裂天横空霸闪幻影绝杀genesis他 有人吹牛或说离谱话时用来嘲讽对方脑子不好使 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E6A6A289656C88046C339F09610FC6E5_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#204</span><code>610FC6E5</code></div>
+    <div class="desc"><b>QQ 原备注</b>龙威裂天横空霸闪幻影绝杀GENESIS他</div>
+    <div class="note">有人吹牛或说离谱话时用来嘲讽对方脑子不好使</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="205" data-desc="1" data-tags="0" data-flag="0" data-tmpl="0" data-text="片假名 看到满屏片假名看不懂时吐槽对方装腔作势 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E7AD6CF38EE961A52BF6D8E6C5B4C847_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#205</span><code>C5B4C847</code></div>
+    <div class="desc"><b>QQ 原备注</b>片假名</div>
+    <div class="note">看到满屏片假名看不懂时吐槽对方装腔作势</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="206" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 深夜群里有人发离谱言论时用来表达呆滞无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E815FEEAB69A6B7B610FE9B9C193A0AD_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#206</span><code>C193A0AD</code></div>
+    
+    <div class="note">深夜群里有人发离谱言论时用来表达呆滞无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="207" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 有人提出离谱要求时用它表达满脸疑惑和无语。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_E92DE507EBB6490ADE4FD688B3E6978B_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#207</span><code>B3E6978B</code></div>
+    
+    <div class="note">有人提出离谱要求时用它表达满脸疑惑和无语。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="208" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 有人说了离谱或自相矛盾的话时用来讽刺对方 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_EB7CEE193D042B0102891581D0330BDE_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#208</span><code>D0330BDE</code></div>
+    
+    <div class="note">有人说了离谱或自相矛盾的话时用来讽刺对方</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="209" data-desc="1" data-tags="1" data-flag="0" data-tmpl="1" data-text="aa 对方发了极其离谱的言论时用来表达强烈无语和嫌弃 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_EBE164ACB61EB488328F553DE350D4D8_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#209</span><code>E350D4D8</code></div>
+    <div class="desc"><b>QQ 原备注</b>AA</div>
+    <div class="note">对方发了极其离谱的言论时用来表达强烈无语和嫌弃</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="210" data-desc="1" data-tags="0" data-flag="0" data-tmpl="0" data-text="不买立省100 看到昂贵商品或别人劝你消费时，用来调侃不买直接省钱。 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_EC5F0B8902A396E28AD417E49D8AA7AB_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#210</span><code>9D8AA7AB</code></div>
+    <div class="desc"><b>QQ 原备注</b>不买立省100</div>
+    <div class="note">看到昂贵商品或别人劝你消费时，用来调侃不买直接省钱。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="211" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 朋友发离谱的路线指引时，用这张图吐槽他绕远路还让你拆站牌。 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_EC7565D520507E70D9909487E4748320_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#211</span><code>E4748320</code></div>
+    
+    <div class="note">朋友发离谱的路线指引时，用这张图吐槽他绕远路还让你拆站牌。</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="212" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到离谱发言时用来表示没眼看或无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_EC779E1C9F94651A37E90D3299EC0234_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#212</span><code>99EC0234</code></div>
+    
+    <div class="note">看到离谱发言时用来表示没眼看或无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="213" data-desc="1" data-tags="0" data-flag="0" data-tmpl="0" data-text="乖巧 朋友发了很萌或很乖的内容时用来夸赞对方 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_ECDA207A91AAAB3ED12D26FC817BBE2C_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#213</span><code>817BBE2C</code></div>
+    <div class="desc"><b>QQ 原备注</b>乖巧</div>
+    <div class="note">朋友发了很萌或很乖的内容时用来夸赞对方</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="214" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 看到群友发逆天言论时用来表达嫌弃和无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_EEA5B42CCD1759800A5CA22C45ED7974_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#214</span><code>45ED7974</code></div>
+    
+    <div class="note">看到群友发逆天言论时用来表达嫌弃和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：无语/逆天/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="215" data-desc="0" data-tags="1" data-flag="0" data-tmpl="1" data-text=" 有人装逼或说离谱话时发这张图表示嫌弃和无语 麻">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_EFE2C766DA54E9F211EC7A282AAF9553_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#215</span><code>2AAF9553</code></div>
+    
+    <div class="note">有人装逼或说离谱话时发这张图表示嫌弃和无语</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-tag">麻</span><span class="b b-tmpl">套话：离谱/无语/嫌弃</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="216" data-desc="0" data-tags="0" data-flag="0" data-tmpl="0" data-text=" 朋友分享开心事时发它表示温柔捧场 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_F0DEFCE618BA713686AEE9369CB5D9B7_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#216</span><code>9CB5D9B7</code></div>
+    
+    <div class="note">朋友分享开心事时发它表示温柔捧场</div>
+    <div class="tags"><span class="b b-vis">纯视觉</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="217" data-desc="1" data-tags="0" data-flag="0" data-tmpl="0" data-text="晚安 深夜看到别人发美食放毒时，用它表示被馋到却只能无奈说晚安。 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_F4DB8B5FD6EB92AA423C9DE2F8F14CFD_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#217</span><code>F8F14CFD</code></div>
+    <div class="desc"><b>QQ 原备注</b>晚安</div>
+    <div class="note">深夜看到别人发美食放毒时，用它表示被馋到却只能无奈说晚安。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+<div class="card" data-no="218" data-desc="1" data-tags="0" data-flag="0" data-tmpl="0" data-text="正在提交反馈至神经 在群里发完反馈或举报后，用来自嘲正在向系统提交意见。 ">
+  <div class="thumb"><img src="https://p.qpic.cn/qq_expression/505456846/505456846_0_0_0_F8CA846ECB5008D259990BC5F0D9EF7D_0_0/0" loading="lazy" alt=""></div>
+  <div class="meta">
+    <div class="top"><span class="no">#218</span><code>F0D9EF7D</code></div>
+    <div class="desc"><b>QQ 原备注</b>正在提交反馈至神经</div>
+    <div class="note">在群里发完反馈或举报后，用来自嘲正在向系统提交意见。</div>
+    <div class="tags"><span class="b b-desc">有原备注</span><span class="b b-notag">无标签</span></div>
+    
+  </div>
+</div>
+</div>
+<footer>
+  <p><b>怎么看：</b>左边是真实表情图（点开可放大），右边是 QQ 原始备注、模型标的场景描述、推断出的标签。</p>
+  <ul>
+    <li>「纯视觉」= 这个表情在 QQ 里没有备注，描述完全是模型看图写的。</li>
+    <li>「无标签」= 本地词典没能从描述里归纳出分类，<b>这类目前永远不会被选中发送</b>。</li>
+    <li>「含套话」= 描述里出现「离谱/无语/逆天/震惊/心累/嫌弃」，用于判断模型是不是在套同一个模板。</li>
+    <li>🚩 = 人工核过原图、认为可能标错的那几张（附具体理由）。</li>
+  </ul>
+  <p>标签分布：麻 88 · 乐 64 · 绷 47 · 典 34 · 草 26 · 装死 26 · 急 13 · 冒泡 10 · excluded 8 · 梗 3 · 孝 2 · 催更 2 · 管理 2</p>
+</footer>
+<script>
+const grid = document.getElementById('grid');
+const cards = [...grid.querySelectorAll('.card')];
+const q = document.getElementById('q');
+let filter = 'all';
+
+function apply() {
+  const kw = (q.value || '').trim().toLowerCase();
+  for (const c of cards) {
+    let ok = true;
+    if (filter === 'desc') ok = c.dataset.desc === '1';
+    else if (filter === 'vis') ok = c.dataset.desc === '0';
+    else if (filter === 'notags') ok = c.dataset.tags === '0';
+    else if (filter === 'tmpl') ok = c.dataset.tmpl === '1';
+    else if (filter === 'flag') ok = c.dataset.flag === '1';
+    if (ok && kw) ok = c.dataset.text.includes(kw);
+    c.classList.toggle('hide', !ok);
+  }
+}
+for (const b of document.querySelectorAll('button[data-f]')) {
+  b.onclick = () => {
+    document.querySelectorAll('button[data-f]').forEach((x) => x.classList.remove('on'));
+    b.classList.add('on');
+    filter = b.dataset.f;
+    apply();
+  };
+}
+q.oninput = apply;
+</script>
+</body></html>

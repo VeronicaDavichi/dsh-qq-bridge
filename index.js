@@ -35,6 +35,8 @@ import { preflight, logPreflight } from './src/preflight.js';
 import { buildForm } from './src/config-form.js';
 import { listLexiconGroups } from './src/sticker-lexicon.js';
 import { stickerCategoriesFor } from './src/stickers.js';
+import { createSceneIndexCache } from './src/sticker-retrieve.js';
+import { createRedescJobs, JOB_RUNNING } from './src/redesc-job.js';
 import {
   Cursor,
   createAccumulator,
@@ -473,6 +475,10 @@ export function apply(ctx, rawConfig) {
   }
 
   /** 每个会话的运行态（内存，丢了就丢了 —— 不落盘是刻意的，重启即失忆） */
+  // 表情场景索引缓存：按账号存，「条数 + 最大 updatedAt」变了才重建
+  // （218 张建一次约 8ms，每轮都建就浪费；但长期不建又会在同步后用旧数据）
+  const sceneIndexFor = createSceneIndexCache();
+
   const state = new Map();
   const stateOf = (key) => {
     if (!state.has(key)) {
@@ -486,6 +492,9 @@ export function apply(ctx, rawConfig) {
         lastActivityAt: 0,
         // 012：本轮回顾的中间结果（给诊断接口用，不落盘）
         lastRecap: null,
+        // 001 Task 2.8：上一次**发表情**的时间（冷却用）。
+        // 和 lastSpokeAt 不同 —— 发言不算发表情，两者各算各的。
+        lastStickerAt: 0,
       });
     }
     return state.get(key);
@@ -1032,32 +1041,50 @@ export function apply(ctx, rawConfig) {
         // 排查时只能自己去翻配置猜是哪一种 —— 日志等于没写。
         // 见 specs/009-fault-visibility：诊断日志必须能直接回答「为什么」。
         let cats = [];
+        // 场景候选（2026-11-27）：主人确认「场景描述比分类精度高」，
+        // 所以主路径改成**场景检索**，分类只留作兜底。
+        //
+        // 为什么不直接上向量：DSH 的 llm 服务只有 stream()，**没有 embedding**
+        // （cordis inspect 查过运行时服务清单）。字符 bigram + IDF 是唯一免费的路，
+        // 实测 218 张检索 1ms、建索引 8ms（有缓存）。
+        let scenes = [];
         if (!config.sticker?.enabled) {
           log('[quick] 表情总开关关闭（sticker.enabled=false），跳过表情判定 —— 想用表情去配置页打开');
         } else {
           try {
             const db = await getStickerDb();
             const { listStickers } = await import('./src/sticker-db.js');
-            cats = await stickerCategoriesFor(account.qq, {
-              listStickers: async (acc) => listStickers(db, acc),
-              lexiconGroup: String(config.sticker?.lexiconGroup ?? 'abstract'),
-            });
-            if (cats.length === 0) {
-              // 库空 vs 有图但没分类 —— 修法完全不同，必须分开说
-              const rows = listStickers(db, account.qq);
-              if (rows.length === 0) {
-                log('[quick] 表情库是空的，跳过表情判定 —— 去配置页点「同步表情」');
-              } else {
-                const tagged = rows.filter((r) => Array.isArray(r.tags) && r.tags.length).length;
-                log(
-                  `[quick] 库里有 ${rows.length} 张，但只有 ${tagged} 张归上了类、` +
-                    `当前组别下没有可用分类，跳过表情判定 —— 去点「重建分类」或换组别`,
-                );
+            const { retrieveScenes } = await import('./src/sticker-retrieve.js');
+
+            const rows = listStickers(db, account.qq);
+
+            if (rows.length === 0) {
+              log('[quick] 表情库是空的，跳过表情判定 —— 去配置页点「同步表情」');
+            } else {
+              // 用「最近几条消息」当检索语境（不是只用触发那句 ——
+              // 群聊一来一回的，只看最后一句容易丢上下文）
+              const query = (fresh ?? []).slice(-5).map((m) => String(m?.text ?? '')).join(' ');
+              const idx = sceneIndexFor(account.qq, rows);
+              scenes = retrieveScenes(idx, query, { topK: 8 });
+
+              if (scenes.length === 0) {
+                // 场景检索没命中 → 退回分类（老行为），别让整轮直接失去发表情的能力
+                cats = await stickerCategoriesFor(account.qq, {
+                  listStickers: async (acc) => listStickers(db, acc),
+                  lexiconGroup: String(config.sticker?.lexiconGroup ?? 'abstract'),
+                });
+                if (cats.length === 0) {
+                  const tagged = rows.filter((r) => Array.isArray(r.tags) && r.tags.length).length;
+                  log(
+                    `[quick] 场景检索无命中，且 ${rows.length} 张里只有 ${tagged} 张归上了类、` +
+                      `当前组别下没有可用分类 —— 本轮只判 复读/回复`,
+                  );
+                }
               }
             }
           } catch (e) {
             // 读库失败不该让整轮消息挂掉
-            log(`[quick] 读表情分类失败（本轮只判 复读/回复）：${e?.message ?? e}`);
+            log(`[quick] 读表情库失败（本轮只判 复读/回复）：${e?.message ?? e}`);
           }
         }
 
@@ -1069,12 +1096,15 @@ export function apply(ctx, rawConfig) {
           model: config.llm?.model || undefined,
           messages: fresh,
           categories: cats,
+          // 有场景候选就走场景模式（数字=第几张），否则退回分类模式
+          scenes: scenes.map((x) => ({ note: String(x.row?.note ?? '') })),
           maxTokens: config.quick?.maxTokens,
           timeoutMs: config.quick?.timeoutMs,
           window: config.quick?.window,
         });
         log(
           `[quick] ${q.verdict ?? '未知'}${q.category ? `/${q.category}` : ''}` +
+            `${q.stickerIndex !== undefined ? ` (候选 ${q.stickerIndex + 1}/${scenes.length})` : ''}` +
             `（${q.ms}ms，原始「${q.raw.replace(/\s+/g, ' ').trim().slice(0, 12)}」` +
             `${q.finishKind ? `，finish=${q.finishKind}${q.finishDetail ? `(${q.finishDetail})` : ''}` : ''}` +
             `${q.error ? `，error=${q.error}` : ''}）`,
@@ -1091,10 +1121,82 @@ export function apply(ctx, rawConfig) {
           }
         }
 
-        if (q.verdict === 'sticker') {
-          // 分类已经选出来了。表情的**发图**部分还没实现（P1 / 005），
-          // 所以现在只把分类记进日志，然后落回正常回复 —— 不假装发了表情。
-          log(`[quick] 选中表情分类「${q.category}」，但表情系统未实现（P1），本轮改为正常回复`);
+        if (q.verdict === 'sticker' && (q.stickerIndex !== undefined || q.category)) {
+          // 001 Task 2.8：选出来了 → 真发出去。
+          //
+          // 两条来源，**优先场景**：
+          //   场景模式（2026-11-27 起主路径）：`q.stickerIndex` 是候选下标，
+          //     直接用粗筛时已经拿到的那一行，**不再查库**
+          //   分类模式（兜底）：`q.category`，按 tag 从库里挑一张
+          //
+          // 三层防呆，任何一层不过都**退回正常回复**（不要假装发了表情）：
+          //   ① 挑到的那张有没有可用 url
+          //   ② 频率 / 冷却判定（shouldSendSticker）
+          //   ③ 发送本身失败（网络/OneBot 报错）
+          try {
+            const { shouldSendSticker } = await import('./src/stickers.js');
+
+            /** @type {any} */
+            let pick = null;
+            let from = '';
+
+            if (q.stickerIndex !== undefined) {
+              pick = scenes[q.stickerIndex]?.row ?? null;
+              from = `场景${q.stickerIndex + 1}`;
+              if (!pick) {
+                // 序号对不上（库正好被别人改了）—— 宁可跳过也不乱发
+                log(`[sticker] 候选 ${q.stickerIndex + 1} 已经不存在了，本轮改正常回复`);
+              }
+            } else {
+              const db2 = await getStickerDb();
+              const { listStickers: ls } = await import('./src/sticker-db.js');
+              const { pickStickerForCategory } = await import('./src/stickers.js');
+              pick = pickStickerForCategory(ls(db2, account.qq), q.category);
+              from = `分类${q.category}`;
+              if (!pick) {
+                log(`[sticker] 分类「${q.category}」下没有可发的图，本轮改正常回复`);
+              }
+            }
+
+            if (pick) {
+              const gate = shouldSendSticker({
+                enabled: config.sticker?.enabled !== false,
+                rate: config.sticker?.rate,
+                now: Date.now(),
+                lastStickerAt: st.lastStickerAt ?? 0,
+                cooldownMs: config.sticker?.cooldownMs,
+              });
+              if (!gate.send) {
+                log(`[sticker] 选中了（${from}）但不发：${gate.reason}`);
+              } else if (account.dryRun) {
+                // ⚠️ 2026-11-27 补的真缺口：`dryRun` 原来**只挡发文本**（见本文件
+                // 发文本那段），`sendImage` 完全没保护 —— 演练模式下打开表情总开关
+                // 会真的往群里发图。演练就应该是「什么都不发出去」。
+                log(
+                  `[sticker] [dryRun] 本应发一张表情（${from}，${gate.reason}）` +
+                    ` 场景「${String(pick.note ?? '').slice(0, 30)}」`,
+                );
+                st.lastStickerAt = Date.now();
+                st.lastSpokeAt = Date.now();
+                return { handled: true, why: `[dryRun] 演练：没有真发表情（${from}）` };
+              } else {
+                await transport.sendImage(msg.scope, msg.targetId, pick.url, { summary: from });
+                st.lastStickerAt = Date.now();
+                st.lastSpokeAt = Date.now();
+                // ⚠️ 这里**不能** faults.recover('embedding')：
+                // 当前匹配靠本地字符检索，压根不依赖任何向量服务。
+                // 发图成功说明不了 embedding 好了 —— 那样会清掉真实故障。
+                log(
+                  `[sticker] 已发（${from}，id=${String(pick.id ?? '').slice(0, 20)}，${gate.reason}）` +
+                    ` 场景「${String(pick.note ?? '').slice(0, 30)}」`,
+                );
+                return { handled: true, why: `快问快答发了一张表情（${from}）` };
+              }
+            }
+          } catch (e) {
+            // 发图失败不该让整轮挂掉 —— 落回正常回复
+            log(`[sticker] 发图失败（改正常回复）：${String(e?.message ?? e).slice(0, 120)}`);
+          }
         }
       }
     }
@@ -1949,11 +2051,19 @@ export function apply(ctx, rawConfig) {
   // 三个动作代价差 1000 倍，所以分开：
   //   sync    秒级  拉 QQ 收藏列表，增量增删；不动 note/tags
   //   retag   毫秒级 本地词典从 note 重算 tags；不动 note
-  //   redesc  30~60s 视觉模型重算 note；只覆盖 note_source='auto'
+  //   redesc  300s+ 视觉模型重算 note；**后台跑**，立刻返回，进度看 status 的 job
   //
   // db 懒打开：没人用表情功能就一个文件都不建。
 
   let stickerDb = null;
+
+  // 后台「重建描述」任务表（2026-11-27）。
+  //
+  // 为什么要有它：218 张 × 1.45 秒 ≈ 315 秒（真机实测），同步跑完才返回的话
+  // HTTP 客户端 60 秒就断了 —— 用户只看到「失败」，库里其实还在标。
+  // 现在改成「立刻登记 + 后台跑 + 轮询 status」，并发保护 / 进度 / 重试都在
+  // `src/redesc-job.js` 里（那部分有单元测试，见 test/redesc-job.test.mjs）。
+  const stickerJobs = createRedescJobs({ log });
 
   /** 拿表情库（必要时打开） */
   const getStickerDb = async () => {
@@ -1983,6 +2093,8 @@ export function apply(ctx, rawConfig) {
       total: countStickers(db, acc),
       source: noteSourceStats(db, acc),
       coverage: coverage(rows),
+      // 后台「重建描述」任务快照（没跑过就是 null）：前端据此显示进度 / 轮询
+      job: stickerJobs.view(acc),
       categories: await stickerCategoriesFor(acc, {
         listStickers: async (a) => listStickers(db, a),
         lexiconGroup: groupId,
@@ -2161,63 +2273,132 @@ export function apply(ctx, rawConfig) {
     };
   };
 
-  /** op=redesc：调视觉模型重算 note（慢且贵，**必须指定单个账号**） */
+  /**
+   * op=redesc：**启动后台**重建描述（慢且贵，**必须指定单个账号**）。
+   *
+   * 为什么必须后台化（2026-11-27 真机实测，不是猜的）：
+   *   505456846 待标 218 张，原实现 `for` 循环跑完才返回，实测 **315 秒**；
+   *   60 秒超时的 HTTP 客户端在 60.1s 就断了 —— 界面只看到「失败」，
+   *   库里其实一直在标（客户端断开后仍标到 218/218）。
+   *   所以这里改成：立刻返回 `{ok:true, started:true, job}`，
+   *   进度靠 `op:"status"` 的 `accounts[].job` 轮询（redesc-job.js 提供）。
+   *
+   * 三条硬约束：
+   *   ① 同账号不许并发 —— 视觉调用按图计费，双开等于花双倍钱
+   *   ② 失败项不写库（note 仍为空）→ 下次一跑就接着标；同一次运行里也会再试一遍
+   *   ③ 任务状态只存内存 —— 进程重启丢状态，但库里已标的是真的，重跑接着来
+   */
   const stickerRedesc = async (qq, { force = false } = {}) => {
     // 这个动作按图计费、一张要 1 秒多 —— 多账号时不允许「不小心批量跑了」
     const targets = targetBots(qq, { requireOne: true });
-    const bot = targets[0];
-    const acc = String(bot.account.qq);
+    const acc = String(targets[0].account.qq);
+
+    // ① 并发保护放最前面：上一轮还在跑就立刻拒掉，连探测都省下来
+    const running = stickerJobs.view(acc);
+    if (running && running.state === JOB_RUNNING) {
+      return {
+        ok: false,
+        started: false,
+        busy: true,
+        account: acc,
+        job: running,
+        error: `${acc} 已经在后台重建描述（${running.processed}/${running.total}），等它跑完再来`,
+      };
+    }
 
     const db = await getStickerDb();
     const { probeVision } = await import('./src/vision.js');
-    const { makeDownloader, makeImageSaver, makeDescriber } = await import('./src/sticker-adapter.js');
-    const { redecorateStickers } = await import('./src/sticker-describe.js');
-    const { deriveTagsFromNote, getLexiconGroup } = await import('./src/sticker-lexicon.js');
+    const { stickersRedescribable } = await import('./src/sticker-db.js');
 
-    // ① 探测：模型能看图 + attachments 可用（缺一不可）
+    // ② 探测：模型能看图 + attachments 可用（缺一不可）
     const probe = await probeVision({ ctx, config, force });
     if (!probe.ready) {
       return { ok: false, account: acc, code: probe.code, error: probe.reason, probe };
     }
 
-    const attachments = ctx.get('attachments');
-    const llm = ctx.get('llm');
-    const groupId = String(config.sticker?.lexiconGroup ?? 'abstract');
-    const group = getLexiconGroup(groupId);
+    // ③ 一张可处理的都没有（例如空库）就别开任务，否则用户看到「跑完了 0 张」会以为坏了
+    //    ⚠️ 注意：已经全标过的库**不会**走到这里 —— `stickersRedescribable` 只排除 manual，
+    //    auto 的都会被重标，所以「再点一次」= 再花一遍视觉调用（2026-11-27 实测 218 次）。
+    //    要「只补空」得加 onlyEmpty 选项，这是产品决定，没擅自改。
+    const pending = stickersRedescribable(db, acc).length;
+    if (pending === 0) {
+      return {
+        ok: true,
+        started: false,
+        account: acc,
+        pending: 0,
+        message: '这个账号没有待标注的表情（都已经标过了）',
+        job: stickerJobs.view(acc),
+      };
+    }
 
-    const r = await redecorateStickers({
-      db,
-      account: acc,
-      deps: {
-        download: makeDownloader({}),
-        saveImage: makeImageSaver(attachments),
-        describe: makeDescriber({
-          llm,
-          provider: probe.target.provider,
-          model: probe.target.model,
-        }),
-        deriveTagsFromNote: (note) => deriveTagsFromNote(note, group.tags),
-      },
-      onProgress: (done, total) => {
-        if (done === 1 || done === total || done % 5 === 0) {
-          log(`[sticker] ${acc} 重建描述 ${done}/${total}…`);
-        }
-      },
-    });
-
-    log(
-      `[sticker] ${acc} 重建描述完成：成功 ${r.done} / 跳过 ${r.skipped} / 失败 ${r.failed}，` +
-        `耗时 ${Math.round(r.ms / 1000)}s`,
-    );
-    const summary = {
-      ok: true,
-      account: acc,
-      ...r,
-      probeCode: probe.code,
+    // ④ 登记任务（同账号并发会在这里被挡住 —— 前面那次 view 只是快速失败）
+    const begun = stickerJobs.start(acc, {
+      total: pending,
       model: `${probe.target.provider} / ${probe.target.model}`,
+    });
+    if (!begun.ok) return { ...begun, account: acc };
+
+    // ⑤ 后台跑：**故意不 await**，立刻把响应还给用户
+    const task = async () => {
+      const { redecorateStickers } = await import('./src/sticker-describe.js');
+      const { makeDownloader, makeImageSaver, makeDescriber } = await import('./src/sticker-adapter.js');
+      const { deriveTagsFromNote, getLexiconGroup } = await import('./src/sticker-lexicon.js');
+
+      const attachments = ctx.get('attachments');
+      const llm = ctx.get('llm');
+      const groupId = String(config.sticker?.lexiconGroup ?? 'abstract');
+      const group = getLexiconGroup(groupId);
+
+      return redecorateStickers({
+        db,
+        account: acc,
+        deps: {
+          download: makeDownloader({}),
+          saveImage: makeImageSaver(attachments),
+          describe: makeDescriber({
+            llm,
+            provider: probe.target.provider,
+            model: probe.target.model,
+          }),
+          deriveTagsFromNote: (note) => deriveTagsFromNote(note, group.tags),
+        },
+        // 网络抖一下不该让那张永远没描述：同一次运行里再试一遍
+        maxRetries: 1,
+        onItem: (x) => stickerJobs.record(acc, x),
+        onProgress: (done, total) => {
+          if (done === 1 || done === total || done % 20 === 0) {
+            log(`[sticker] ${acc} 重建描述 ${done}/${total}…`);
+          }
+        },
+      });
     };
-    if (r.errors.length) summary.errors = r.errors.slice(0, 5);
-    return summary;
+
+    // 任务失败不能变成 unhandled rejection（那会把整个插件进程吓一跳）
+    void task()
+      .then((r) => {
+        stickerJobs.finish(acc, r);
+        if (r.failed > 0) {
+          const sample = (r.errors ?? [])
+            .slice(0, 3)
+            .map((e) => `${e.id}：${e.reason}`)
+            .join('；');
+          log(`[sticker] ${acc} 重建描述有 ${r.failed} 张失败：${sample}`);
+        }
+      })
+      .catch((e) => {
+        stickerJobs.fail(acc, e);
+        log(`[sticker] ${acc} 重建描述整批失败：${e?.message ?? e}`);
+      });
+
+    return {
+      ok: true,
+      started: true,
+      account: acc,
+      pending,
+      model: `${probe.target.provider} / ${probe.target.model}`,
+      job: stickerJobs.view(acc),
+    };
   };
 
   // ── 重启桥接（007 REQ-8 / Task 4.1）──────────────────────

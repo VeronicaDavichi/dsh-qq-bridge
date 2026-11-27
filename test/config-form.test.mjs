@@ -36,9 +36,9 @@ t('**用活的 Config 能解析出 12 组**（011 移到账号级 + 010 加 pers
   assert.strictEqual(GROUPS.length, 12, `实际 ${GROUPS.length} 组：${GROUPS.map((g) => g.id)}`);
 });
 
-t('**字段总数 41**（accounts 作为 1 个表格字段出场 + 010 的 persona 组）', () => {
+t('**字段总数 42**（accounts 1 个表格字段 + 010 persona 组 + 001 的 cooldownMs）', () => {
   const total = GROUPS.reduce((n, g) => n + g.fields.length, 0);
-  assert.strictEqual(total, 41, `实际 ${total} 个字段`);
+  assert.strictEqual(total, 42, `实际 ${total} 个字段`);
 });
 
 t('必配只剩 accounts（运行范围已并进账号）', () => {

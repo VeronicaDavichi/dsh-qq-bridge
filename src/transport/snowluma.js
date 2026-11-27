@@ -289,6 +289,41 @@ export class SnowLumaTransport {
   }
 
   /**
+   * 发一张图片（表情包 / 001 Task 2.8）。
+   *
+   * OneBot v11 的写法是 `message` 里放一个 `{type:'image', data:{file: url}}` 段。
+   * **只接受 http(s) 地址** —— `file://` 和本地路径发不出去（OneBot 侧读不到），
+   * 所以在调用方就用 `pickStickerForCategory` 把它们过滤掉了。
+   *
+   * @param {'group'|'private'} scope
+   * @param {string|number} targetId
+   * @param {string} url  图片地址（http/https）
+   * @param {object} [opts]
+   * @param {string} [opts.summary] 图片外显文字（QQ 在图片下方显示的小字，可不传）
+   * @param {string|number} [opts.replyTo] 只对群聊有效
+   */
+  async sendImage(scope, targetId, url, opts = {}) {
+    const u = String(url ?? '').trim();
+    if (!/^https?:\/\//i.test(u)) throw new Error(`sendImage 只接受 http(s) 地址，收到「${u.slice(0, 40)}」`);
+
+    const action = scope === 'group' ? 'send_group_msg' : 'send_private_msg';
+    /** @type {Array<object>} */
+    const segments = [];
+    const replyTo = opts.replyTo == null ? '' : String(opts.replyTo).trim();
+    if (replyTo && scope === 'group') segments.push({ type: 'reply', data: { id: replyTo } });
+
+    const data = { file: u };
+    const summary = String(opts.summary ?? '').trim();
+    if (summary) data.summary = summary.slice(0, 30);
+    segments.push({ type: 'image', data });
+
+    const params = scope === 'group'
+      ? { group_id: Number(targetId), message: segments }
+      : { user_id: Number(targetId), message: segments };
+    return this._call(action, params);
+  }
+
+  /**
    * 拿群信息（用于会话标题「群名（群号）」）。
    * 失败返回 null，调用方退回「群 <群号>」。
    */

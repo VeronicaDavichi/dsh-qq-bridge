@@ -1788,6 +1788,12 @@ window.__ModuleLoader__.load({
       const sel = selSt[0];
       const setSel = selSt[1];
 
+      // 「重建描述」后台任务的轮询定时器 id（卸载时要清掉，否则会一直打接口）
+      const pollRef = react.useRef(null);
+      react.useEffect(() => () => {
+        if (pollRef.current) clearInterval(pollRef.current);
+      }, []);
+
       const reload = () => {
         fetch('/qq-bridge/sticker', { headers: { accept: 'application/json' } })
           .then((r) => r.json())
@@ -1813,6 +1819,68 @@ window.__ModuleLoader__.load({
        * @param {string} op
        * @param {string} account 目标账号（空 = 全部，仅 sync/retag 允许）
        */
+      /**
+       * 轮询后台「重建描述」任务。
+       *
+       * 为什么需要它：218 张要跑 300 多秒，HTTP 请求等不完（60 秒就被客户端断掉），
+       * 所以后端改成「立刻返回 started=true，任务在后台跑」，
+       * 进度只能自己隔几秒查一次 `status`（`accounts[].job`）。
+       *
+       * @param {string} account
+       */
+      const pollJob = (account) => {
+        if (pollRef.current) clearInterval(pollRef.current);
+        const stop = () => {
+          if (pollRef.current) clearInterval(pollRef.current);
+          pollRef.current = null;
+        };
+        const tick = () => {
+          fetch('/qq-bridge/sticker', { headers: { accept: 'application/json' } })
+            .then((r) => r.json())
+            .then((st) => {
+              const acc = ((st && st.accounts) || []).find((a) => a.account === account);
+              const job = acc && acc.job;
+              if (!st || st.ok !== true || !job) {
+                // 插件重启过 / 账号被删了 —— 停掉轮询，让用户自己刷新
+                stop();
+                setBusy('');
+                setMsg('后台任务状态查不到了（插件可能重启过）—— 刷新看看库里标了多少');
+                return;
+              }
+              if (job.state === 'running') {
+                setMsg(
+                  `⏳ 后台重建中：${fmt(job.processed)}/${fmt(job.total)}` +
+                    `（已标 ${fmt(job.done)} · 跳过 ${fmt(job.skipped)} · 失败 ${fmt(job.failed)}）`,
+                );
+                return;
+              }
+              stop();
+              setBusy('');
+              const lines = [];
+              if (job.state === 'failed') {
+                lines.push(`❌ 整批失败：${job.error || '未知原因'}`);
+              } else {
+                lines.push(
+                  `✅ ${job.account}：成功 ${fmt(job.done)} / 跳过 ${fmt(job.skipped)} / 失败 ${fmt(job.failed)}，` +
+                    `耗时 ${Math.round((job.ms ?? 0) / 1000)}s（重试 ${fmt(job.retried)} 次）`,
+                );
+              }
+              if (job.errors && job.errors.length) {
+                lines.push('失败原因（前几条）：');
+                for (const x of job.errors.slice(0, 5)) lines.push(`· ${x.reason}`);
+              }
+              setMsg(lines.join('\n'));
+              setAck(false);
+              reload();
+            })
+            .catch(() => {
+              /* 网络抖一下不终止轮询，下一轮继续 */
+            });
+        };
+        pollRef.current = setInterval(tick, 2000);
+        tick();
+      };
+
       const run = (op, account) => {
         setBusy(op);
         setMsg('');
@@ -1823,11 +1891,17 @@ window.__ModuleLoader__.load({
         })
           .then((r) => r.json())
           .then((j) => {
-            setBusy('');
             if (!j.ok) {
+              setBusy('');
               setMsg(`失败：${j.error}`);
               return;
             }
+            // 「重建描述」已后台化：HTTP 立刻返回 started=true，进度靠轮询 status 看
+            if (op === 'redesc' && j.started === true) {
+              pollJob(j.account);
+              return;
+            }
+            setBusy('');
             const lines = [];
             if (op === 'sync') {
               for (const x of j.results || []) {
@@ -1851,14 +1925,8 @@ window.__ModuleLoader__.load({
               }
               lines.push(`（组别「${j.groupName}」）`);
             } else if (op === 'redesc') {
-              lines.push(
-                `✅ ${j.account}：成功 ${j.done} / 跳过 ${j.skipped} / 失败 ${j.failed}，` +
-                  `耗时 ${Math.round((j.ms ?? 0) / 1000)}s（模型 ${j.model}）`,
-              );
-              if (j.errors && j.errors.length) {
-                lines.push('前几条失败原因：');
-                for (const x of j.errors) lines.push(`· ${x.reason}`);
-              }
+              // 只有「没有待标注」才会走到这里（正常情况都被上面的轮询接管了）
+              lines.push(j.message ? `ℹ️ ${j.message}` : `✅ ${j.account}：没有要处理的`);
               setAck(false);
             }
             setMsg(lines.join('\n'));
@@ -1944,6 +2012,18 @@ window.__ModuleLoader__.load({
             null,
             `已标注：自动 ${fmt(current.source && current.source.auto)} / 人工 ${fmt(current.source && current.source.manual)} / 未标 ${fmt(current.source && current.source.none)}`,
           ),
+          // 后台「重建描述」任务进度（后端立刻返回，进度只能从 status 里看）
+          current.job && current.job.state === 'running'
+            ? h(
+                'div',
+                {
+                  'data-testid': `${testid}-job`,
+                  style: { color: 'var(--dsw-alias-state-warn-primary)' },
+                },
+                `⏳ 后台重建描述中：${fmt(current.job.processed)}/${fmt(current.job.total)}` +
+                  `（已标 ${fmt(current.job.done)} · 跳过 ${fmt(current.job.skipped)} · 失败 ${fmt(current.job.failed)}）`,
+              )
+            : null,
           h(
             'div',
             null,
@@ -2129,7 +2209,7 @@ window.__ModuleLoader__.load({
                             checked: ack,
                             onChange: (e) => setAck(e.target.checked),
                           }),
-                          `我确认只处理 ${current.account}（约 30~60 秒，按图计费）`,
+                          `我确认只处理 ${current.account}（按图计费，后台跑，进度看下方）`,
                         ),
                         h(
                           'button',

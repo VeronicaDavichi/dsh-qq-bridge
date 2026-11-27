@@ -17,3 +17,6 @@ logs/
 
 # 临时 token 文件（绝不入库）
 .token.txt
+
+# 浏览器探针截图（临时）
+.playwright-mcp/

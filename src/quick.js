@@ -37,8 +37,32 @@ export const DEFAULT_CATEGORIES = ['典', '孝', '急', '乐', '绷', '麻', '�
  * @param {string[]} [categories]
  * @returns {string}
  */
-export function buildQuickSystem(categories = []) {
+export function buildQuickSystem(categories = [], scenes = []) {
   const cats = (categories ?? []).filter(Boolean);
+  const list = (Array.isArray(scenes) ? scenes : []).filter((x) => x && x.note);
+
+  // ── 场景模式（2026-11-27）：把「粗筛出来的几张表情的场景描述」给模型挑 ──
+  //
+  // 为什么用场景而不是分类：主人人工标了 105 张后确认，**场景描述精度更高**，
+  // 而 8 个分类太粗（「无语」既可能是麻、典、绷、草）。
+  // 为什么只给 8 条：全量 218 条约 4000 token，太贵；本地字符检索先粗筛，
+  // 这里只做最终决断，输入约 200 token。
+  if (list.length) {
+    const lines = list.map((x, i) => `${i + 1}. ${String(x.note).slice(0, 60)}`);
+    return [
+      '你是 QQ 群聊的表情挑选器。看最近几条消息，只输出**一个字符**，不要别的东西：',
+      'R = 群里在复读（大家刷同一句），应该跟着复读',
+      '0 = 不回表情（正常回一句话，或者这些表情都不贴切）',
+      '1~N = 发下面第 N 张表情（只在**场景真的贴切**时才发，勉强就别发）',
+      '',
+      '可以发的表情（按相关度从高到低排好了）：',
+      ...lines,
+      '',
+      '只输出那一个字符（R、0 或数字）。',
+    ].join('\n');
+  }
+
+  // ── 分类模式（旧行为，保留以兼容；只在没有场景候选时用）──
   const catLine = cats.map((c, i) => `${i + 1}=${c}`).join('  ');
   return [
     '你是 QQ 群聊的动作分类器。看最近几条消息，只输出**一个字符**，不要任何别的东西：',
@@ -57,7 +81,7 @@ export function buildQuickSystem(categories = []) {
  * @param {string[]} [categories]
  * @returns {{ verdict: 'repetition'|'sticker'|'reply'|null, category?: string }}
  */
-export function parseQuickVerdict(raw, categories = []) {
+export function parseQuickVerdict(raw, categories = [], scenes = []) {
   // 只看**第一行**（原来靠 stop:['\n'] 截断，但 provider 不支持 stop）：
   // 模型偶尔会多吐一行解释，取第一行足够，也能保住「单字符」语义。
   const s = (String(raw ?? '').trim().split(/\r?\n/).find((x) => x.trim()) ?? '').trim();
@@ -77,13 +101,24 @@ export function parseQuickVerdict(raw, categories = []) {
   if (digit) {
     const n = Number(digit[0]);
     if (n === 0) return { verdict: VERDICTS.reply };
+    // 场景模式下，数字是「第 N 条候选」的下标（1-based）
+    const sc = (Array.isArray(scenes) ? scenes : []).filter((x) => x && x.note);
+    if (sc.length && n >= 1 && n <= sc.length) {
+      return { verdict: VERDICTS.sticker, stickerIndex: n - 1 };
+    }
     if (n >= 1 && n <= cats.length) return { verdict: VERDICTS.sticker, category: cats[n - 1] };
   }
 
   // ④ 兜底词
   if (/正常|回复|reply/i.test(s)) return { verdict: VERDICTS.reply };
   if (/表情|贴图|sticker|emoji/i.test(s)) {
-    // 说了表情但没给分类 ⇒ 取第一类（模型偶尔会漏）
+    // ⚠️ 场景模式**不猜第一张**：模型说「该发表情」却没给序号时，
+    // 说明它没按格式来，这时宁可当「正常回」也不要随便发一张 ——
+    // 发错图（比如在不该发的场合发政治梗）比不发表情糟糕得多。
+    if ((Array.isArray(scenes) ? scenes : []).filter((x) => x && x.note).length) {
+      return { verdict: VERDICTS.reply };
+    }
+    // 分类模式（旧行为）：取第一类（模型偶尔会漏）
     return { verdict: VERDICTS.sticker, category: cats[0] };
   }
 
@@ -130,6 +165,8 @@ export async function quickDecide(opts) {
   const timeoutMs = Math.max(200, Number(opts.timeoutMs ?? 4000));
   // ⚠️ 绝不默认成七类：分类只能来自该账号实际有的表情（姐姐 2026-11-24 纠正）
   const categories = (opts.categories ?? []).filter(Boolean);
+  // 场景候选（本地粗筛结果）。有它就走场景模式：数字表示「第几张」而不是「哪个分类」
+  const scenes = (Array.isArray(opts.scenes) ? opts.scenes : []).filter((x) => x && x.note);
 
   const messages = [
     {
@@ -164,7 +201,7 @@ export async function quickDecide(opts) {
     const stream = opts.stream({
       provider: opts.provider,
       model: opts.model,
-      system: buildQuickSystem(categories),
+      system: buildQuickSystem(categories, scenes),
       messages,
       maxTokens,
       temperature: 0,
@@ -211,5 +248,5 @@ export async function quickDecide(opts) {
   const finishDetail = fail
     ? [fail.code, fail.status, String(fail.message ?? '').slice(0, 80)].filter(Boolean).join(' / ')
     : '';
-  return { ...parseQuickVerdict(raw, categories), raw, ms: Date.now() - t0, finishKind, finishDetail };
+  return { ...parseQuickVerdict(raw, categories, scenes), raw, ms: Date.now() - t0, finishKind, finishDetail };
 }

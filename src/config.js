@@ -705,7 +705,17 @@ export const Config = z.object({
           '调高更活泼但容易刷屏；填 0 = 从不发表情。',
         ),
       ),
-    visionProvider: z.string()
+    cooldownMs: z.number()
+    .min(0).max(600000).step(1000)
+    .default(60000)
+    .description(
+      say(
+        '两次发表情之间至少隔多久（毫秒）。',
+        '60000，即 1 分钟。',
+        '防止连着刷图 —— 频率是掷骰子，连中两次也只会被这里挡住。填 0 = 不冷却。',
+      ),
+    ),
+  visionProvider: z.string()
       .default('')
       .description(
         say(

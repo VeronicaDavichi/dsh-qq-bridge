@@ -232,19 +232,28 @@ export function stickersRedescribable(db, account) {
  * @param {string} id
  * @param {string} note
  * @param {'auto'|'manual'} source
+ * @param {string[]|null} [tags]
+ *   **模型直接看图给出的分类**。传了就原样写入（不再被词典重算覆盖）；
+ *   不传 / null = 老行为，把 tags 清空，等 `retagStickers` 用本地词典推。
+ *
+ *   为什么加这个口子（2026-11-27）：主人人工标了 105 张后发现
+ *   **同一句场景描述会被分到不同分类**（「看到离谱言论→震惊无语」既可能是麻、
+ *   也可能是草或绷）—— 分类取决于**图的表情长什么样**，而场景文本里没有这个信息。
+ *   所以只能让看图的模型直接给分类，不能再靠「场景→关键词→分类」推。
  * @returns {boolean} 是否真的写了（manual 保护命中时返回 false）
  */
-export function setStickerNote(db, id, note, source) {
+export function setStickerNote(db, id, note, source, tags = null) {
   if (source !== 'manual') {
     // 非人工写入时，绝不覆盖已有的人工 note
     const cur = db.prepare('SELECT note_source FROM sticker WHERE id = ?').get(String(id));
     if (cur?.note_source === 'manual') return false;
   }
-  const tags = JSON.stringify([]); // tags 由 retag 重算，这里先清空避免陈旧
+  // 模型给了分类就用模型的；没给就清空，交给 retag 重算
+  const tagsJson = Array.isArray(tags) ? JSON.stringify(tags.map(String)) : JSON.stringify([]);
   db.prepare('UPDATE sticker SET note = ?, note_source = ?, tags = ?, updated_at = ? WHERE id = ?').run(
     String(note ?? ''),
     source,
-    tags,
+    tagsJson,
     Date.now(),
     String(id),
   );
