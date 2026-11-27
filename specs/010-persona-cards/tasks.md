@@ -109,12 +109,11 @@
 - [x] **Task 4.1** [REQ-1, REQ-3, REQ-6] `e2e/qq-bridge-persona.spec.ts` —— ✅ 完成（**7 passed / 0 skipped**）
   - 覆盖：列表接口 / **新增→读取→列表可见→删除后消失** / **同名不静默覆盖** /
     **`renameFrom` 改名** / **路径穿越被挡** / 未知 op 明确报错
-  - ⚠️ **UI 层改测接口层的原因（不是偷懒，是打不开）**：
-    插件全局配置页 `QQBridgeConfigPanel` 在这个 DSH 版本**没有可达入口**。
-    证据：① 启动日志 `[settings] 已请求自动配置页（⚠️ 实测本版本不生成可见页面）`；
-    ② 侧栏「QQ 桥接」打开的是 002 的会话弹框（`qq-bridge-dialog`）；
-    ③ 点侧栏「插件」不导航（body 仍是会话列表）。
-    ⇒ 这是 **007 遗留的可达性问题**，已记进 `notes.md`，不拿 skip 的假 UI 测试凑数。
+  - **UI 层也覆盖了（11 passed / 0 skipped，其中 4 条是 UI）**：
+    状态文案 / 新建→编辑→载入正文 / 未保存改动保护 / 「设为默认」只在多张时出现
+  - 配置页进法（两步，别只点第一步）：侧栏「插件」→ 点 `@local/dsh-qq-bridge` → 配置页 → 「显示全部」
+  - ⚠️ 我一度误判「配置页打不开」，已在 `notes.md` 详细纠正（四个错误叠加：
+    只点一跳 / 用 body 文本判断 / 写死中文文案 / 固定 sleep）
   - 场景：配置页出现「人设卡」区块 → 点新建 → 填名字与正文 → 保存 →
     列表出现新卡片 → 点开能载入 → 删除后消失
   - 场景：只有 1 张时显示「已自动使用」、不显示「设为默认」
@@ -127,8 +126,8 @@
     被这条断言当场抓住，正确的是 `--dsw-alias-state-warn-primary`）、
     **颜色不许写硬编码 fallback**、**弹层用 settings-card-fill/stroke**
   - 新增的告警色（多张未选默认）走 `--dsw-alias-state-warn-primary`，双主题都跟随
-  - ⚠️ 截图核对**没做**：配置页打不开（见 Task 4.1），截不到人设卡区块。
-    等配置页可达后补 `docs/shots/persona-{light,dark}.png`
+  - 截图已补：`docs/shots/persona-manager.png`（配置页 → 显示全部 → 人设卡管理）
+  - 深浅两套主题的截图仍可补（token 断言已保证不会写死颜色）
   - 人设卡区块在两种主题下都跟随（沿用 007 的 token 白名单测试）
   - Test: `test/client.test.mjs` 的配色断言仍全绿
   - Refs: REQ-6
