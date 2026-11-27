@@ -247,7 +247,14 @@
 
 ## Phase 7: E2E 与回归
 
-- [ ] **Task 7.1**: E2E 配置页冒烟
+- [x] **Task 7.1**: E2E 配置页冒烟 —— ✅ 完成（`e2e/qq-bridge-config.spec.ts`，**3 passed**）
+  - 配置页能打开：预检区有内容、账号表在、`btn-save`/`btn-restart` 都在
+  - **改 `wake.probability` → 保存 → 接口确认 → 重载页面值还在 → finally 改回原值**
+  - 预检区不出现 `undefined` / `[object Object]`
+  - 三个实测坑都写进注释了：
+    ① 进配置页是**两步**（侧栏「插件」→ 点 `@local/dsh-qq-bridge`），少一步会以为"打不开"
+    ② `wake` 组只在「显示全部」后渲染（必配视图只有 accounts）
+    ③ `/qq-bridge/config` **不返回扁平 `values`**，只有 `groups[].fields[]{path,value}`
   - `e2e/qq-bridge-config.spec.ts`
   - 场景：打开设置页 → 表单出现 → 改 `wake.probability` → 保存 → 重载后值保留
   - 场景：QQ 会话有「配置」标签、普通会话没有
