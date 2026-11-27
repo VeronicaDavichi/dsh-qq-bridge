@@ -151,10 +151,42 @@ export const SESSION_FIELDS = {
   debugLevel: F('调试', 'enum', 'off', '记录每轮真实 prompt 的详细程度（off 不记录，trace 全量）', {
     values: ['off', 'info', 'debug', 'trace'],
   }),
+
+  // ── 回顾（012 新增，见 specs/012-group-vibe-recap）──
+  //
+  // 机器人睡了一觉刚醒时，先花一次极便宜的小调用把「气氛 + 话题」总结出来，
+  // 塞进这一轮的**隐藏层**上下文（群友看不到）。
+  //
+  // 两个上限都是**硬夹紧**的（见 src/recap.js 的 CLAMPS）：
+  // 条数 5–200（正好等于 QQ 历史 API 的上限 200），时间 10–360 分钟。
+  // 有人直接改 YAML 写 100000 也不会真去拉 10 万条。
+  recapEnabled: F('回顾', 'boolean', true, '睡醒后先补一段「刚才群里什么气氛、在聊什么」当背景'),
+  recapSleepMinutes: F('回顾', 'number', 30, '多久没活动算「睡了一觉」（分钟，30–240）', {
+    min: 30,
+    max: 240,
+    step: 10,
+    unit: '分钟',
+  }),
+  recapMaxCount: F('回顾', 'number', 50, '最多看多少条历史（5–200；QQ 接口本身上限 200）', {
+    min: 5,
+    max: 200,
+    step: 5,
+  }),
+  recapMaxAgeMinutes: F('回顾', 'number', 60, '最多往前看多少分钟的历史（10–360）', {
+    min: 10,
+    max: 360,
+    step: 10,
+    unit: '分钟',
+  }),
+  recapMaxTokens: F('回顾', 'number', 200, '总结那一次调用最多生成多少 token（60–400）', {
+    min: 60,
+    max: 400,
+    step: 20,
+  }),
 };
 
 /** UI 分组顺序（保持与 design.md 的 Section 一致） */
-export const FIELD_GROUPS = ['触发', '关键词', '概率', '成员', '节奏', '潜水', '响应', '工具', '上下文', '调试'];
+export const FIELD_GROUPS = ['触发', '关键词', '概率', '成员', '节奏', '潜水', '响应', '工具', '上下文', '调试', '回顾'];
 
 /** 默认值（扁平） */
 export const DEFAULTS = Object.freeze(

@@ -99,13 +99,22 @@
 
 ## Phase 3: 会话级配置（5 个字段）
 
-- [ ] **Task 3.1** [REQ-5] 在 `src/session-config.js` 加「回顾」分组
+- [x] **Task 3.1** [REQ-5] 在 `src/session-config.js` 加「回顾」分组 —— ✅ 完成
+  - 5 个字段全进白名单：`recapEnabled`(bool,true) / `recapSleepMinutes`(**30**, 30–240) /
+    `recapMaxCount`(50, 5–200) / `recapMaxAgeMinutes`(60, 10–360) / `recapMaxTokens`(200, 60–400)
+  - `FIELD_GROUPS` 增加「回顾」—— 002 的表单是 schema 驱动的，**前端一行没改就自动出现这一组**
+  - Test: `test/session-config.test.mjs` **49 passed**（+6：字段清单/范围/默认值/在 FIELD_GROUPS 里/
+    `formFields()` 有该组且都有说明/越界被夹紧不报错）
   - `recapEnabled`(bool, true) / `recapSleepMinutes`(30, 30–240) / `recapMaxCount`(50, 5–200) / `recapMaxAgeMinutes`(60, 10–360) / `recapMaxTokens`(200, 60–400)
   - `FIELD_GROUPS` 增加「回顾」
   - Test: `test/session-config.test.mjs` 断言 5 字段存在、范围正确、默认值正确、`formFields()` 里有这一组
   - Refs: REQ-5
 
-- [ ] **Task 3.2** [REQ-5] 三层继承生效
+- [x] **Task 3.2** [REQ-5] 三层继承生效 —— ✅ 完成（无需改代码，已用测试锁住）
+  - `effective({recapSleepMinutes:60}, null, {recapSleepMinutes:30})` → 值 60、来源 `session`
+  - 未覆盖时来源正确回落 `global` / `account`
+  - `sanitize` 对越界值**夹紧而不是整包拒绝**（20→30、100000→200、5→10）
+  - Test: 同上文件 3 条断言
   - 确认 `effective()` 已自动覆盖（应该不用改代码），用测试锁住
   - Test: 会话级覆盖 `recapSleepMinutes=60` → `effective().values` 为 60 且 `sources` 为 `session`
   - Refs: REQ-5

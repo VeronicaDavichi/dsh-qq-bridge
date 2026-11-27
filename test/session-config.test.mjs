@@ -204,6 +204,71 @@ t('结果里每个字段都有值，没有 undefined', () => {
   }
 });
 
+t('**回顾组有 5 个字段，且范围/默认值符合设计**（012 REQ-5）', () => {
+  const keys = Object.entries(SESSION_FIELDS)
+    .filter(([, v]) => v.group === '回顾')
+    .map(([k]) => k)
+    .sort();
+  assert.deepStrictEqual(keys, [
+    'recapEnabled',
+    'recapMaxAgeMinutes',
+    'recapMaxCount',
+    'recapMaxTokens',
+    'recapSleepMinutes',
+  ]);
+
+  // 主人明确给的区间：休眠默认 30，可配 30–240
+  assert.strictEqual(SESSION_FIELDS.recapSleepMinutes.default, 30);
+  assert.strictEqual(SESSION_FIELDS.recapSleepMinutes.min, 30);
+  assert.strictEqual(SESSION_FIELDS.recapSleepMinutes.max, 240);
+
+  // 条数上限 200 = QQ 历史 API 的上限，多配也没用
+  assert.strictEqual(SESSION_FIELDS.recapMaxCount.min, 5);
+  assert.strictEqual(SESSION_FIELDS.recapMaxCount.max, 200);
+
+  assert.strictEqual(SESSION_FIELDS.recapMaxAgeMinutes.min, 10);
+  assert.strictEqual(SESSION_FIELDS.recapMaxAgeMinutes.max, 360);
+  assert.strictEqual(SESSION_FIELDS.recapMaxTokens.min, 60);
+  assert.strictEqual(SESSION_FIELDS.recapMaxTokens.max, 400);
+  assert.strictEqual(SESSION_FIELDS.recapEnabled.type, 'boolean');
+});
+
+t('**回顾组在 FIELD_GROUPS 里**（否则 002 的表单不画它）', () => {
+  assert.ok(FIELD_GROUPS.includes('回顾'), `FIELD_GROUPS: ${FIELD_GROUPS.join(',')}`);
+});
+
+t('**formFields() 里有「回顾」组且带 5 个字段**（schema 驱动，UI 自动出现）', () => {
+  const groups = formFields();
+  const g = groups.find((x) => x.group === '回顾');
+  assert.ok(g, '表单里没有回顾组');
+  assert.strictEqual(g.fields.length, 5);
+  // 每个字段都要有人话说明（002 的要求）
+  for (const f of g.fields) assert.ok(String(f.say).length > 0, `${f.key} 缺说明`);
+});
+
+t('**三层继承：会话级覆盖 recapSleepMinutes 生效且来源=session**（012 REQ-5 AC3）', () => {
+  const r = effective({ recapSleepMinutes: 60 }, null, { recapSleepMinutes: 30 });
+  assert.strictEqual(r.values.recapSleepMinutes, 60);
+  assert.strictEqual(r.sources.recapSleepMinutes, 'session');
+});
+
+t('回顾字段没覆盖时来源分别是 global / account', () => {
+  const g = effective({}, null, { recapMaxCount: 80 });
+  assert.strictEqual(g.values.recapMaxCount, 80);
+  assert.strictEqual(g.sources.recapMaxCount, 'global');
+
+  const a = effective({}, { recapMaxCount: 20 }, { recapMaxCount: 80 });
+  assert.strictEqual(a.values.recapMaxCount, 20);
+  assert.strictEqual(a.sources.recapMaxCount, 'account');
+});
+
+t('**越界的回顾配置在 sanitize 里被夹紧，不报错**（012 REQ-5 AC5）', () => {
+  const r = sanitize({ recapSleepMinutes: 20, recapMaxCount: 100000, recapMaxAgeMinutes: 5 });
+  assert.strictEqual(r.errors.length, 0, '不该整包拒绝');
+  assert.strictEqual(r.patch.recapSleepMinutes, 30, '20 应夹到下限 30');
+  assert.strictEqual(r.patch.recapMaxCount, 200, '100000 应夹到上限 200');
+  assert.strictEqual(r.patch.recapMaxAgeMinutes, 10);
+});
 t('**概率组有三个独立的概率**（普通 / 提问 / 任何消息）', () => {
   // 2026-11-26 主人要求：「概率里面应当有这两个的概率，独立于普通消息」。
   // 原来 question / anyMessage 是 boolean（一开就 100%），现在各自有概率。
