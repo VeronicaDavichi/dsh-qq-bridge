@@ -900,7 +900,36 @@ window.__ModuleLoader__.load({
           '＋ 加一行',
         ),
       );
-    }    /**
+    }
+
+    /**
+     * 人设卡编辑框「有没有未保存的改动」（010 Task 3.2）。
+     *
+     * 为什么要有：改了一半点了别处 / 按了取消，改动就没了 —— 而人设卡正文
+     * 往往是粘贴一大段进去的，丢了很难复原。所以关之前先问一句。
+     *
+     * 判定方式：拿当前 name/content 和**打开时的快照**比。
+     * 不能靠「有没有键盘事件」—— 粘贴、拖拽、撤销都会改内容但未必触发我们挂的监听。
+     */
+    function pdDirty(dlg) {
+      if (!dlg) return false;
+      const o = dlg.orig;
+      if (!o) return false; // 没有快照就不敢拦（宁可放行，也别误弹窗）
+      return String(dlg.name ?? '') !== String(o.name ?? '') || String(dlg.content ?? '') !== String(o.content ?? '');
+    }
+
+    /** 有未保存改动时问一句；返回 true 表示「可以关」 */
+    function pdCanClose(dlg) {
+      if (!pdDirty(dlg)) return true;
+      try {
+        return window.confirm('这张人设卡还有没保存的改动，关掉就没了。确定要关吗？');
+      } catch {
+        // 某些内嵌环境里 confirm 不可用 —— 那就放行，不要卡死在这
+        return true;
+      }
+    }
+
+    /**
      * 人设卡「关联选择器」—— 只做关联，不管理卡片本身。
      *
      * 主人 2026-11-25 的职责划分：
@@ -956,7 +985,7 @@ window.__ModuleLoader__.load({
         })
           .then((r) => r.json())
           .then((j) => {
-            if (j.ok) setDlg({ mode: 'edit', name: j.name, content: j.content, renameFrom: '' });
+            if (j.ok) setDlg({ mode: 'edit', name: j.name, content: j.content, renameFrom: '', orig: { name: j.name, content: j.content } });
             else setMsg(`读不到这张卡：${j.error}`);
           })
           .catch((e) => setMsg(`读不到这张卡：${e?.message ?? e}`));
@@ -964,7 +993,7 @@ window.__ModuleLoader__.load({
 
       const openNew = () => {
         setMsg('');
-        setDlg({ mode: 'new', name: '', content: '', renameFrom: '' });
+        setDlg({ mode: 'new', name: '', content: '', renameFrom: '', orig: { name: '', content: '' } });
       };
 
       const save = () => {
@@ -1160,7 +1189,7 @@ window.__ModuleLoader__.load({
               justifyContent: 'center',
             },
             onClick: (ev) => {
-              if (ev?.target === ev?.currentTarget && !busy) setDlg(null);
+              if (ev?.target === ev?.currentTarget && !busy && pdCanClose(dlg)) setDlg(null);
             },
           },
           h(
@@ -1241,7 +1270,10 @@ window.__ModuleLoader__.load({
                   'data-testid': `${idPrefix}-cancel`,
                   style: S.ghost,
                   disabled: busy,
-                  onClick: () => setDlg(null),
+                  onClick: () => {
+                    // 010 Task 3.2：有未保存改动时先问一句，别让粘贴的正文白丢
+                    if (pdCanClose(dlg)) setDlg(null);
+                  },
                 },
                 '取消',
               ),
@@ -1274,7 +1306,7 @@ window.__ModuleLoader__.load({
      * 真删时后端会 `renameInAccounts(name, null)`，把**所有账号**里对它的引用摘掉。
      */
     function PersonaCardManager(props) {
-      const { onChanged } = props;
+      const { onChanged, defaultName, onSetDefault } = props;
       const testid = 'persona-manager';
 
       const st = react.useState({ loading: true, list: [], dir: '' });
@@ -1313,7 +1345,7 @@ window.__ModuleLoader__.load({
 
       const openNew = () => {
         setMsg('');
-        setDlg({ mode: 'new', name: '', content: '', renameFrom: '' });
+        setDlg({ mode: 'new', name: '', content: '', renameFrom: '', orig: { name: '', content: '' } });
       };
 
       const openEdit = (name) => {
@@ -1325,7 +1357,7 @@ window.__ModuleLoader__.load({
         })
           .then((r) => r.json())
           .then((j) => {
-            if (j.ok) setDlg({ mode: 'edit', name: j.name, content: j.content, renameFrom: j.name });
+            if (j.ok) setDlg({ mode: 'edit', name: j.name, content: j.content, renameFrom: j.name, orig: { name: j.name, content: j.content } });
             else setMsg(`读不到这张卡：${j.error}`);
           })
           .catch((e) => setMsg(`读不到这张卡：${e?.message ?? e}`));
@@ -1430,6 +1462,30 @@ window.__ModuleLoader__.load({
             '人设卡管理',
           ),
           h('span', { style: { ...S.hint, fontSize: '11px' } }, '新建 / 编辑 / 删除卡片文件本身'),
+          // 010 REQ-4：「多张又没选默认」必须在配置页明确标出来，
+          // 否则用户会以为在用 A，其实在用内置中性人设 —— 那种「语气不对」极难排查。
+          h(
+            'span',
+            {
+              'data-testid': `${testid}-status`,
+              style: {
+                ...S.hint,
+                fontSize: '11px',
+                width: '100%',
+                color:
+                  state.list.length > 1 && !String(defaultName ?? '').trim()
+                    ? 'var(--dsw-alias-state-warn-primary)'
+                    : undefined,
+              },
+            },
+            state.list.length === 0
+              ? '还没有人设卡 —— 当前用内置中性人设'
+              : state.list.length === 1
+                ? `只有 1 张「${state.list[0].name}」，已自动使用（不需要再选默认）`
+                : String(defaultName ?? '').trim()
+                  ? `共 ${state.list.length} 张，默认用「${String(defaultName).trim()}」`
+                  : `共 ${state.list.length} 张，但还没选默认 —— 当前用内置中性人设，语气会比较平。点下面的「设为默认」选一张`,
+          ),
           h(
             'button',
             {
@@ -1473,9 +1529,30 @@ window.__ModuleLoader__.load({
                       c.inUse
                         ? h('span', { style: S.badge }, '有账号在用')
                         : null,
+                      // 010 REQ-4：只有 1 张时不显示「设为默认」（多余的仪式感）；
+                      // 多张时才需要用户明确选，选中的标「默认」。
+                      state.list.length > 1
+                        ? String(defaultName ?? '').trim() === c.name
+                          ? h('span', { 'data-testid': `${testid}-is-default`, style: { ...S.badge, fontWeight: 600 } }, '默认')
+                          : null
+                        : null,
                       h(
                         'div',
                         { style: { marginLeft: 'auto', display: 'flex', gap: '6px' } },
+                        state.list.length > 1 && typeof onSetDefault === 'function'
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                'data-testid': `${testid}-set-default`,
+                                style: { ...S.ghost, padding: '2px 8px', fontSize: '11px' },
+                                // 已经是默认就不用再点
+                                disabled: String(defaultName ?? '').trim() === c.name,
+                                onClick: () => onSetDefault(c.name),
+                              },
+                              String(defaultName ?? '').trim() === c.name ? '已是默认' : '设为默认',
+                            )
+                          : null,
                         h(
                           'button',
                           {
@@ -1539,7 +1616,7 @@ window.__ModuleLoader__.load({
               justifyContent: 'center',
             },
             onClick: (ev) => {
-              if (ev?.target === ev?.currentTarget && !busy) setDlg(null);
+              if (ev?.target === ev?.currentTarget && !busy && pdCanClose(dlg)) setDlg(null);
             },
           },
           h(
@@ -1637,7 +1714,10 @@ window.__ModuleLoader__.load({
                   'data-testid': `${idPrefix}-cancel`,
                   style: S.ghost,
                   disabled: busy,
-                  onClick: () => setDlg(null),
+                  onClick: () => {
+                    // 010 Task 3.2：有未保存改动时先问一句，别让粘贴的正文白丢
+                    if (pdCanClose(dlg)) setDlg(null);
+                  },
                 },
                 '取消',
               ),
@@ -2312,6 +2392,13 @@ window.__ModuleLoader__.load({
         // 而「新建 / 编辑 / 真删」是管理动作，混在账号行里既挤又容易误删。
         showAll
           ? h(PersonaCardManager, {
+              // 010 REQ-4：让管理区块知道「当前默认是哪张」，才能标出「还没选默认」
+              defaultName: valueOf({ path: 'persona.defaultName' }),
+              // 「设为默认」写回草稿（跟其它字段一样，要点保存才生效）
+              onSetDefault: (name) => {
+                setValue('persona.defaultName', name);
+                setStatus(`默认人设改成「${name}」，记得点保存`);
+              },
               onChanged: () => {
                 // 改名/删除会影响账号里的引用，重新拉一次配置（保住未保存的草稿）
                 setStatus('人设卡有变动，正在刷新配置…');

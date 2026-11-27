@@ -65,8 +65,8 @@ const PATHS = ALL.map((f) => f.path);
 
 console.log('=== 结构完整性 ===');
 
-t('字段数与预期一致（56 个叶子字段 —— 2026-11-25 运行范围移到账号级 + 展开 accounts）', () => {
-  assert.strictEqual(ALL.length, 56);
+t('字段数与预期一致（58 个叶子字段 —— 011 移到账号级 + 010 加 personaCard 与 persona.defaultName）', () => {
+  assert.strictEqual(ALL.length, 58);
 });
 
 t('**send 组里没有重复定义**（2026-11-24 bug：maxSendPerHour 被覆盖成死配置）', () => {

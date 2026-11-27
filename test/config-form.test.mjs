@@ -32,13 +32,13 @@ console.log('=== 真实 Config 能不能解析出字段 ===');
 
 const GROUPS = buildForm(Config, {});
 
-t('**用活的 Config 能解析出 11 组**（runtime 已移到账号级）', () => {
-  assert.strictEqual(GROUPS.length, 11, `实际 ${GROUPS.length} 组：${GROUPS.map((g) => g.id)}`);
+t('**用活的 Config 能解析出 12 组**（011 移到账号级 + 010 加 persona 组）', () => {
+  assert.strictEqual(GROUPS.length, 12, `实际 ${GROUPS.length} 组：${GROUPS.map((g) => g.id)}`);
 });
 
-t('**字段总数 40**（accounts 作为 1 个表格字段出场，内部 15 个不单列）', () => {
+t('**字段总数 41**（accounts 作为 1 个表格字段出场 + 010 的 persona 组）', () => {
   const total = GROUPS.reduce((n, g) => n + g.fields.length, 0);
-  assert.strictEqual(total, 40, `实际 ${total} 个字段`);
+  assert.strictEqual(total, 41, `实际 ${total} 个字段`);
 });
 
 t('必配只剩 accounts（运行范围已并进账号）', () => {

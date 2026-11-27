@@ -162,6 +162,25 @@ const Account = z.object({
       ),
     ),
 
+  /**
+   * 这个账号单独用哪张人设卡（010 REQ-5 第①层）。
+   *
+   * 与 `personaCards`（多张拼接）的区别：
+   *   - `personaCard`  **单值**，是「优先级最高的一层」，用于「一个账号一张脸」
+   *   - `personaCards` 多值，按顺序拼接（语气 + 禁忌 各一张那种用法）
+   *
+   * 两者都填时 `personaCard` 赢（详见 src/persona-pick.js 的 pickPersonaName）。
+   */
+  personaCard: z.string()
+    .default('')
+    .description(
+      say(
+        '这个账号单独用哪张人设卡（单张）。',
+        '留空 —— 用全局默认（persona.defaultName）；全局也没设就按「只有一张就自动用」的规则。',
+        '挂多个账号时用这个：账号 A 演毒舌鱼，账号 B 演正经助手，各用各的脸。',
+      ),
+    ),
+
   personaCards: z.array(z.string())
     .default([])
     .description(
@@ -619,6 +638,32 @@ export const Config = z.object({
         ),
       ),
   }).description('模型选择').extra('volatile', true),
+
+  /**
+   * 人设卡（010 REQ-4 / REQ-5）。
+   *
+   * 只放**一个**字段：全局默认用哪张卡。
+   * 「账号级指定」在 `accounts[].personaCard` 里，因为那是 per-account 的。
+   *
+   * ⚠️ 五层优先级见 `src/persona-pick.js`：
+   *   ① accounts[].personaCard → ② persona.defaultName → ③ 目录里恰好 1 张
+   *   → ④ llm.personaPrefix → ⑤ 内置 DEFAULT_PERSONA
+   *
+   * 留空的语义很重要：**不是「不用人设」**，而是「交给下一层」。
+   * 目录里只有一张时自动用它（不被逼着再点一次）；多于一张又不选就走内置 ——
+   * 宁可用中性人设，也不要让人以为在用 A 其实在用 B。
+   */
+  persona: z.object({
+    defaultName: z.string()
+      .default('')
+      .description(
+        say(
+          '默认用哪张人设卡。',
+          '留空 —— 只有一张时自动用那张；多张时必须选一张。',
+          '多张又没选的话会用内置中性人设（免得你以为在用 A 其实在用 B）。',
+        ),
+      ),
+  }).description('人设卡').extra('volatile', true),
 
   quick: Quick.description('快问快答（1 token 决定 复读/表情分类/回复）').extra('volatile', true),
 

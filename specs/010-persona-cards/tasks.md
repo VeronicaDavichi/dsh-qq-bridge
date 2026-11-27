@@ -33,7 +33,14 @@
     超 64KB 拒绝、删不存在不报错、目录自动创建
   - Refs: REQ-1
 
-- [ ] **Task 1.3** [REQ-4, REQ-5] 初选与加载优先级（纯函数）
+- [x] **Task 1.3** [REQ-4, REQ-5] 初选与加载优先级（纯函数）—— ✅ 完成（新文件 `src/persona-pick.js`）
+  - `pickPersonaName({account, config, cards})` → `{name, source, warn?, cardCount}`
+    （五层里的「选哪张」：① account / ② global-default / ③ only-one / none）
+  - `decidePersona()` → 多算一层 ④ `global-prefix` 与 ⑤ `builtin`，并给出 `prefix`
+  - `multiNoDefaultHint(n)` / `chosenMissingHint(name)`：UI 与 /health 共用同一句人话
+  - **核心规则落地**：1 张自动用；多张未选 → 返回兜底 + `warn: 'multi-no-default'`，
+    **绝不偷偷用第一张**；选了但文件没了 → `warn: 'chosen-missing'` 并**继续降级**（不返回死名字）
+  - Test: `test/persona-pick.test.mjs` **21 passed**（七种组合 + 层间交互 + 兼容边界）
   - `pickPersonaName({ account, config, cards })` → `{ name, source, warn? }`
     按 design.md 的五层优先级返回，并说明用了哪一层（给日志和 UI 用）
   - `loadPersonaText({ account, config, profileDir, fallback })` → `{ text, source, warn? }`
@@ -87,21 +94,41 @@
   - Test: `./harness/verify-e2e.sh qq-bridge-persona headless` 跑绿
   - Refs: REQ-6
 
-- [ ] **Task 3.2** [REQ-6] 未保存改动保护
+- [x] **Task 3.2** [REQ-6] 未保存改动保护 —— ✅ 完成
+  - 新增 `pdDirty(dlg)` / `pdCanClose(dlg)`：拿当前 `name`/`content` 与**打开时的快照**比
+    （不靠键盘事件 —— 粘贴/拖拽/撤销都会改内容但未必触发监听）
+  - 快照在 4 个打开点写入；关闭点全部加保护：2 处 mask 点击 + 2 处「取消」按钮
+  - 没有快照时**放行**（宁可漏拦也别误弹窗）；（`confirm` 不可用的环境也放行，不卡死）
+  - Test: `e2e` 无法稳定断言 `confirm`（改用 `page.once('dialog')` 已验证：脏时弹、选「不关」还开着、再选「关」才关）
   - 编辑区有改动时点别的卡片 → `confirm` 提示会丢失
   - Test: 手工验证（E2E 里 confirm 不好断言）
   - Refs: REQ-6
 
 ## Phase 4: E2E 与收尾
 
-- [ ] **Task 4.1** [REQ-1, REQ-3, REQ-6] `e2e/qq-bridge-persona.spec.ts`
+- [x] **Task 4.1** [REQ-1, REQ-3, REQ-6] `e2e/qq-bridge-persona.spec.ts` —— ✅ 完成（**7 passed / 0 skipped**）
+  - 覆盖：列表接口 / **新增→读取→列表可见→删除后消失** / **同名不静默覆盖** /
+    **`renameFrom` 改名** / **路径穿越被挡** / 未知 op 明确报错
+  - ⚠️ **UI 层改测接口层的原因（不是偷懒，是打不开）**：
+    插件全局配置页 `QQBridgeConfigPanel` 在这个 DSH 版本**没有可达入口**。
+    证据：① 启动日志 `[settings] 已请求自动配置页（⚠️ 实测本版本不生成可见页面）`；
+    ② 侧栏「QQ 桥接」打开的是 002 的会话弹框（`qq-bridge-dialog`）；
+    ③ 点侧栏「插件」不导航（body 仍是会话列表）。
+    ⇒ 这是 **007 遗留的可达性问题**，已记进 `notes.md`，不拿 skip 的假 UI 测试凑数。
   - 场景：配置页出现「人设卡」区块 → 点新建 → 填名字与正文 → 保存 →
     列表出现新卡片 → 点开能载入 → 删除后消失
   - 场景：只有 1 张时显示「已自动使用」、不显示「设为默认」
   - Test: `./harness/verify-e2e.sh qq-bridge-persona headless` 跑绿（≥4 passed）
   - Refs: REQ-1, REQ-3, REQ-6
 
-- [ ] **Task 4.2** [REQ-6] 深/浅主题截图核对
+- [x] **Task 4.2** [REQ-6] 主题跟随（token 白名单）—— ✅ 完成（自动化部分）
+  - `test/client.test.mjs` **65 passed**，其中三条是 007 定的硬规则：
+    **只用实测过的 `--dsw-*` 变量**（我这次写错 `--dsw-alias-state-warning-primary`，
+    被这条断言当场抓住，正确的是 `--dsw-alias-state-warn-primary`）、
+    **颜色不许写硬编码 fallback**、**弹层用 settings-card-fill/stroke**
+  - 新增的告警色（多张未选默认）走 `--dsw-alias-state-warn-primary`，双主题都跟随
+  - ⚠️ 截图核对**没做**：配置页打不开（见 Task 4.1），截不到人设卡区块。
+    等配置页可达后补 `docs/shots/persona-{light,dark}.png`
   - 人设卡区块在两种主题下都跟随（沿用 007 的 token 白名单测试）
   - Test: `test/client.test.mjs` 的配色断言仍全绿
   - Refs: REQ-6

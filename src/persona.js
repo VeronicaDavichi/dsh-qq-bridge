@@ -63,28 +63,76 @@ const PERSONA_ORDER = 1000;
  */
 export async function personaTextFor(account, config, fallback, deps = {}) {
   const log = deps.log ?? (() => {});
-  const cards = Array.isArray(account?.personaCards) ? account.personaCards.filter(Boolean) : [];
 
-  if (cards.length) {
+  // ① 先纯函数决策「该用哪张 / 哪一层」（010 Task 1.3 的 decidePersona）。
+  //    把「决策」和「读文件」分开，是因为决策有五种组合要逐条单测，
+  //    混进 IO 就没法测（见 test/persona-pick.test.mjs 的 21 条）。
+  const { composeCards, resolveProfileDir, listCards } = await import('./persona-cards.js');
+  const { decidePersona, multiNoDefaultHint, chosenMissingHint } = await import('./persona-pick.js');
+
+  const profileDir = deps.profileDir ?? (await resolveProfileDir({ ctx: deps.ctx }));
+
+  // 目录里有哪些卡 —— 决策需要知道「恰好 1 张」还是「多于 1 张」
+  let cardNames = [];
+  try {
+    cardNames = (await listCards(profileDir)).map((c) => c.name);
+  } catch (e) {
+    // 读不到目录就退回「没有卡」，继续走 ④ / ⑤（不该让整个账号没设）
+    log(`[persona] 列出人设卡失败（按「没有卡片」处理）：${e?.message ?? e}`);
+  }
+
+  const decided = decidePersona({ account, config, cards: cardNames });
+
+  // 「多张但没选」和「选了但文件没了」都要说出来 —— 用户看日志/健康页才知道为什么语气不对
+  if (decided.warn === 'multi-no-default') log(`[persona] ${multiNoDefaultHint(decided.cardCount)}`);
+  if (decided.warn === 'chosen-missing') {
+    log(`[persona] ${chosenMissingHint(String(account?.personaCard || config?.persona?.defaultName || ''))}`);
+  }
+
+  // ①b 既有功能：`personaCards` 多张**拼接**（001 时期就有，语义是「语气 + 禁忌 各一张」）。
+  //     它不在五层优先级里，是一个独立分支，优先级排在 `personaCard` 之后。
+  //     ⚠️ 2026-11-27 我一度把这个分支删掉，直接跑挂 3 条既有测试 —— 别再删。
+  const multiCards = Array.isArray(account?.personaCards) ? account.personaCards.filter(Boolean) : [];
+  if (!String(account?.personaCard ?? '').trim() && multiCards.length) {
     try {
-      const { composeCards, resolveProfileDir } = await import('./persona-cards.js');
-      const profileDir = deps.profileDir ?? (await resolveProfileDir({ ctx: deps.ctx }));
-      const c = await composeCards(profileDir, cards);
+      const c = await composeCards(profileDir, multiCards);
       if (c.text.trim()) {
         if (c.missing?.length) log(`[persona] 这些卡片读不到，已跳过：${c.missing.join(', ')}`);
-        return { text: c.text, source: `cards:${c.used.join('+')}`, missing: c.missing };
+        return { text: c.text, source: `cards:${c.used.join('+')}`, missing: c.missing, warn: decided.warn };
       }
-      log('[persona] 指定的卡片都是空的，退回全局人设');
+      log('[persona] 指定的卡片都是空的，退回下一层');
     } catch (e) {
-      // 卡片读失败不该让整个账号没设 —— 记日志后继续降级
-      log(`[persona] 读人设卡失败（降级到全局人设）：${e?.message ?? e}`);
+      log(`[persona] 读人设卡失败（降级）：${e?.message ?? e}`);
     }
   }
 
-  const global = String(config?.llm?.personaPrefix ?? '').trim();
-  if (global) return { text: global, source: 'global-prefix' };
+  // ② 命中了单张卡片（①/②/③ 层）→ 读文件
+  //    注意：`decidePersona` 已经把「选了但不存在」降级成 builtin/global-prefix 了，
+  //    所以这里拿到的 name 一定在 cardNames 里 —— 但仍然包 try，
+  //    因为读盘可能在 list 之后失败（文件被并发删）。
+  if (decided.name) {
+    try {
+      const c = await composeCards(profileDir, [decided.name]);
+      if (c.text.trim()) {
+        return { text: c.text, source: `${decided.source}:${decided.name}`, warn: decided.warn };
+      }
+      log(`[persona] 卡片「${decided.name}」是空的，退回下一层`);
+    } catch (e) {
+      log(`[persona] 读人设卡「${decided.name}」失败（降级）：${e?.message ?? e}`);
+    }
+  }
 
-  return { text: fallback, source: 'builtin' };
+  // ③ ④ 层：全局手写前缀（还没建卡片时的临时兜底）
+  //
+  // ⚠️ 不能只看 `decided.prefix`：命中卡片时它是空的。
+  // 而「卡片存在但内容是空白」这条路径会走到这里 —— 那时 `decided` 已经
+  // 判定成 only-one/account 了，prefix 是 ''，直接用它就会漏掉 ④ 层，
+  // 错误地掉到内置兜底（2026-11-27 被既有测试 `卡片存在但内容为空` 抓到）。
+  const globalPrefix = decided.prefix || String(config?.llm?.personaPrefix ?? '').trim();
+  if (globalPrefix) return { text: globalPrefix, source: 'global-prefix', warn: decided.warn };
+
+  // ⑤ 层：内置兜底
+  return { text: fallback, source: 'builtin', warn: decided.warn };
 }
 
 /**
