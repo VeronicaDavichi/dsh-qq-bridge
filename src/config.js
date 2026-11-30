@@ -461,6 +461,18 @@ const Emergency = z.object({
       ),
     ),
 
+  notify: z.array(z.union([z.const('llm'), z.const('db'), z.const('preset')]))
+    .default(['llm', 'db', 'preset'])
+    .description(
+      say(
+        '哪几类故障值得私聊打扰你。',
+        '三类都要（llm / db / preset）—— 这三个都会让功能明显变差。',
+        '从里面去掉某个 = 那类只写日志、不通知。' +
+          '连接类（snowluma）不在这里：通道本身断了就发不出去，放了也没用。' +
+          '记忆/向量类也没有：当前没有这两个服务（见 008 requirements.md 的 REQ-3）。',
+      ),
+    ),
+
   cooldownMs: z.number()
     .min(0).step(1000)
     .default(300000)

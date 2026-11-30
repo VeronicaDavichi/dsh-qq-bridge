@@ -14,20 +14,27 @@
 
 ## Phase 1: `emergency.notify` 配置字段（唯一真正的新功能）
 
-- [ ] **Task 1.1** [REQ-1] 在 `src/config.js` 的 `emergency` 组加 `notify`
+- [x] **Task 1.1** [REQ-1] 在 `src/config.js` 的 `emergency` 组加 `notify` —— ✅ 完成
+  - 多选 llm/db/preset，默认 `['llm','db','preset']`（**不含 snowluma**：通道就是它）
+  - 说明文字里写清了「连接类不在这里」「记忆/向量类也没有」
   - 多选：`llm` / `db` / `preset`（**不放 snowluma** —— 通道就是它，放了也发不出去）
   - 默认 `['llm','db','preset']`，与 `FaultReporter` 的代码默认值保持一致
   - 说明文字要写清「哪几类值得打扰你」，并提示「记忆/向量类不会出现在这里，因为当前没有」
   - 验证：`node -e` 读 `Config.dict.emergency.dict.notify.meta.default`
   - Refs: REQ-1
 
-- [ ] **Task 1.2** [REQ-1] 把配置接到 `FaultReporter`
+- [x] **Task 1.2** [REQ-1] 把配置接到 `FaultReporter` —— ✅ 完成
+  - **空数组 = 一类都不通知**（`Array.isArray` 判空，不回退默认）
+  - 顺手统一了不一致：`FaultReporter` 代码默认原来是 `['llm','db','embedding']`，
+    和配置默认 `['llm','db','preset']` 不一样 —— 已统一成后者（单一事实来源）
   - 现在 `notifyKinds` 取自代码默认值；改成读 `config.emergency.notify`
   - **空数组的语义**：真的「一类都不通知」（不是回退默认）—— 要写测试钉住
   - 验证：单测断言「配置为空数组时不通知任何类」
   - Refs: REQ-1
 
-- [ ] **Task 1.3** [REQ-1] 通知范围外的故障要有日志说明
+- [x] **Task 1.3** [REQ-1] 通知范围外的故障要有日志说明 —— ✅ 完成
+  - 日志：`[fault] <label> 不在通知范围（emergency.notify=llm/db/preset），只记日志`
+  - 范围为空时写「空」，不留空白
   - 现在：不在 `notifyKinds` 里就静默跳过（`report` 里 `if` 不成立就没了）
   - 要补一句：`[fault] <label> 不在通知范围（emergency.notify），只记日志`
   - 理由：**静默跳过等于「看不出为什么没收到通知」** —— 009 已经立过这条规矩
@@ -36,7 +43,11 @@
 
 ## Phase 2: 测试补齐
 
-- [ ] **Task 2.1** [REQ-1, REQ-2] 扩容 `test/faults.test.mjs`（现 13 条）
+- [x] **Task 2.1** [REQ-1, REQ-2] 扩容 `test/faults.test.mjs` —— ✅ 完成（**13 → 18 条**）
+  - 新增：空数组一类都不发 / 只配 db 时 llm 不发·db 发 / 不在范围带日志 / 范围空写「空」
+  - 另加一条对照：`embedding` 默认不通知、显式加进 notify 后能通知
+  - **变异测试证明有效**：①把空数组回退默认 → 红 2 条（实际发了 3 条）；
+    ②删掉跳过日志 → 红 3 条（缺日志）；恢复后 18 条全绿
   - `notify` 为空数组 → 一类都不发
   - `notify` 只含 `db` → llm 故障不发、db 故障发
   - 不在范围时有「不在通知范围」日志

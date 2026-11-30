@@ -88,14 +88,18 @@ export class FaultReporter {
    *        单个 transport，或「返回一个当前可用的 transport」的取值函数（多账号时用后者）
    * @param {(msg: string) => void} opts.log
    * @param {string} [opts.contactQQ]        紧急联络人
-   * @param {string[]} [opts.notifyKinds]    哪几类要通知（默认 llm/db/embedding）
+   * @param {string[]} [opts.notifyKinds]    哪几类要通知
+   *   **默认 `llm` / `db` / `preset`**（与 `config.emergency.notify` 的默认保持一致）。
+   *   ⚠️ 不含 `embedding`：当前 DSH 没有向量服务，它没有任何产生点
+   *   （见 008 requirements.md REQ-3）。用户仍可显式传它，机制是支持的。
+   *   ⚠️ 传 **空数组 = 一类都不通知**（不是回退默认）。
    * @param {number} [opts.cooldownMs]       同类故障通知间隔
    */
   constructor(opts) {
     this._transportSource = typeof opts.transport === 'function' ? opts.transport : () => opts.transport;
     this.log = opts.log;
     this.contactQQ = opts.contactQQ ?? '';
-    this.notifyKinds = new Set(opts.notifyKinds ?? ['llm', 'db', 'embedding']);
+    this.notifyKinds = new Set(opts.notifyKinds ?? ['llm', 'db', 'preset']);
     this.cooldownMs = opts.cooldownMs ?? 300000;
 
     /** @type {Map<string, {status:'ok'|'down', since:number, detail:string, lastNotifyAt:number}>} */
@@ -144,8 +148,15 @@ export class FaultReporter {
     }
     this._pushHistory('down', kind, st.detail);
 
-    if (wasOk && spec.notify && this.notifyKinds.has(kind)) {
-      void this._notifyDown(kind, spec, st);
+    if (wasOk && spec.notify) {
+      if (this.notifyKinds.has(kind)) {
+        void this._notifyDown(kind, spec, st);
+      } else {
+        // ⚠️ 2026-11-30 补：原来这里什么都不做，排查时会看不出
+        // 「为什么没收到通知」。009 立过规矩 —— 每个跳过分支都留一句日志。
+        const scope = [...this.notifyKinds].join('/') || '空';
+        this.log(`[fault] ${spec.label} 不在通知范围（emergency.notify=${scope}），只记日志`);
+      }
     }
   }
 

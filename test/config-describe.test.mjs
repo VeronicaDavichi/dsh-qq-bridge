@@ -65,8 +65,8 @@ const PATHS = ALL.map((f) => f.path);
 
 console.log('=== 结构完整性 ===');
 
-t('字段数与预期一致（59 个叶子字段 —— 011 账号级 + 010 persona 两字段 + 001 的 sticker.cooldownMs）', () => {
-  assert.strictEqual(ALL.length, 59);
+t('字段数与预期一致（60 个叶子字段 —— 011 账号级 + 010 persona + 001 cooldownMs + 008 emergency.notify）', () => {
+  assert.strictEqual(ALL.length, 60);
 });
 
 t('**send 组里没有重复定义**（2026-11-24 bug：maxSendPerHour 被覆盖成死配置）', () => {

@@ -123,6 +123,12 @@ export function apply(ctx, rawConfig) {
     transport: () => bots.find((b) => b.transport.connected)?.transport ?? null,
     log,
     contactQQ: config.emergency?.contactQQ ?? '',
+    // 通知范围由用户配（008 REQ-1 / Task 1.2）。
+    //
+    // ⚠️ **空数组就是「一类都不通知」**，不能回退默认 ——
+    // 用户把三类全去掉，意思是「别烦我」，不是「用默认值」。
+    // 只有字段缺失（undefined）才退回 FaultReporter 自己的默认。
+    notifyKinds: Array.isArray(config.emergency?.notify) ? config.emergency.notify : undefined,
     cooldownMs: config.emergency?.cooldownMs ?? 300000,
   });
 

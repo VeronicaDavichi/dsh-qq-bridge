@@ -60,12 +60,69 @@ await ta('memory 故障不通知（静默降级）', async () => {
   assert.strictEqual(sent.length, 0);
 });
 
-await ta('db / embedding 故障会通知', async () => {
+await ta('db / preset 故障会通知（这两个在默认范围内）', async () => {
   const { reporter, sent } = make();
   reporter.report('db', 'SQLITE_CORRUPT');
-  reporter.report('embedding', '连接超时');
+  reporter.report('preset', '激活失败');
   await tick();
   assert.strictEqual(sent.length, 2);
+});
+
+await ta('embedding 默认不通知，但显式开启后会通知', async () => {
+  // 当前 DSH 没有向量服务，embedding 没有产生点，所以不在默认范围里。
+  // 但机制是支持的 —— 未来接上向量时，用户把它加进 notify 就能用。
+  const off = make();
+  off.reporter.report('embedding', '连接超时');
+  await tick();
+  assert.strictEqual(off.sent.length, 0, '默认不该通知');
+
+  const on = make({ notifyKinds: ['llm', 'db', 'preset', 'embedding'] });
+  on.reporter.report('embedding', '连接超时');
+  await tick();
+  assert.strictEqual(on.sent.length, 1, '显式开启后应该通知');
+});
+
+console.log('\n=== 通知范围可配（008 REQ-1 / Task 2.1）===');
+
+await ta('**空数组 = 一类都不通知**（不是回退默认）', async () => {
+  // 用户把三类全去掉，意思是「别烦我」。如果这里回退了默认值，
+  // 用户配了「都别通知」却还是被骚扰 —— 那是最烦人的一种 bug。
+  const { reporter, sent, logs } = make({ notifyKinds: [] });
+  reporter.report('llm', '超时');
+  reporter.report('db', '损坏');
+  reporter.report('preset', '激活失败');
+  await tick();
+  assert.strictEqual(sent.length, 0, `空数组时不该发任何通知，实际发了 ${sent.length} 条`);
+  assert.ok(logs.some((l) => l.includes('不在通知范围')), '应该有「不在通知范围」的日志');
+});
+
+await ta('**只配 db → llm 不发、db 发**', async () => {
+  const { reporter, sent } = make({ notifyKinds: ['db'] });
+  reporter.report('llm', '超时');
+  await tick();
+  assert.strictEqual(sent.length, 0, 'llm 不在范围，不该发');
+
+  reporter.report('db', 'SQLITE_CORRUPT');
+  await tick();
+  assert.strictEqual(sent.length, 1, 'db 在范围里，应该发');
+  assert.ok(sent[0].text.includes('数据库'), '内容要是数据库那条');
+});
+
+await ta('**不在范围时日志写明当前范围**（排查用）', async () => {
+  const { reporter, logs } = make({ notifyKinds: ['db'] });
+  reporter.report('llm', '超时');
+  await tick();
+  const hit = logs.find((l) => l.includes('不在通知范围'));
+  assert.ok(hit, '缺日志');
+  assert.ok(hit.includes('db'), `日志要带上当前范围，实际「${hit}」`);
+});
+
+await ta('范围全空时日志写「空」而不是空白', async () => {
+  const { reporter, logs } = make({ notifyKinds: [] });
+  reporter.report('db', '损坏');
+  await tick();
+  const hit = logs.find((l) => l.includes('不在通知范围'));
+  assert.ok(hit && hit.includes('空'), `日志应写「空」，实际「${hit}」`);
 });
 
 console.log('\n=== 防刷屏 ===');
