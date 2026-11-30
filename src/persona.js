@@ -171,11 +171,38 @@ export async function installPersona(agentCtx, account, config, fallbackPersona,
 
   const disposers = [];
 
+  // ⚠️ 003（2026-11-30）：`text` 从静态字符串改成**函数**，用来拼「工具使用指引」。
+  //
+  // 为什么必须拼进人设、不能另注册一个 section：
+  //   `assemble()` 里 `sections: completeSection === void 0 ? transformed.sections : [completeSection]`
+  //   —— 只要存在 complete section（本函数就是），**其它 section 全被丢掉且不报错**。
+  //   详见 specs/003-mcp-skill-hints/notes.md。
+  //
+  // 为什么是函数而不是注入时拼死：003 REQ-4 要求「保存后下一轮生效」，
+  //   静态字符串得重建 agent 才更新。函数每次 assemble 重算即可。
+  //   ⚠️ 但 `getSkillGuide` 必须读**内存缓存**（assemble 每轮/每步都会调）。
+  //
+  // 为什么 `complete: true` 绝对不能去掉：去掉就顶不掉
+  //   「You are a coding agent…」那类全局 section，人设整个失效。
+  const textOf = () => {
+    const base = text;
+    let guide = '';
+    try {
+      guide = String(deps.getSkillGuide?.() ?? '').trim();
+    } catch (e) {
+      // 指引拼装失败绝不能连累人设 —— 人设是聊天的地基
+      log(`[persona] 取工具指引失败（不影响人设）：${e?.message ?? e}`);
+      guide = '';
+    }
+    // 没有指引时**逐字节返回原文** —— 保证「没配 skill 的会话」行为与今天完全一致
+    return guide ? `${base}\n\n${guide}` : base;
+  };
+
   try {
     const dispose = svc.section({
       name: PERSONA_SECTION,
       order: PERSONA_ORDER,
-      text,
+      text: textOf,
       // complete: true ⇒ 这段成为**唯一**的 prompt section，
       // 把「You are a coding agent…」那类全局 section 全顶掉
       complete: true,
@@ -199,5 +226,5 @@ export async function installPersona(agentCtx, account, config, fallbackPersona,
     log(`[persona] 抑制 runtime context 失败（不影响人设）：${e?.message ?? e}`);
   }
 
-  return { installed: true, disposers };
+  return { installed: true, disposers, personaChars: text.length };
 }

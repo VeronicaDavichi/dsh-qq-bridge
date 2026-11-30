@@ -104,13 +104,24 @@
 
 ## Phase 2: 配置与注入
 
-- [ ] **Task 2.1** [REQ-1] `SESSION_FIELDS` 加 `mcpSkills`
+- [x] **Task 2.1** [REQ-1] `SESSION_FIELDS` 加 `mcpSkills` —— ✅ 完成
+  - 新类型 **`skillMap`**（`Record<string,string>`），因为现有只有 boolean/number/string/enum/string[]
+  - `coerce` 补了 `skillMap` 分支：键 trim+截 64、值单行化+截 200、非对象直接丢弃
+  - 字段进「工具」组：`mcpSkills: F('工具', 'skillMap', {}, '每个 MCP 一句话：在这个群该拿它做什么（留空=用内置默认）')`
+  - ⚠️ 加了**会话字段**不影响 `config-describe`/`config-form` 的计数断言（那两个数的是全局 `Config`）
   - 类型 `Record<string,string>`（002 现有类型里有 `string[]`，要加一个新 type 或复用 `personaCards` 式的自定义控件）
   - 加进 `FIELD_GROUPS` 的「工具」组（或新开「工具指引」组）
   - **注意**：002 的字段计数断言要跟着更新（`config-describe` / `config-form`）
   - Refs: REQ-1
 
-- [ ] **Task 2.2** [REQ-1] **把 skill 拼进人设 section 的 text 函数**（不是新注册 section）
+- [x] **Task 2.2** [REQ-1] **把 skill 拼进人设的 text 函数** —— ✅ 完成
+  - `src/persona.js`：`text` 从字符串改成 `textOf()` 函数，追加 `\n\n${guide}`
+  - **`complete: true` 保持不动**（去掉就顶不掉「You are a coding agent」，人设失效）
+  - 取指引抛异常时**退化为纯人设** + 记日志（人设是地基，不能被增强项连累）
+  - 没有指引时**逐字节返回原文**（有专门测试钉住，保证现网行为不变）
+  - **行为契约变了**：`section.text` 不再等于人设正文，而是「调用后返回正文」；
+    已更新 2 条旧断言并新增 4 条（逐字节相同 / 追加位置 / 异常退化 / 空值不追加）
+  - Test: `test/persona.test.mjs` **21 → 25 条**
   - ⚠️ 原计划「注册 `qq-mcp-skills` section」被 Phase 0 推翻，原因见 `notes.md`
   - 改 `src/persona.js`：`section()` 的 `text` 从**静态字符串**改成**函数**
     `() => personaText + (guide ? "\n\n" + guide : "")`
@@ -125,14 +136,29 @@
   - 用 `agent.ctx.effect` 挂清理
   - Refs: REQ-1
 
-- [ ] **Task 2.3** [REQ-2] 计算可见 MCP 集合并过滤
+- [x] **Task 2.3** [REQ-2] 计算可见 MCP 集合并过滤 —— ✅ 完成
+  - 新增 `src/mcp-skill-runtime.js`：`createSkillGuideProvider({serversOf, log})`
+  - 复用 `mcp-serversOf` / `visibleMcpServers`，语义与 `tool-filter.resolveToolAllow` 一致（deny 优先）
+  - `serversOf` 由调用方注入，取「**配置 ∩ 真实注册**」：
+    `mcpServersOf(base.filter(n => tools.schemas().some(x => x.name === n)))`
+    ⚠️ 只按配置注入会出现「模型看到『你可用 memory 查过去』，真去调时工具不存在」
+    —— 比不注入更糟。所以必须与 `tools.schemas()`（同步）取交集。
+    `schemas()` 抛错时退回「只看配置」（宁可多注入一句，别让功能消失）。
+    **零工具时两边都空**，自然没有指引（不是 bug）。
+  - 被挡住但**有**指引配置的 → 记一句日志点名是哪个 MCP；**没配指引就不刷日志**
+  - Test: `test/mcp-skill-runtime.test.mjs` 15 条（含 deny 优先 / 只留 allow / 零工具）
   - 复用 002 的 `mcpAllow` / `mcpDeny` 解析（**不要另造一套**）
   - 账号已加载的 MCP 从哪来：看 `src/tool-filter.js` 的 `resolveToolAllow` / `mcpServersOf`
   - 被过滤掉的如果**有** skill 配置，记一句日志说明原因
   - Test: deny / allow 非空 / allow 空 三种情况
   - Refs: REQ-2
 
-- [ ] **Task 2.4** [REQ-3] 缓存与失效（**不做 section 生命周期管理了** —— 跟着人设走）
+- [x] **Task 2.4** [REQ-3] 缓存与失效 —— ✅ 完成
+  - 用 **WeakMap 以「会话生效配置对象」为键**，不用手写失效：
+    上层 `sessionConfigCache` 保存时换成新对象，旧键自然被 GC
+    （比「记 sessionId + 反过来找谁该失效」简单，也不会漏）
+  - `index.js` 里 `getSkillGuide` **同步读** `sessionConfigCache`（assemble 每轮都调，不能 await）
+  - Test: 「同一对象只算一次」（变异成不读缓存后，serversOf 被调 3 次，测试当场红）
   - 缓存 key = sessionId；值 = 渲染好的文本
   - `session_config` 保存 / `mcpAllow`·`mcpDeny` 变化 ⇒ 失效
   - Test: 连续两次 assemble 只读一次 DB；改配置后重新渲染
@@ -144,6 +170,10 @@
 ## Phase 3: UI（复用 002 的 schema 驱动）
 
 - [ ] **Task 3.1** [REQ-4] `client/client.js` 加 `mcpSkills` 控件
+  - ⚠️ **Phase 2 发现**：客户端只认 `boolean/enum/number/list/select/tags/personaCards/table/string`
+    （`client.js:4303` 把 `string[]` 映射成 `tags`，其余原样透传）。
+    `skillMap` 会被透传成未知类型 → **渲染不出任何东西**（静默缺失）。
+    所以这一条不是「加个输入框」，是**新增一种控件类型**。
   - 仿 `personaCards` 的做法（002 已有该自定义控件模式）
   - 每行：`MCP 名 + 输入框`，占位符 = 默认指南
   - **只列该会话可见的 MCP**（不可见的不出现）
@@ -239,3 +269,60 @@
 ### 测试总数
 
 `npm test` **1312 pass / 0 failed**（51 个文件，+35）。
+
+---
+
+## Phase 2 实施记录（2026-11-30）
+
+### 交付
+
+| 文件 | 改动 |
+|---|---|
+| `src/session-config.js` | 新类型 `skillMap` + `mcpSkills` 字段 + `effective()` 键级合并 |
+| `src/persona.js` | `text` 改函数，追加工具指引；保留 `complete: true`` |
+| `src/mcp-skill-runtime.js` | 新增：`createSkillGuideProvider`（WeakMap 缓存 + 可见性过滤） |
+| `index.js` | 接线：`getSkillGuide` **同步读** `sessionConfigCache` |
+| `test/persona.test.mjs` | 21 → **25**（2 条断言改成函数调用 + 4 条新护栏） |
+| `test/mcp-skill-runtime.test.mjs` | 新增 **15** 条 |
+
+### 最关键的一处：`effective()` 必须键级合并
+
+`effective()` 原本是「逐字段：谁先有非 undefined 的值就用谁」。
+对 `Record` 类型直接用这套逻辑，会变成**整个对象替换**：
+
+```
+global:  { amarantine:'A', memory:'M', github:'G' }
+session: { amarantine:'新A' }
+  逐字段替换 → { amarantine:'新A' }        ← M 和 G 凭空消失
+  键级合并   → { amarantine:'新A', memory:'M', github:'G' }
+```
+
+已为 `skillMap` 单独加分支：从低到高逐层 merge，同名键高层赢。
+
+### 第二关键：缓存为什么用 WeakMap
+
+`section.text` 是函数 ⇒ **每次 `assemble()` 都调用**（每轮/每步）。
+如果每次都查 DB 读 `mcpSkills`，那是白白一次 SQLite 查询，数据库一抖还会让整个 prompt 装配失败。
+
+用「会话生效配置对象」当 WeakMap 键，好处是**不用手写失效**：
+上层 `sessionConfigCache` 保存时换成新对象，旧键自然被 GC。
+
+### 三重变异测试
+
+| 变异 | 红了几条 | 抓到什么 |
+|---|---|---|
+| 去掉缓存 | 1 | 「serversOf 被调了 3 次，应该只 1 次」 |
+| 渲染失败时抛出 | 2 | 「boom」—— 证明会连累人设 |
+| 不做 allow/deny 过滤 | 4 | 「被 deny 的还在」+ 缺「不可见」日志 |
+
+恢复后 15 条全绿。
+
+### Phase 3 的坑（提前记下）
+
+客户端只认 `boolean/enum/number/list/select/tags/personaCards/table/string`。
+`skillMap` 会被**原样透传成未知类型 → 渲染不出任何东西（静默缺失）**。
+所以 Task 3.1 不是「加个输入框」，是**新增一种控件类型**。
+
+### 测试总数
+
+`npm test` **1331 pass / 0 failed**（52 个文件）。

@@ -36,6 +36,8 @@ import { buildForm } from './src/config-form.js';
 import { listLexiconGroups } from './src/sticker-lexicon.js';
 import { stickerCategoriesFor } from './src/stickers.js';
 import { createSceneIndexCache } from './src/sticker-retrieve.js';
+import { createSkillGuideProvider } from './src/mcp-skill-runtime.js';
+import { mcpServersOf } from './src/tool-filter.js';
 import { createRedescJobs, JOB_RUNNING } from './src/redesc-job.js';
 import {
   Cursor,
@@ -535,9 +537,45 @@ export function apply(ctx, rawConfig) {
     const bot = bots.find((b) => id.startsWith(`${b.account.sessionPrefix || 'qqb-'}${b.account.qq}-`)) ?? bots[0];
     if (bot) {
       try {
+        // 003：会话级工具指引。
+        //
+        // `serversOf` 取「该账号**真的加载了**的 MCP server」。
+        //
+        // ⚠️ 关键在于取**交集**，不能只看配置：
+        //   `config.tools.allow` 是**意图**（用户填了想用哪些），
+        //   但 MCP 可能启动失败 / 没装 / 名字写错 —— 那时工具实际不存在。
+        //   只按意图注入，会出现「模型看到『你可以用 memory 查过去』，
+        //   但真去调的时候工具不存在」——比不注入更糟。
+        //
+        // 所以：`registered`（tools.schemas() 的真实注册结果）∩ `config.tools.allow`。
+        // `tools.schemas()` 是**同步**的（不需要 await），可以在 text() 里每轮调。
+        // 零工具时两边都是空 → 自然没有指引（不是 bug）。
+        const skillGuideFor = createSkillGuideProvider({
+          serversOf: () => {
+            const base = config.tools?.enabled ? config.tools.allow ?? [] : [];
+            if (!base.length) return [];
+            let registered;
+            try {
+              registered = new Set((agent.ctx.tools?.schemas?.() ?? []).map((x) => String(x?.name ?? '')));
+            } catch {
+              // schemas() 拿不到就退回「只看配置」—— 宁可多注入一句，也别让功能消失
+              return mcpServersOf(base);
+            }
+            return mcpServersOf(base.filter((n) => registered.has(String(n))));
+          },
+          log,
+        });
         const r = await installPersona(agent.ctx, bot.account, config, DEFAULT_PERSONA, log, {
           profileDir: (await getProfileDir()) ?? undefined,
           ctx,
+          // ⚠️ 必须**同步**读缓存：这个函数在每次 assemble 时被调用（每轮/每步），
+          // 不能 await `effectiveFor`（异步）。
+          // 缓存由 `sessionConfigCache` 提供，保存时会被换成新对象。
+          getSkillGuide: () => {
+            const hit = sessionConfigCache.get(id);
+            if (!hit?.values) return '';
+            return skillGuideFor(hit.values);
+          },
         });
         if (r.installed) {
           ctx.effect(() => () => {

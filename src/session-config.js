@@ -22,7 +22,8 @@ export const SCHEMA_VERSION = 1;
  * 「这是什么 / 推荐值 / 改了会怎样」，不允许只写字段名）。
  *
  * @param {string} group   分组（UI 按此分 Section）
- * @param {string} type    'boolean' | 'number' | 'string' | 'enum' | 'string[]'
+ * @param {string} type    'boolean' | 'number' | 'string' | 'enum' | 'string[]' | 'skillMap'
+ *   `skillMap` 是 `Record<string,string>`，**三层合并要键级**（见 effective 里的分支）
  * @param {*} def          默认值
  * @param {string} say     人话说明
  * @param {object} [extra] 额外约束（min/max/values/rejectEmpty）
@@ -131,6 +132,10 @@ export const SESSION_FIELDS = {
   // ── 工具（MCP 可见性）──
   mcpAllow: F('工具', 'string[]', [], '只保留这些 MCP（空=不限制）'),
   mcpDeny: F('工具', 'string[]', [], '屏蔽这些 MCP（优先于 allow）'),
+  // 003：每个 MCP 一句话「在这个群该拿它做什么」。
+  // 键是 MCP server 名，值是一句话（≤80 字符，超出会截）。
+  // 空串 = 明确不要这句（不回落内置默认）；没这个键 = 用内置默认。
+  mcpSkills: F('工具', 'skillMap', {}, '每个 MCP 一句话：在这个群该拿它做什么（留空=用内置默认）'),
 
   // ── 上下文 ──
   // ⚠️ 2026-11-25 核实：上下文裁剪目前走全局的 context.thresholdRatio / targetRatio
@@ -299,6 +304,24 @@ function coerce(key, spec, raw) {
   if (type === 'string') {
     return { value: String(raw) };
   }
+  // 003：Record<string,string>。值做清洗（单行化 + 剔控制符 + 截 80），与运行时一致。
+  // 这里刻意**不** import mcp-skill.js —— session-config 是纯配置模块，
+  // 保持零依赖更好测；清洗规则用最小实现，运行时的 sanitizeSkill 会再过一遍。
+  if (type === 'skillMap') {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { drop: true, reason: '应为「MCP 名 → 一句话」的对象' };
+    }
+    /** @type {Record<string,string>} */
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+      const key = String(k ?? '').trim().slice(0, 64);
+      if (!key) continue;
+      const val = String(v ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (!val) { out[key] = ''; continue; }
+      out[key] = val;
+    }
+    return { value: out };
+  }
   if (type === 'string[]') {
     if (!Array.isArray(raw)) return { drop: true, reason: '应为数组' };
     const list = raw.map((x) => String(x ?? '').trim()).filter(Boolean);
@@ -336,7 +359,34 @@ export function effective(sessionPatch, accountPatch, global) {
   const sources = {};
 
   for (const key of Object.keys(SESSION_FIELDS)) {
-    // 逐字段：谁先有非 undefined 的值就用谁
+    const spec = SESSION_FIELDS[key];
+
+    // ⚠️ `skillMap` 是 Record，要**键级合并**，不能像标量那样「后一层整个盖掉」。
+    //
+    // 反例（003 Task 1.4 的测试锁住了）：全局配了 3 个 MCP 的指引，
+    // 会话只改了其中 1 个 —— 整体替换会让另外 2 个凭空消失。
+    // 所以这里从低到高逐层 merge，同名键高层赢。
+    if (spec.type === 'skillMap') {
+      /** @type {Record<string,string>} */
+      const merged = {};
+      /** @type {string | undefined} */
+      let winner;
+      for (const [layer, src] of [['global', g[key]], ['account', a[key]], ['session', s[key]]]) {
+        if (src === undefined || src === null || typeof src !== 'object') continue;
+        for (const [k, v] of Object.entries(src)) {
+          const kk = String(k ?? '').trim();
+          if (!kk) continue;
+          merged[kk] = String(v ?? '');
+          winner = layer;
+        }
+      }
+      // 三层都没有该字段 ⇒ 用默认（空对象）
+      values[key] = Object.keys(merged).length || winner ? merged : { ...spec.default };
+      sources[key] = winner ?? 'global';
+      continue;
+    }
+
+    // 其余字段：逐字段，谁先有非 undefined 的值就用谁
     if (s[key] !== undefined) {
       values[key] = s[key];
       sources[key] = 'session';
@@ -347,7 +397,7 @@ export function effective(sessionPatch, accountPatch, global) {
       values[key] = g[key];
       sources[key] = 'global';
     } else {
-      values[key] = SESSION_FIELDS[key].default;
+      values[key] = spec.default;
       sources[key] = 'global';
     }
   }

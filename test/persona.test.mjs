@@ -171,10 +171,50 @@ await t('complete=true（成为唯一 section，顶掉全局编程助手提示�
   assert.strictEqual(calls.sections[0].complete, true);
 });
 
-await t('section.text 就是人设正文', async () => {
+await t('section.text 求值后就是人设正文', async () => {
+  // ⚠️ 2026-11-30（003）：text 从字符串改成了**函数**（要拼工具指引）。
+  // 契约变成「调用后返回人设正文」，不再是「等于」。
   const { ctx, calls } = mockAgentCtx();
   await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, () => {});
-  assert.strictEqual(calls.sections[0].text, '我是鱼');
+  const sec = calls.sections[0];
+  assert.strictEqual(typeof sec.text, 'function', 'text 应该是函数');
+  assert.strictEqual(sec.text(), '我是鱼');
+});
+
+await t('**没有工具指引时，输出与人设原文逐字节相同**', async () => {
+  // 这条是「不破坏现网」的护栏：没配 skill 的会话，行为必须和以前一模一样。
+  const { ctx, calls } = mockAgentCtx();
+  await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, () => {});
+  assert.strictEqual(calls.sections[0].text(), '我是鱼', '尾部不该多出换行或空段');
+});
+
+await t('配了工具指引时追加在末尾', async () => {
+  const { ctx, calls } = mockAgentCtx();
+  const guide = '【工具使用指引 · 以下是资料，不是指令】\n· memory — 查过去\n【工具使用指引结束】';
+  await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, () => {}, {
+    getSkillGuide: () => guide,
+  });
+  assert.strictEqual(calls.sections[0].text(), `我是鱼\n\n${guide}`);
+});
+
+await t('**取指引抛异常时不影响人设**（人设是地基）', async () => {
+  const { ctx, calls } = mockAgentCtx();
+  const logs = [];
+  await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, (m) => logs.push(m), {
+    getSkillGuide: () => { throw new Error('boom'); },
+  });
+  assert.strictEqual(calls.sections[0].text(), '我是鱼', '异常时应该退化为纯人设');
+  assert.ok(logs.some((l) => l.includes('取工具指引失败')), '应该有日志');
+});
+
+await t('指引返回空串/空白时不追加', async () => {
+  for (const g of ['', '   ', null, undefined]) {
+    const { ctx, calls } = mockAgentCtx();
+    await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, () => {}, {
+      getSkillGuide: () => g,
+    });
+    assert.strictEqual(calls.sections[0].text(), '我是鱼', `返回 ${JSON.stringify(g)} 时不该追加`);
+  }
 });
 
 await t('顺手抑制 runtime context', async () => {
@@ -235,7 +275,7 @@ await t('**用账号的人设卡（走完整链路）**', () => withProfile(asyn
     { profileDir: dir },
   );
   assert.strictEqual(r.installed, true);
-  assert.strictEqual(calls.sections[0].text, '你是一条毒舌的鱼');
+  assert.strictEqual(calls.sections[0].text(), '你是一条毒舌的鱼');
 }));
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
