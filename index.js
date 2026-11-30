@@ -11,7 +11,7 @@ import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake } from './src/wake.js';
 import { buildVisibleMessage, hasSystemHead, injectHiddenContext } from './src/hidden.js';
 import { buildRecap } from './src/recap-runner.js';
-import { shouldRecall, recallAll, pickMemoryTools } from './src/recall.js';
+import { shouldRecall, recallAll, pickMemoryTools, REASON_SWITCH } from './src/recall.js';
 import { shouldRecap, RECAP_MODULE_VERSION } from './src/recap.js';
 import { sessionKeyOf, encodeSessionId, isAllowedFor } from './src/accounts.js';
 import { FaultReporter, faultsForUi } from './src/faults.js';
@@ -635,6 +635,8 @@ export function apply(ctx, rawConfig) {
       try {
         const registered = new Set((agent.ctx.tools?.schemas?.() ?? []).map((x) => String(x?.name ?? '')));
         mcpVisibleBySession.set(String(id), mcpServersOf([...registered].filter((x) => filtered.allow.includes(x))));
+        // 004：记一份工具名，供没有活 agent 时诊断接口兜底
+        lastKnownToolNames = [...registered];
       } catch (e) {
         log(`[mcp-skill] 记可见 MCP 失败（UI 会退回按配置推算）：${String(e?.message ?? e).slice(0, 80)}`);
       }
@@ -2088,6 +2090,17 @@ export function apply(ctx, rawConfig) {
   //
   // 这也是更正确的语义：UI 显示的应该是「这个会话的 agent 实际能看到什么」，
   // 而不是「插件进程全局注册了什么」。
+  /**
+   * 004：**上次见到的全部工具名**。
+   *
+   * 为什么需要缓存：`ctx.tools.schemas()` 要一个 agent 作用域，而 agent 是**按需创建**的
+   * ——服务刚重启、这个会话还没人说话时，`ctx.agents.get()` 是 null，接口就拿不到工具名。
+   * 诊断接口因此会误报「没有可用的记忆工具」。
+   *
+   * 所以在 `agent/created` 时顺手记一份，诊断接口在没有活 agent 时用它兜底。
+   */
+  let lastKnownToolNames = [];
+
   /** @type {Map<string, string[]>} sessionId → 可见 MCP server 名 */
   const mcpVisibleBySession = new Map();
 
@@ -2817,6 +2830,148 @@ export function apply(ctx, rawConfig) {
    *   - 只回拨**内存里**的 lastActivityAt：不写库、不改配置、不影响别的会话
    *   - 不做类似 /health?inject=... 的通用后门（那种会跟着上生产）
    */
+  /**
+   * 004：记忆 recall 的只读诊断 + 测试钩子（GET/POST /qq-bridge/recall?sessionId=）。
+   *
+   * ## 为什么必须有它
+   *
+   * recall 的触发条件是「被 @ / 被叫名 / 指定成员发言 / 私聊」——
+   * E2E 造不出这些事件，真机验证又要等白名单群刚好有人说话。
+   * 有了这个接口就能随时回答「此刻会不会查、为什么不会」。
+   *
+   * ## 为什么给 `byReason` 一次列全 7 个原因
+   *
+   * 排查时最常问的是「为什么我改了开关它还是不查」。
+   * 一次列出所有原因的判定结果，比来回试 7 次强得多。
+   *
+   * ## op=probe 的边界（刻意收得很紧）
+   *
+   * - 只跑 **记忆类查询工具**（`pickMemoryTools` 的白名单），不是任意工具
+   * - 只读：`memory_recall` / `search_nodes` / `open_nodes` 都不写记忆
+   * - 仍然走 `recallAll` 同一条链路，所以看到什么就是运行时会发生什么
+   */
+  const recallAction = async (query, body) => {
+    const op = String(body?.op ?? query?.op ?? 'status').trim();
+    const sessionId = String(body?.sessionId ?? query?.sessionId ?? '').trim();
+    if (!sessionId) return { ok: false, error: '没指定会话（sessionId 缺失）' };
+    if (!isQqSessionSync(sessionId)) {
+      return { ok: false, isQq: false, error: '这不是 QQ 会话，没有记忆可看' };
+    }
+
+    // 找运行态（state 按 account:scope:id 存）
+    let key = '';
+    for (const [k] of state) {
+      if (stateKeyMatchesId(k, sessionId)) {
+        key = k;
+        break;
+      }
+    }
+    const st = key ? state.get(key) : undefined;
+
+    const eff = await effectiveFor(sessionId);
+    const values = eff.values;
+    const enabled = {
+      private: values.recallOnPrivate !== false,
+      address: values.recallOnAddress !== false,
+      initiative: values.recallOnInitiative === true,
+    };
+
+    // 记忆工具：从这个会话的 agent 拿（插件自己的 ctx 看不到 MCP 工具，见 003 notes）。
+    // ⚠️ 用 `ctx.agents.get(sessionId)` —— 与 `getOrCreateAgent` 同一个入口；
+    //    别去 state 上找 `st.agent`（那里根本没存 agent，第一版就写错了）。
+    let anyAgent = null;
+    try {
+      anyAgent = ctx.agents?.get?.(sessionId) ?? null;
+    } catch {
+      anyAgent = null;
+    }
+    let allToolNames = [];
+    try {
+      const tsvc = anyAgent?.ctx?.get?.('tools') ?? anyAgent?.ctx?.tools ?? null;
+      allToolNames = (tsvc?.schemas?.() ?? []).map((x) => String(x?.name ?? ''));
+    } catch {
+      allToolNames = [];
+    }
+    // 没有活 agent（服务刚重启 / 这会话还没人说话）⇒ 用 `agent/created` 时记下的兜底，
+    // 否则诊断会误报「没有可用的记忆工具」
+    const toolsFromAgent = allToolNames.length > 0;
+    if (!toolsFromAgent) allToolNames = lastKnownToolNames;
+    const memoryTools = pickMemoryTools(allToolNames);
+
+    // 首轮（session 还没有 system 头）时不能注入隐藏层
+    let willInject = null;
+    try {
+      const sessions = ctx.get('sessions') ?? ctx.sessions;
+      const sess = typeof sessions?.get === 'function' ? sessions.get(sessionId) : undefined;
+      if (sess) willInject = hasSystemHead(sess);
+    } catch {
+      willInject = null;
+    }
+
+    // 7 个原因**一次列全** —— 排查「改了开关怎么还不查」时最有用
+    const byReason = {};
+    for (const r of Object.keys(REASON_SWITCH)) {
+      byReason[r] = shouldRecall({
+        reason: r,
+        values,
+        lastRecallAt: st?.lastRecallAt ?? 0,
+      });
+    }
+
+    if (op === 'status') {
+      const askReason = String(query?.reason ?? body?.reason ?? 'atMention').trim();
+      const one = shouldRecall({
+        reason: askReason,
+        values,
+        lastRecallAt: st?.lastRecallAt ?? 0,
+      });
+      return {
+        ok: true,
+        isQq: true,
+        sessionId,
+        enabled,
+        wouldRecall: one.recall,
+        reason: one.reason,
+        byReason,
+        lastRecallAt: st?.lastRecallAt ?? 0,
+        lastRecallAgoSec: st?.lastRecallAt ? Math.round((Date.now() - st.lastRecallAt) / 1000) : null,
+        last: st?.lastRecall ?? null,
+        memoryTools,
+        // true = 从当前活 agent 读的；false = 用缓存兜底（agent 还没建）
+        toolsFromAgent,
+        // null = 判断不了（session 还没建）
+        willInject,
+      };
+    }
+
+    if (op === 'probe') {
+      const q = String(body?.query ?? query?.query ?? '').trim();
+      if (!q) return { ok: false, error: 'probe 需要 query' };
+      if (memoryTools.length === 0) {
+        return { ok: true, sessionId, memoryTools, note: '没有可用的记忆类 MCP 工具，什么都没查' };
+      }
+      const rr = await recallAll({
+        tools: memoryTools,
+        query: q,
+        execute: (input) => ctx.tools.execute(input),
+        log,
+        reportFault: (kind, detail) => faults.report(kind, detail),
+      });
+      return {
+        ok: true,
+        sessionId,
+        query: rr.query,
+        tookMs: rr.ms,
+        items: rr.items.length,
+        attempts: rr.attempts,
+        block: rr.block,
+        memoryTools,
+      };
+    }
+
+    return { ok: false, error: `未知操作「${op}」（只支持 status / probe）` };
+  };
+
   const recapAction = async (query, body) => {
     const op = String(body?.op ?? query?.op ?? 'status').trim();
     const sessionId = String(body?.sessionId ?? query?.sessionId ?? '').trim();
@@ -3324,6 +3479,7 @@ export function apply(ctx, rawConfig) {
         llmCallsAction,
         diagWorkspaceAction,
         recapAction,
+        recallAction,
         sessionResetAction,
         log,
       });

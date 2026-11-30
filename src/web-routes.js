@@ -425,6 +425,42 @@ export function mountRoutes(webServer, deps) {
     });
   }
 
+  // 004：记忆 recall 的只读诊断 + 测试钩子。
+  //
+  // ⚠️ 路由必须在这里**显式声明** —— 不是从传给 mountRoutes 的 deps 键自动生成的。
+  //    2026-11-30 我第一版只往 deps 里加了 `recallAction`，接口直接 404。
+  if (typeof deps.recallAction === 'function') {
+    routes.push({
+      path: '/qq-bridge/recall',
+      handle: async (req) => {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        const query = (() => {
+          try {
+            const u = new URL(String(req?.url ?? '/'), 'http://localhost');
+            const o = {};
+            for (const [k, v] of u.searchParams) o[k] = v;
+            return o;
+          } catch {
+            return {};
+          }
+        })();
+        if (method === 'GET' || method === 'HEAD') {
+          try {
+            return await deps.recallAction(query, {});
+          } catch (e) {
+            return { ok: false, error: String(e?.message ?? e) };
+          }
+        }
+        if (method !== 'POST') return { ok: false, error: '只支持 GET（读状态）和 POST（probe）' };
+        try {
+          return await deps.recallAction(query, await readJsonBody(req));
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
+
   for (const r of routes) {
     try {
       const dispose = webServer.register({
