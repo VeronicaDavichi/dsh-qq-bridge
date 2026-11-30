@@ -199,12 +199,20 @@
 
 ## Phase 4: 可观测性与 E2E
 
-- [ ] **Task 4.1** [REQ-6] 只读诊断 `GET /qq-bridge/recall?sessionId=`
+- [x] **Task 4.1** [REQ-6] 只读诊断 —— ✅ 完成（真机验证过）
+  - `GET /qq-bridge/recall?sessionId=` 返回 `enabled`（三个开关）/ `wouldRecall` / `reason` /
+    `byReason`（**7 个原因一次列全**）/ `lastRecallAt` / `last` / `memoryTools` / `willInject`
+  - `POST {op:probe, query}` 直接跑一次真实 recall（真机：`ok=true tookMs=297 items=6`）
+  - `byReason` 的理由：排查时最常问「我改了开关它怎么还不查」，一次列全比来回试 7 次强
   - 返回：`enabled / wouldRecall / reason / lastRecallAt / lastResult{ok,tookMs,items}`
   - 理由同 012：recall 依赖「被 @」这种真实事件，没诊断就只能干等
   - Refs: REQ-6
 
-- [ ] **Task 4.2** [REQ-6] E2E `e2e/recall.spec.ts`
+- [x] **Task 4.2** [REQ-6] `e2e/recall.spec.ts` —— ✅ 完成（**8 条全绿**）
+  - GET 完整状态 / byReason 7 个原因 / switch 语义 / 非 QQ 拒绝 / 缺 sessionId /
+    probe 真跑通 / probe 缺 query / 未知 op
+  - probe 那条**不是 mock**：真机查到 6 条，且断言「block 里不许出现 raw_quote_ids / empty_reason」
+    （那是 4.5~24KB 的体积来源）与「≤400 字符」
   - 接口层：诊断返回字段完整 / 非 QQ 会话拒绝
   - 若 Task 0.2 查到有 memory MCP：加一条真机路径（被 @ 后诊断里 `lastResult.ok=true`）
   - 验证：`npx playwright test recall` 跑绿
@@ -411,3 +419,52 @@ hasEntity('哈哈哈哈')  →  true    ← 错
 ### 测试总数
 
 `npm test` **1425 pass / 0 failed**（54 个文件）。
+
+---
+
+## Phase 4 实施记录：诊断接口 + E2E（2026-11-30）
+
+### 交付
+
+| 文件 | 改动 |
+|---|---|
+| `index.js` | 新增 `recallAction`（status / probe）+ 路由表注册 + `lastKnownToolNames` 缓存 |
+| `src/web-routes.js` | 新增 `/qq-bridge/recall` 路由声明 |
+| `e2e/recall.spec.ts` | 新增 **8** 条 |
+
+### 踩到的两个坑
+
+**① 路由不会自动生成**
+
+第一版只往 `mountRoutes` 的 deps 里加了 `recallAction`，接口直接 **404**。
+`web-routes.js` 的 routes 是**显式数组**，必须单独 push 一条。
+
+**② 没有活 agent 时拿不到工具名**
+
+第一版用 `ctx.agents.get(sessionId)` 取 agent 再 `schemas()`。
+但 agent 是**按需创建**的 —— 服务刚重启、这个会话还没人说话时它是 `null`，
+于是诊断**误报**「没有可用的记忆工具」。
+
+修法：`agent/created` 时记一份 `lastKnownToolNames` 兜底，并在返回值带 `toolsFromAgent`
+（true = 从活 agent 读的；false = 缓存兜底）—— **避免把「缓存结果」误当成「当前真实状态」**。
+
+### 真机验证
+
+```
+GET /qq-bridge/recall?sessionId=…
+  enabled        = {private:true, address:true, initiative:false}
+  wouldRecall    = true   reason = 开关 recallOnAddress=true
+  byReason       = 7 个原因逐条给出 recall + 判据
+  memoryTools    = ["mcp__amarantine__memory_recall"]
+  toolsFromAgent = true
+
+POST /qq-bridge/recall {op:'probe', query:'主人喜欢什么'}
+  ok=true  tookMs=297  items=6
+```
+
+### 测试
+
+```
+npm test                 1425 pass / 0 failed（54 个文件）
+npx playwright test      64 passed / 1 skipped（预存在的 skip）
+```
