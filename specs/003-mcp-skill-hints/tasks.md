@@ -169,7 +169,11 @@
 
 ## Phase 3: UI（复用 002 的 schema 驱动）
 
-- [ ] **Task 3.1** [REQ-4] `client/client.js` 加 `mcpSkills` 控件
+- [x] **Task 3.1** [REQ-4] `SkillMapEditor` 控件 —— ✅ 完成
+  - 新增组件：每个**可见** MCP 一行「名字 + 输入框」，placeholder = 内置默认文本
+  - 留空 = 不注入（从 map 里 delete 掉键）
+  - 没有可见 MCP 时显示空态：「当前没有可见的 MCP —— 先在账号配置里开启工具并加载 MCP」
+  - 服务端提供 `mcpVisible` / `skillDefaults`（客户端不知道加载了哪些 MCP）
   - ⚠️ **Phase 2 发现**：客户端只认 `boolean/enum/number/list/select/tags/personaCards/table/string`
     （`client.js:4303` 把 `string[]` 映射成 `tags`，其余原样透传）。
     `skillMap` 会被透传成未知类型 → **渲染不出任何东西**（静默缺失）。
@@ -179,14 +183,22 @@
   - **只列该会话可见的 MCP**（不可见的不出现）
   - Refs: REQ-4
 
-- [ ] **Task 3.2** [REQ-4] 实时预览最终注入文本
+- [x] **Task 3.2** [REQ-4] 实时预览 —— ✅ 完成
+  - `op=skill-preview`（**不落库**，纯计算），防抖 350ms
+  - **预览在服务端算**：渲染规则（截断/去重/默认回落/头尾标记）只有一份，
+    放客户端会立刻变成两份实现，对不上时用户会以为「保存了没生效」
+  - 预览区显示「模型会看到的文本（实时预览）」+ 原文；空时显示「（当前不会注入任何工具说明）」
   - 输入框下方一块只读区域，显示 `renderSkillGuide` 的结果
   - 输入为空 → 显示默认值渲染结果（不是空）
   - Refs: REQ-4
 
 ## Phase 4: E2E 与真机
 
-- [ ] **Task 4.1** [REQ-4] `e2e/mcp-skill.spec.ts`
+- [x] **Task 4.1** [REQ-4] `e2e/mcp-skill.spec.ts` —— ✅ 完成（**6 条全绿**）
+  - 接口 5 条：GET 返回三字段 / `op=skill-preview` 不落库 / 坏输入被拒 /
+    保存回读一致 / 非 QQ 会话拒绝
+  - 界面 1 条：会话配置页能看到「工具指引」区块 + 空态文案
+  - 用**共享助手** `e2e/qq-session.ts` 打开 QQ 会话（不自己造轮子，见下方教训）
   - 打开某 QQ 群的「QQ 配置」→ 找到「工具指引」区块
   - 看到该会话可见的 MCP 各一行 + 输入框有占位符
   - 输入一句话 → 预览区实时变化
@@ -326,3 +338,73 @@ session: { amarantine:'新A' }
 ### 测试总数
 
 `npm test` **1331 pass / 0 failed**（52 个文件）。
+
+---
+
+## Phase 3 实施记录（2026-11-30）
+
+### 交付
+
+| 文件 | 改动 |
+|---|---|
+| `index.js` | `mcpVisibleFor()` + GET 返回 `mcpVisible`/`skillPreview`/`skillDefaults` + `op=skill-preview` |
+| `client/client.js` | 新增 `SkillMapEditor` 组件 + `skillMap` 分支 + `renderSessionField` 接 `data` |
+| `e2e/mcp-skill.spec.ts` | 新增 6 条 |
+| `test/session-config.test.mjs` | 49 → **56**（补 `mcpSkills` 三层键级合并等 7 条） |
+
+### 🔴 我踩的一个大坑：脚本"报成功"但没写文件
+
+第一版改客户端的脚本是这样写的：`rep()` 里只改内存里的字符串并打印 ✅，
+**最后才 `fs.writeFileSync`**。第四处锚点没匹配 → `process.exit(1)` → **文件一个字都没写**，
+但日志已经打印了三个 ✅。
+
+后果：UI 一直渲染不出控件，我以为是缓存，重启两次、写探针查控制台——
+控制台零报错，因为**代码压根没进去**。
+
+**教训：批量改文件的脚本必须每次替换后立刻落盘**，或者失败时把已改的撤销。
+"打印 ✅ 但没落盘"比直接报错难查得多。
+
+### 第二个坑：手写导航助手导致 UI 用例静默 skip
+
+我照着 `session-config.spec.ts` 的注释自己写了一份 `openQqSession`，
+结果找不到会话行 —— 侧栏里 QQ **工作区**是 `treeitem`，但**会话行不是**
+（要靠 `aria-expanded` 区分）。UI 用例 `test.skip` 掉了，报告上只是"跳过"，很容易以为通过。
+
+后来发现项目里早就有共享助手 `e2e/qq-session.ts` 的 `openFirstQqSession`。
+**先找现成的，别照着注释重写。**
+
+### 第三个坑：用了不存在的主题 token
+
+预览区背景我写了 `var(--dsw-alias-bg-l2, rgba(127,127,127,0.08))`。
+- `--dsw-alias-bg-l2` **不存在**（真实名字是 `--dsw-alias-bg-layer-2`）
+- 还带了**硬编码颜色 fallback** —— 007 立过规矩：一种主题下必然丑
+
+被 `test/client.test.mjs` 的两条守卫当场抓住（"只用实测过的 --dsw-* 变量" /
+"颜色不许写硬编码 fallback"）。已改成 `var(--dsw-alias-bg-layer-2)` 无 fallback。
+
+> 正确 token 表用 `cordis_inspect` 的 Theme provider 查，别凭印象写。
+
+### 验证
+
+```
+npm test                    1338 pass / 0 failed（52 个文件）
+npx playwright test         57 passed（全量，含新增 6 条）
+```
+
+截图确认（`.playwright-mcp/skill-ui-crop.png`）：
+
+```
+每个 MCP 一句话：在这个群该拿它做什么（留空=用内置默认）
+当前没有可见的 MCP —— 先在账号配置里开启工具并加载 MCP，这里才会出现可填项。
+模型会看到的文本（实时预览）
+  （当前不会注入任何工具说明）
+← 继承自全局
+```
+
+### 剩下的 Task 4.2（真机验证注入）受限
+
+qqtest **没有任何 MCP**，且 `tools.enabled=false`。按设计这时不注入指引（正确行为），
+但也意味着「输入框真的出现 + 填充后真的进人设」在这台机器上跑不到。
+
+那部分由三层单测覆盖（渲染 / 缓存与过滤 / 拼进人设）+ 接口层 E2E。
+**真机要验需要先给 qqtest 加载一个 MCP** —— 那是改 profile 的操作，留到 4.2 单独做。

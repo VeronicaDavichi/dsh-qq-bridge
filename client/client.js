@@ -523,6 +523,9 @@ window.__ModuleLoader__.load({
       } else if (field.type === 'tags') {
         // 标签输入：回车 / 失焦生成一个 tag，点 × 删除
         control = h(TagInput, { field, testid, value: Array.isArray(value) ? value : [], onChange });
+      } else if (field.type === 'skillMap') {
+        // 003：「每个 MCP 一句话」—— 键是动态的，所以由服务端告诉前端有哪些 server
+        control = h(SkillMapEditor, { field, testid, value, onChange });
       } else if (field.type === 'personaCards') {
         // 人设卡选择器：tag 列表 + 弹框编辑（spec 010）
         control = h(PersonaCardPicker, {
@@ -942,6 +945,120 @@ window.__ModuleLoader__.load({
      *   - tag 的 × → **只解除这个账号的引用**，文件保留
      *   - **没有**「删除这张卡」按钮
      */
+    /**
+     * 003：「每个 MCP 一句话」编辑器。
+     *
+     * 为什么不是普通输入框：值是 `Record<serverName, string>`，键是**动态的**
+     * （取决于这个账号加载了哪些 MCP），所以必须由服务端告诉前端「有哪些」。
+     *
+     * 三个设计点：
+     *   ① 只列**可见**的 MCP（被 mcpAllow/mcpDeny 挡掉的不出现 —— 给不存在的东西写说明是误导）
+     *   ② 输入框留空 = 用内置默认（placeholder 显示默认文本，让用户知道不填也有话说）
+     *   ③ 预览在**服务端**算（渲染规则只有一份，两边各写一份必然对不上）
+     */
+    function SkillMapEditor(props) {
+      const { field, testid, value, onChange } = props;
+      const map = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+      const servers = Array.isArray(field.mcpVisible) ? field.mcpVisible : [];
+      const defaults = field.skillDefaults && typeof field.skillDefaults === 'object' ? field.skillDefaults : {};
+      const sessionId = String(field.sessionId ?? '');
+
+      const pvSt = react.useState(String(field.skillPreview ?? ''));
+      const preview = pvSt[0];
+      const setPreview = pvSt[1];
+      const busySt = react.useState(false);
+      const busy = busySt[0];
+      const setBusy = busySt[1];
+
+      // 实时预览：防抖 350ms 打一次服务端（纯计算，不落库）
+      const timer = react.useRef(null);
+      const refreshPreview = (draft) => {
+        if (!sessionId) return;
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => {
+          setBusy(true);
+          fetch('/qq-bridge/session-config', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ op: 'skill-preview', sessionId, mcpSkills: draft }),
+          })
+            .then((r) => r.json())
+            .then((j) => {
+              if (j.ok) setPreview(String(j.skillPreview ?? ''));
+            })
+            .catch(() => {
+              /* 预览失败不影响编辑 */
+            })
+            .finally(() => setBusy(false));
+        }, 350);
+      };
+
+      const rows = servers.length
+        ? servers.map((name) =>
+            h('div', { key: name, style: { display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '6px' } }, [
+              h('code', {
+                style: {
+                  minWidth: '150px',
+                  fontSize: '12px',
+                  opacity: 0.85,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                },
+                title: name,
+              }, name),
+              h('input', {
+                type: 'text',
+                'data-testid': `${testid}-${name}`,
+                value: String(map[name] ?? ''),
+                placeholder: String(defaults[name] ?? '（这个 MCP 没有内置说明，留空就不注入）'),
+                onChange: (e) => {
+                  const next = { ...map };
+                  if (String(e.target.value).trim() === '') delete next[name];
+                  else next[name] = e.target.value;
+                  onChange(next);
+                  refreshPreview(next);
+                },
+                style: {
+                  flex: '1',
+                  minWidth: '200px',
+                  padding: '4px 8px',
+                  borderRadius: 'var(--dsw-radius-sm, 8px)',
+                  border: '1px solid var(--dsw-alias-border-l3)',
+                  background: 'transparent',
+                  color: 'inherit',
+                  fontSize: '12px',
+                },
+              }),
+            ]),
+          )
+        : h('div', { 'data-testid': testid + '-empty', style: { ...S.hint, fontSize: '12px' } }, '当前没有可见的 MCP —— 先在账号配置里开启工具并加载 MCP，这里才会出现可填项。');
+
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } }, [
+        h('div', { key: 'rows' }, rows),
+        h('div', { key: 'pv', style: { marginTop: '4px' } }, [
+          h('div', { style: { ...S.hint, fontSize: '11px', marginBottom: '3px' } },
+            busy ? '模型会看到的文本（计算中…）' : '模型会看到的文本（实时预览）'),
+          h('pre', {
+            'data-testid': testid + '-preview',
+            style: {
+              margin: 0,
+              padding: '8px',
+              fontSize: '11px',
+              lineHeight: 1.5,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              background: 'var(--dsw-alias-bg-layer-2)',
+              borderRadius: 'var(--dsw-radius-sm, 8px)',
+              maxHeight: '160px',
+              overflow: 'auto',
+              opacity: preview ? 1 : 0.6,
+            },
+          }, preview || '（当前不会注入任何工具说明）'),
+        ]),
+      ]);
+    }
+
     function PersonaCardPicker(props) {
       const { field, testid, value, onChange } = props;
       const cards = Array.isArray(value) ? value : [];
@@ -3555,6 +3672,7 @@ window.__ModuleLoader__.load({
                             testid,
                             data.overridden.indexOf(f.key) >= 0 || draft[f.key] !== undefined,
                             inheritField,
+                            data,
                           );
                         }),
                       ),
@@ -4285,7 +4403,7 @@ window.__ModuleLoader__.load({
      * @param {boolean} overridden 库里是否真有这个字段的覆盖
      * @param {Function} onInherit 点「恢复继承」时调用
      */
-    function renderSessionField(spec, value, source, onChange, testid, overridden, onInherit) {
+    function renderSessionField(spec, value, source, onChange, testid, overridden, onInherit, data) {
       const isRatio = spec.type === 'number' && spec.min === 0 && spec.max === 1;
       const isCheckbox = spec.type === 'boolean';
 
@@ -4308,6 +4426,15 @@ window.__ModuleLoader__.load({
         step: spec.step,
         unit: spec.unit,
         testid: controlTestid,
+        // 003：skillMap 需要「可见 MCP 列表 + 各自默认文本 + 会话 id（算预览）」
+        ...(spec.type === 'skillMap'
+          ? {
+              mcpVisible: data?.mcpVisible ?? [],
+              skillDefaults: data?.skillDefaults ?? {},
+              skillPreview: data?.skillPreview ?? '',
+              sessionId: data?.sessionId,
+            }
+          : {}),
         choices: spec.values
           ? spec.values.map(function (v) {
               return { value: v, label: enumLabelOf(spec.key, v) };

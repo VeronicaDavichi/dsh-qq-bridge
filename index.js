@@ -37,6 +37,7 @@ import { listLexiconGroups } from './src/sticker-lexicon.js';
 import { stickerCategoriesFor } from './src/stickers.js';
 import { createSceneIndexCache } from './src/sticker-retrieve.js';
 import { createSkillGuideProvider } from './src/mcp-skill-runtime.js';
+import { visibleMcpServers, renderSkillGuide, defaultSkillFor } from './src/mcp-skill.js';
 import { mcpServersOf } from './src/tool-filter.js';
 import { createRedescJobs, JOB_RUNNING } from './src/redesc-job.js';
 import {
@@ -1952,6 +1953,31 @@ export function apply(ctx, rawConfig) {
   };
 
   /**
+   * 003：算出「这个会话**真的可见**的 MCP server」——给 UI 画输入框 + 算预览用。
+   *
+   * 取「配置 ∩ 真实注册」，理由同 agent/created 里的 serversOf：
+   * 只按配置会出现「模型看到可用，真去调时工具不存在」。
+   *
+   * @param {object} values  会话生效配置（取 mcpAllow / mcpDeny）
+   * @returns {string[]}
+   */
+  const mcpVisibleFor = (values) => {
+    const base = config.tools?.enabled ? config.tools.allow ?? [] : [];
+    if (!base.length) return [];
+    let registered;
+    try {
+      registered = new Set((ctx.tools?.schemas?.() ?? []).map((x) => String(x?.name ?? '')));
+    } catch {
+      registered = null; // 拿不到就只看配置
+    }
+    const loaded = registered ? base.filter((x) => registered.has(String(x))) : base;
+    return visibleMcpServers(mcpServersOf(loaded), {
+      allow: values?.mcpAllow,
+      deny: values?.mcpDeny,
+    });
+  };
+
+  /**
    * 从插件 Config 里抽出「会话级同名字段」的全局默认值。
    *
    * 注意：插件 Config 的字段名与本模块不完全一致（比如配置里是
@@ -2018,6 +2044,11 @@ export function apply(ctx, rawConfig) {
         const overridden = Object.keys(cleanPatch);
         // 009：读成功 ⇒ db 恢复（否则 ⚠️ 会一直挂着）
         dbOk(sessionId);
+        // 003：UI 要画「每个可见 MCP 一个输入框」+ 实时预览，
+        // 这两个都是运行态信息（客户端不知道加载了哪些 MCP），所以由服务端算。
+        const mcpVisible = mcpVisibleFor(merged.values);
+        const skillPreview =
+          renderSkillGuide({ skills: merged.values.mcpSkills ?? {}, visibleMcps: mcpVisible }) ?? '';
         return {
           ok: true,
           isQq: true,
@@ -2028,8 +2059,40 @@ export function apply(ctx, rawConfig) {
           revision: row.revision,
           schemaVersion: mig.version,
           readOnly: mig.readOnly,
+          mcpVisible,
+          skillPreview,
+          // 每个 server 的内置默认文本 —— UI 拿它当输入框的 placeholder
+          skillDefaults: Object.fromEntries(mcpVisible.map((sv) => [sv, defaultSkillFor(sv)])),
           ...(mig.readOnly ? { reason: mig.reason } : {}),
           ...(mig.warnings.length ? { warnings: mig.warnings } : {}),
+        };
+      }
+
+      // 003 Task 3.2：编辑时实时预览（**不落库**，纯计算）。
+      //
+      // 为什么放服务端算：渲染规则（截断/去重/默认回落/头尾标记）只有一份，
+      // 放客户端会立刻变成两份实现，两边对不上时用户会以为「保存了但没生效」。
+      if (op === 'skill-preview') {
+        const draft = body?.mcpSkills;
+        if (draft !== undefined && (draft === null || typeof draft !== 'object' || Array.isArray(draft))) {
+          return { ok: false, error: 'mcpSkills 应该是「MCP 名 → 一句话」的对象' };
+        }
+        const db2 = await getSessionConfigDb();
+        const { readSessionConfig: read2 } = await import('./src/session-config-db.js');
+        const { effective: eff2, sanitize: clean2 } = await import('./src/session-config.js');
+        const row2 = read2(db2, sessionId);
+        const { patch: cp2 } = clean2(row2.patch);
+        const eff2r = eff2(cp2, null, globalForSession(config));
+        const merged2 = {
+          ...eff2r.values,
+          mcpSkills: draft !== undefined ? draft : eff2r.values.mcpSkills,
+        };
+        const vis2 = mcpVisibleFor(merged2);
+        return {
+          ok: true,
+          mcpVisible: vis2,
+          skillPreview: renderSkillGuide({ skills: merged2.mcpSkills ?? {}, visibleMcps: vis2 }) ?? '',
+          skillDefaults: Object.fromEntries(vis2.map((sv) => [sv, defaultSkillFor(sv)])),
         };
       }
 
