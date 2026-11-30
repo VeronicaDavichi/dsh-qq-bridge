@@ -1,7 +1,8 @@
 ---
-status: in-progress
+status: complete
 created: 2026-11-23
 started: 2026-11-30
+completed: 2026-11-30
 priority: high
 parent: '001'
 tags:
@@ -12,7 +13,7 @@ tags:
 
 # 008 故障降级与紧急联络
 
-> **Status**: in-progress（2026-11-30 开工）· **Priority**: high · **Created**: 2026-11-23
+> **Status**: complete（2026-11-30）· **Priority**: high · **Created**: 2026-11-23
 > **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
 
 > ⚠️ **2026-11-30 核实：本 Spec 的核心机制大部分已交付**
@@ -327,3 +328,88 @@ embedding 挂 →  只影响表情检索
 1. **`transport.sendPrivate` 在 SnowLuma 半死状态（WS 断但 HTTP 活）时能否用** —— 需要实测
 2. **告警的冷却窗口该多长** —— 5 分钟起步，可按故障类型不同
 3. **是否要支持多个紧急联络人** —— 先做单个
+
+## Notes（2026-11-30 补充）
+
+### `memory` / `embedding` 是**预留位**，不是遗漏
+
+`src/faults.js` 的 `KINDS` 里有 `memory` 和 `embedding`，但**没有任何地方 `report()` 它们**。
+
+这不是忘了做，是有依据的推迟：
+
+| 查证项 | 结论 |
+|---|---|
+| DSH 有没有 `memory` 服务 | ❌ 没有（`cordis_inspect` 查运行时服务清单：`no catalogued Service named "memory"`） |
+| DSH 有没有 `embedding` 服务 | ❌ 没有（同上；`llm` 服务只有 `stream()`，**没有 embed 方法**） |
+| 当前表情检索依赖向量吗 | ❌ 不依赖 —— 是本地 bigram+IDF 字符检索（见 [001 的 Task 5.1](../001-dsh-qq-bridge-plugin/tasks.md)） |
+
+**所以硬造一个「永远不会触发的故障产生点」是假交付** ——
+会让人以为监控覆盖了这两块，实际是空壳。
+
+**什么时候才做**：
+- `memory` → 等 [004 Memory recall 主动注入](../004-memory-recall-injection/README.md) 落地，
+  在「调 memory MCP 工具失败」的地方 `report('memory', ...)`
+- `embedding` → 等真的接入向量服务时（当前没有计划）
+
+**`emergency.notify` 里也刻意不放这两个选项**，理由同上：放了等于暗示用户「这两个能配」。
+
+### 「不在通知范围」为什么要留日志
+
+原来 `report()` 里不在 `notifyKinds` 就什么都不做。排查时会变成：
+「我明明开了 db 通知，怎么没收到？」—— 而日志里一个字都没有。
+
+现在留一句：`[fault] 数据库 不在通知范围（emergency.notify=llm/preset），只记日志`。
+这是 009 立的规矩：**每个跳过分支都要能回答「为什么跳过」**。
+
+### 两个默认值曾经不一致（已修）
+
+`FaultReporter` 的代码默认曾是 `['llm','db','embedding']`，
+`config.emergency.notify` 的默认是 `['llm','db','preset']` —— 两条真相。
+
+统一成后者（配置是唯一事实来源）。`embedding` 机制仍然支持（显式传就能用）。
+---
+
+## 收口记录（2026-11-30）
+
+### 真机验证（完整链路，不是手测假设）
+
+手法沿用 009 验过的「另一个 SQLite 连接 `BEGIN IMMEDIATE` 持写锁」：
+
+```
+① 制造 db 故障（session-config save → SQLITE_BUSY）
+   [fault] 数据库 故障：配置库被别的操作锁住了，稍等一下再试
+   [fault] 已通知紧急联络人                      ← 真的发出去了
+
+② 释放锁 → 做一次成功操作 → 触发恢复
+   [fault] 数据库 已恢复（故障持续 27s）
+   [in] 505456846 private:2751722562 "[dsh-qq-bridge] 数据库 已恢复（故障持续 2…"
+        ↑ 对方真的收到了这条私聊
+
+③ 5 分钟内再制造同类故障
+   [fault] db 通知节流中（244s 后可再发）          ← 节流生效，没发第二条
+```
+
+**群里零污染**：告警全程只走私聊，没有任何错误信息进群。
+
+### 「待确认」三项的结论
+
+| 待确认 | 结论 |
+|---|---|
+| `transport.sendPrivate` 在「半死」（WS 断但 HTTP 活）时能否用 | **没有专门验**。当前 `_canNotify` 只看 `transport.connected`（这个反映的是 WS）。所以半死状态下会**尝试发送**——成功就成功、失败只记一条日志，不会卡住。这个「尝试比不尝试好」的取舍保留，但**没有实测半死场景**，如实记在这里。 |
+| 告警冷却窗口多长 | 保持 **300000（5 分钟）**。理由：真机验证时 27 秒的故障已经不会重复打扰；而恢复通知**不走节流**，所以不会出现「好了的消息被坏了的消息挡掉」。 |
+| 是否支持多个紧急联络人 | **不做**。单个够用；多个会带来「要不要 @ 所有人」「谁回执」等一堆问题，收益不抵成本。 |
+
+### 交付清单
+
+| 文件 | 改动 |
+|---|---|
+| `src/config.js` | 新增 `emergency.notify`（多选 llm/db/preset） |
+| `src/faults.js` | 默认值统一成 `llm/db/preset`；补「不在通知范围」日志 |
+| `index.js` | 把 `config.emergency.notify` 接给 `FaultReporter`（空数组 = 一类都不通知） |
+| `test/faults.test.mjs` | **13 → 18 条**（含变异测试验证有效） |
+
+### 测试
+
+```
+npm test    1277 pass / 0 failed（50 个文件）
+```

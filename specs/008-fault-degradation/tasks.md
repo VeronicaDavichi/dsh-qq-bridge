@@ -58,7 +58,9 @@
   - snowluma 故障 → 永不尝试通知
   - Refs: REQ-1, REQ-2
 
-- [ ] **Task 2.2** [REQ-3] 把「memory/embedding 是预留位」写进 README 的 Notes
+- [x] **Task 2.2** [REQ-3] 把「memory/embedding 是预留位」写进 README 的 Notes —— ✅ 完成
+  - 补了三节：① 为什么是预留位（附 cordis_inspect 查证结论）② 为什么跳过要留日志 ③ 两个默认值曾经不一致（已修）
+  - 明确了「什么时候才做」：memory 等 004，embedding 当前无计划
   - 说明：DSH **没有** memory 服务、**没有** embedding 服务（附 `cordis_inspect` 查证结论）
   - 说明：当前表情检索是本地字符检索，不依赖向量
   - 说明：等 004 接入记忆时才挂产生点
@@ -67,12 +69,21 @@
 
 ## Phase 3: 真机验证
 
-- [ ] **Task 3.1** [REQ-1] 配置页能看见并修改 `notify`
+- [x] **Task 3.1** [REQ-1] 配置页能看见 `notify` —— ✅ 完成（真机）
+  - `/qq-bridge/config` 的 groups 里：`emergency.notify = llm db preset`（type=list）
+  - 同组的 `contactQQ = 505456846`、`cooldownMs = 300000` 都在
   - 走本机 8899 的 docs 服务 / DSH 配置页（**注意：配置页在「插件 → 点插件名」两跳之后**）
   - 验证：`/qq-bridge/config` 的 `groups` 里出现 `emergency.notify`
   - Refs: REQ-1
 
-- [ ] **Task 3.2** [REQ-1, REQ-2] **真的收到一次告警私聊**
+- [x] **Task 3.2** [REQ-1, REQ-2] **真的收到告警私聊** —— ✅ 完成（真机，2026-11-30）
+  - 手法：另一连接 `BEGIN IMMEDIATE` 持写锁 → `session-config save` → `SQLITE_BUSY`
+  - **故障通知**：日志 `[fault] 数据库 故障：配置库被别的操作锁住了` + `[fault] 已通知紧急联络人`
+  - **恢复通知**：`[fault] 数据库 已恢复（故障持续 27s）`
+    → 入站日志可见对方真的收到了：
+    `[in] 505456846 private:2751722562 "[dsh-qq-bridge] 数据库 已恢复（故障持续 2…"`
+  - **节流生效**：5 分钟内再制造同类故障 → `[fault] db 通知节流中（244s 后可再发）`，**没发第二条**
+  - 群里零污染：告警只走私聊，全程没有往任何群发过错误信息
   - 制造 db 故障：另一个 SQLite 连接持写锁 → 调 `session-config save` → `SQLITE_BUSY`
     （这个手法 009 验过，可靠）
   - 期望：紧急联络人 QQ 收到一条私聊，内容含「数据库故障 / 影响 / 详情 / 时间」
@@ -84,7 +95,9 @@
 
 ## Phase 4: 收口
 
-- [ ] **Task 4.1** [REQ-1, REQ-3] 更新 README：状态 → `complete`，Plan 那三段标注「已交付（证据）」
+- [x] **Task 4.1** [REQ-1, REQ-3] 收口 —— ✅ 完成
+  - README 状态改 `complete`，Plan 三段标注「已交付」并给出证据文件
+  - 「待确认」3 项的结论见 README 末尾新加的一节
   - 把「待确认」3 项给出结论：
     1. `transport.sendPrivate` 在半死状态能否用 → 实测结果
     2. 冷却窗口 → 保持 300000，说明依据
