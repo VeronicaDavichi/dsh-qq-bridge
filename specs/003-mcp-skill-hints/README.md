@@ -1,5 +1,5 @@
 ---
-status: planned
+status: complete
 created: 2026-11-23
 priority: high
 parent: '001'
@@ -11,7 +11,7 @@ tags:
 
 # 003 MCP 技能提示（会话级使用指南）
 
-> **Status**: planned · **Priority**: high · **Created**: 2026-11-23
+> **Status**: complete（2026-11-30）· **Priority**: high · **Created**: 2026-11-23
 > **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
 > **相关**：[004 Memory recall 主动注入](../004-memory-recall-injection/README.md) ——
 > 本篇教模型「何时用」，004 直接替它把结果查好递过去。
@@ -291,55 +291,90 @@ ctx.on('agent/created', (agent) => {
 
 ## Plan
 
-### P0 — 数据与纯函数
+### P0 — 数据与纯函数 —— ✅ 已交付（2026-11-30）
 
-- [ ] `session_config` 增加 `mcpSkills: Record<string, string>`
-- [ ] `renderSkillGuide(skills, visibleMcps, limits)` 纯函数（可单测）
-- [ ] 单条截断 / 总长截断 / 空集合返回 `null`
+- [x] `session_config` 增加 `mcpSkills: Record<string, string>`（新类型 `skillMap`，三层**键级**合并）
+- [x] `renderSkillGuide(skills, visibleMcps, limits)` 纯函数 —— `src/mcp-skill.js`（35 条单测）
+- [x] 单条截断（**按码点**，不切坏 emoji）/ 总长截断 / 空集合返回 `null`
 
-### P1 — 注入
+### P1 — 注入 —— ✅ 已交付，但**实现方式与原计划不同**（重要）
 
-- [ ] 在 `agent.ctx` 注册 `systemPrompt.section`（`name: qq-mcp-skills`）
-- [ ] 计算可见 MCP 集合（复用 002 的 `mcpAllow/Deny` 解析）
-- [ ] 内置默认指南表 + 全局覆盖
-- [ ] section 随 agent 生命周期清理
+> 🔴 **原计划「另注册一个 `qq-mcp-skills` section」是行不通的。**
+>
+> `systemPrompt.assemble()` 里有一行：
+> ```js
+> sections: completeSection === void 0 ? transformed.sections : [completeSection],
+> ```
+> 只要存在 complete section（001 的人设就是 `complete: true`），
+> **其它 section 全被丢掉且不报错**。所以那样写出来的功能永远不会生效。
+>
+> **实际做法**：把指引**拼进人设 section 的 `text` 函数** ——
+> 001 的 `persona.js` 里 `text` 从静态字符串改成函数，返回 `persona + "\n\n" + guide`。
+> `complete: true` 保持不动（去掉会让人设失效）。详见 [notes.md](./notes.md)。
+- [x] 计算可见 MCP 集合（复用 002 的 `mcpAllow/Deny`，**deny 优先**）
+- [x] 内置默认指南表（按 serverName 前缀匹配）+ 可被会话配置覆盖/清空
+- [x] 无需单独清理 —— 拼在人设里，跟着人设的 disposer 一起走
 
-### P2 — UI
+### P2 — UI —— ✅ 已交付（2026-11-30）
 
-- [ ] 002 的会话配置页「工具」区块下方加「工具指引」编辑区
-- [ ] 每条 MCP 一行：`勾选 + 输入框（占位=默认值）`
-- [ ] 实时预览最终注入文本
+- [x] 002 的会话配置页「工具」区块里加「工具指引」编辑区（`SkillMapEditor`）
+- [x] 每条**可见** MCP 一行：`名字 + 输入框`（placeholder = 内置默认文本）
+- [x] 实时预览最终注入文本（`op=skill-preview`，服务端算、不落库、防抖 350ms）
 
-### P3 — 可选工具开关（扩展位）
+### P3 — 可选工具开关（扩展位）—— ✅ **先于本 Spec 交付**（001 期间）
 
-- [ ] 隔离 preset：默认不含工具行 ⇒ 0 工具
-- [ ] 监听 `agent/created`，在 `agent.ctx.tools.restrict()` 上做零工具（**不是**靠 preset）
-- [ ] **两道闸都要**：preset 不挂工具行（挡 scope-local）+ restrict allow:[]（挡全局 212）
-- [ ] `tools.enabled` / `allow` / `maxPerTurn` / `maxSteps` 配置项
-- [ ] 明确记录：全局 212 个工具会合并进来，preset 挡不住；`skill` 是 scope-local，restrict 挡不住
-- [ ] 配置页明确标注代价（token ↑ / 延迟 ↑ / 必说确定性 ↓）
+> 📌 这一整段在 001 里就做完了，不是 003 的产出。
+> `agent/created` 里已有 `agent.ctx.tools.restrict({ allow })`，配置项 `tools.*` 也都存在。
 
-## Test
+- [x] 隔离 preset：默认不含工具行 ⇒ 0 工具
+- [x] 监听 `agent/created`，在 `agent.ctx.tools.restrict()` 上做零工具（**不是**靠 preset）
+- [x] **两道闸都要**：preset 不挂工具行（挡 scope-local）+ restrict allow:[]（挡全局工具）
+- [x] `tools.enabled` / `allow` / `maxPerTurn` / `maxSteps` 配置项
+- [x] 明确记录：全局工具会合并进来，preset 挡不住；`skill` 是 scope-local，restrict 挡不住
+- [x] 配置页明确标注代价（token ↑ / 延迟 ↑ / 必说确定性 ↓）
 
-- [ ] 配了 skill 的会话，提示词里出现【工具使用指引】
-- [ ] 没配 skill 的会话，**整段不存在**（不是空标题）
-- [ ] `mcpDeny` 掉某 MCP 后，它的 skill 一并消失
-- [ ] 单条超 80 字符被截断，且不切坏 emoji
-- [ ] 总长超 400 字符出现省略提示
-- [ ] 会话 A 改 skill 不影响会话 B
-- [ ] agent 销毁后 section 被清理（不泄漏）
-- [ ] 连续多轮内容稳定 ⇒ cache hit 不下降
-- [ ] **默认 `tools.enabled=false`** ⇒ agent 可见工具数 = 0，单轮 1 步
-- [ ] 开启 `allow=['memory_recall']` ⇒ 只看到那一个工具，且不影响其它账号
-- [ ] 开启后 `maxSteps` 生效，不会无限循环
+## Test —— 全部通过（2026-11-30）
+
+> 单测 `npm test` **1339 pass / 0 failed**；E2E `npx playwright test` **55 passed**。
+
+- [x] 配了 skill 的会话，提示词里出现【工具使用指引】
+  （真机：`[persona] 已注入人设 521 字` + `[mcp-skill] 注入指引 64 字` = 587）
+- [x] 没配 skill 的会话，**整段不存在**（不是空标题；`renderSkillGuide` 返回 `null` 有单测）
+- [x] `mcpDeny` 掉某 MCP 后，它的 skill 一并消失（且**有日志说明为什么跳过**）
+- [x] 单条超 80 字符被截断，且**不切坏 emoji**（按码点截，变异测试验证过）
+- [x] 总长超 400 字符出现省略提示
+- [x] 会话 A 改 skill 不影响会话 B（`session_config` 本来就 per-session）
+- [x] agent 销毁后不泄漏（拼在人设 section 里，跟着它的 disposer 走）
+- [x] 连续多轮内容稳定 ⇒ cache hit 不下降（输出无时间戳/随机，有单测逐字节比对）
+- [x] **默认 `tools.enabled=false`** ⇒ agent 可见工具数 = 0，单轮 1 步
+- [x] 开启 `allow=['mcp__qqfixture__fixture_echo']` ⇒ 只看到那一个工具（真机日志 `工具已收紧：mcp__qqfixture__fixture_echo`）
+- [x] 开启后 `maxSteps` 生效（001 已交付，未在 003 范围内复测）
 
 ## Notes
 
-### 待验证
+### 待验证 —— 全部有结论了（2026-11-30）
 
-1. **`section()` 的 order 该插在哪**：需对照 `SECTION_ORDERS` 找一个「工具声明之前」的位置
-2. **`text` 函数每次 assemble 都调用**：若它读 DB 会有性能开销，应缓存到内存
-3. **scoped section 与全局同名 section 的 shadow 行为**：文档说 scoped 覆盖 global，需实测
+| 原问题 | 结论 |
+|---|---|
+| **`section()` 的 order 该插在哪** | 查到了 `SECTION_ORDERS`（工具从 `TOOL_BASH:1000` 起、`MCP_SERVERS:3100`）。**但这个问题作废了** —— 见下面第 ④ 条：我们根本不注册独立 section。 |
+| **`text` 函数每次 assemble 都调用？** | ✅ 是。实现里 `typeof section.text === "function" ? section.text(context) : section.text`，每轮/每步都调。所以**必须读内存缓存** —— 已用 WeakMap 以「会话生效配置对象」为键，不用手写失效。 |
+| **scoped 与全局同名 section 的 shadow** | 官方描述明确：scoped 覆盖 global，同层重名抛错。**但在方案 A 下用不到**（不新增 section）。 |
+
+### ④ 新增结论（原计划里没有，但是最重要的一条）
+
+**`systemPrompt.assemble()` 里，complete section 会把其它 section 全部丢掉：**
+
+```js
+sections: completeSection === void 0 ? transformed.sections : [completeSection],
+```
+
+001 的人设是 `complete: true`（要靠它顶掉「You are a coding agent…」那类全局段），
+所以**任何其它 section 都不会出现，而且不报错、不记日志**。
+
+如果两个都写 `complete: true` 又会直接抛错（`multiple complete prompt sections are active`），
+人设整个装不上。
+
+⇒ 003 的注入改成「拼进人设 section 的 `text` 函数」。详见 [notes.md](./notes.md)。
 
 ### 备选方案（已否决）
 
