@@ -284,6 +284,11 @@ ctx.on('agent/created', (agent) => {
 
 所以这不违背极简原则：**会变的才要省，不变的不花额外钱。**
 
+> ⚠️ **2026-11-30 核实：P3（零工具）已由 001 交付**，
+> 现在 `agent/created` 里已经在调 `agent.ctx.tools.restrict({ allow: ... })`。
+> 本 Spec 真正要做的是 **P0（数据+纯函数）/ P1（注入）/ P2（UI）**。
+> 详见 [requirements.md](./requirements.md) 的完成度对照表与 [tasks.md](./tasks.md)。
+
 ## Plan
 
 ### P0 — 数据与纯函数
