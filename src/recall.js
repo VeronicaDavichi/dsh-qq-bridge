@@ -15,6 +15,40 @@
 
 import { buildRecallQuery, parseRecallPayload, mergeRecallResults, formatRecallBlock } from './recall-query.js';
 
+/**
+ * 记忆类 MCP 的**查询工具**叶子名白名单。
+ *
+ * 为什么必须精确白名单而不是 `/recall|search/i` 模糊匹配：
+ * 模糊匹配会把 `memory_remember`（写）、`delete_entities`（删）这类也卷进来 ——
+ * 「查一下记忆」变成「删一批实体」是最糟的 bug 形态。
+ *
+ *   - amarantine 系：`memory_recall`
+ *   - memory 知识图谱系：`search_nodes` / `open_nodes`
+ */
+export const QUERY_TOOL_LEAVES = new Set(['memory_recall', 'search_nodes', 'open_nodes']);
+
+/**
+ * 从一堆工具名里挑出「能用来查记忆」的那些。
+ *
+ * **纯函数**：只吃字符串数组，不碰运行态，好单测。
+ *
+ * @param {string[]} toolNames
+ * @returns {string[]} 完整工具名（保持入参顺序）
+ */
+export function pickMemoryTools(toolNames) {
+  const out = [];
+  for (const raw of Array.isArray(toolNames) ? toolNames : []) {
+    const n = String(raw ?? '').trim();
+    // 只认 `mcp__<server>__<leaf>` 三段式；叶子名必须在白名单里
+    const m = /^mcp__([A-Za-z0-9_-]+)__([A-Za-z0-9_]+)$/.exec(n);
+    if (!m) continue;
+    if (!QUERY_TOOL_LEAVES.has(m[2])) continue;
+    out.push(n);
+  }
+  // 去重但保序
+  return [...new Set(out)];
+}
+
 /** 唤醒原因 → 由哪个开关管。表里没有的原因 = 不查（默认沉默）。 */
 export const REASON_SWITCH = {
   private: 'recallOnPrivate',

@@ -166,7 +166,12 @@
 
 ## Phase 3: 接线（复刻 012 的注入手法）
 
-- [ ] **Task 3.1** [REQ-5] 在 `index.js` 的唤醒路径接入
+- [x] **Task 3.1** [REQ-5] 在唤醒路径接入 —— ✅ 完成（**真机验证过注入**）
+  - 位置：**012 回顾之前**（recall 更依赖「这一句在问什么」，回顾更依赖「群最近在聊什么」）
+  - 只进隐藏层：`layered === false`（首轮无 system 头）**直接跳过，不降级到可见层**
+  - 整段包 try/catch（双保险，`recallAll` 内部已 fail-open）
+  - 成功才 `faults.recover('memory')` —— 失败时 recover 会掩盖真故障
+  - 真机日志：`[agent] 工具已收紧：零工具` + `[recall] 查询「…」→ 1 个库` + `记忆已注入（6 条，830ms）`
   - **位置**：与 012 回顾注入**同一处**（判定通过后、`finalText` 之前）
   - 顺序建议：**先 recall 再回顾**？还是反过来？—— 两者都是「上下文增强」，
     但 recall 更依赖「这一句话在问什么」，回顾更依赖「群最近在聊什么」。
@@ -175,12 +180,19 @@
   - 用 `injectHiddenContext`（**append**，不 replace）
   - Refs: REQ-5
 
-- [ ] **Task 3.2** [REQ-5] 确保**不碰** `sendText`
+- [x] **Task 3.2** [REQ-5] 确保不碰 `sendText` —— ✅ 完成（结构断言）
+  - 测试直接读 `index.js` 源码，截出 recall 段落，**剔掉注释行后**断言
+    不含 `sendText|sendImage|sendPrivate|send_group_msg`
+  - 同时断言段落里有 `injectHiddenContext`（必须走隐藏层）
+  - ⚠️ 第一版没剔注释 → 被我自己那行「③ 不碰 sendText」注释误报
   - 与 012 一样：任何路径都不得把记忆交给发送
   - Test: 负向断言（sendText 参数里不含记忆内容）
   - Refs: REQ-5
 
-- [ ] **Task 3.3** [REQ-1, REQ-6] 节流状态与日志
+- [x] **Task 3.3** [REQ-1, REQ-6] 节流状态与日志 —— ✅ 完成
+  - state 加 `lastRecallAt` / `lastRecall`（内存态，重启即失忆）
+  - 跳过日志**不刷屏**：默认的「主动插话开关关」这条不打（否则每轮一条）；
+    其余跳过原因（节流/首轮无 system 头/没有记忆工具/无结果）各一句
   - state 加 `lastRecallAt`
   - 五道闸（时机/超时/长度/节流/无结果）各一句独立日志，带具体值
   - Refs: REQ-1, REQ-6
@@ -329,3 +341,73 @@ hasEntity('哈哈哈哈')  →  true    ← 错
 ### 测试总数
 
 `npm test` **1408 pass / 0 failed**（54 个文件）。
+
+
+---
+
+## Phase 3 实施记录：真机验证（2026-11-30）
+
+### 交付
+
+| 文件 | 改动 |
+|---|---|
+| `index.js` | 在 012 回顾之前插入 recall 段；state 加 `lastRecallAt` / `lastRecall` |
+| `src/recall.js` | 新增纯函数 `pickMemoryTools(toolNames)` + `QUERY_TOOL_LEAVES` |
+| `src/recall-query.js` | 新增 `stripPlaceholders()`，`hasEntity` / `buildRecallQuery` 都先剥占位符 |
+| `test/recall.test.mjs` | 28 → **39**（含 3 条结构断言） |
+| `test/recall-query.test.mjs` | 41 → **47**（占位符 6 条） |
+
+### 🎯 最重要的验证：零工具下 recall 照样能用
+
+真机日志（`tools.enabled=false`，模型看不到任何工具）：
+
+```
+[agent] qqtest-…-g-485490399 工具已收紧：零工具
+[recall] 查询「@2647970675  他的方式是让ai和人想点问题…」→ 1 个库
+[2751722562:group:485490399] 记忆已注入（6 条，830ms）
+```
+
+**这证明了 004 的正确姿势**：记忆工具**不该**进 `tools.allow`。
+
+- 代码通过 `ctx.tools.execute` 调工具，**不需要**工具对模型可见
+- `pickMemoryTools` 用的是 `schemas()` 的**全局视图**（不带 scope），所以看得到已注册的工具
+- 模型侧仍是零工具（001 的设计守住了）
+
+### ⚠️ 我一开始踩的坑：把记忆工具塞进 `tools.allow`
+
+第一版配置里写了 `allow: ['mcp__amarantine__memory_recall']`，结果：
+
+```
+[agent] … restrict 失败：tools.restrict() names unknown global tool "mcp__amarantine__memory_recall"
+```
+
+**MCP 工具在 `agent/created` 那一刻还没注册完**，`restrict` 校验不到就抛错，
+整个工具收紧块失效（fail-open 成「不收紧」，比配错还危险）。
+
+正确做法：**记忆工具根本不进 allow**。已写进本记录，避免以后又「为了让 recall 能用而去开工具」。
+
+### 🔴 挖出的 bug：占位符被当实体
+
+真机第一次触发时查询词是 `「[图片]」`：
+
+```
+[recall] 查询「[图片]」（触发句含实体）→ 1 个库
+```
+
+`图片` 是 2 字 CJK bigram、不在停用词表 ⇒ 通过启发式 ⇒ **一张图就触发一次记忆查询**，
+而查询词就是字面的 `[图片]`，必然召回到一堆不相关的东西。
+
+已加 `stripPlaceholders()`：剥掉 `[图片]/[表情]/[动画表情]/[视频]/[语音]/[文件]/…` 与 `@QQ号`。
+判定和最终查询词都先剥。有 6 条测试钉住（含「占位符后面有真内容 → 仍是实体」这种反向用例）。
+
+### 三重结构断言（防止以后有人接错）
+
+| 断言 | 挡的是什么 |
+|---|---|
+| recall 段落（去注释后）无 `sendText/sendImage` | 记忆被当消息发到群里 |
+| recall 段落有 `try/catch` | 记忆失败挂掉整轮 |
+| recall 段落判 `!layered` 且写明「不降级到可见层」 | 首轮把「相关记忆」显示在屏幕上 |
+
+### 测试总数
+
+`npm test` **1425 pass / 0 failed**（54 个文件）。

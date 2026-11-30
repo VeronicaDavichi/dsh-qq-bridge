@@ -20,6 +20,7 @@ import {
   isNearDuplicate,
   mergeRecallResults,
   formatRecallBlock,
+  stripPlaceholders,
   RECALL_HEAD,
   RECALL_TAIL,
 } from '../src/recall-query.js';
@@ -308,6 +309,43 @@ t('**绝不出现 raw_quotes / trace 这类元数据**（体积来源）', () =>
   const out = formatRecallBlock(dirty);
   assert.ok(!out.includes('不该出现的一句话'), 'raw_quotes 泄漏了');
   assert.ok(!out.includes('no_candidate'), 'trace 泄漏了');
+});
+
+console.log('\n=== QQ 占位符不算内容（真机踩过）===');
+
+await t('**纯占位符不是实体**（一张图不该触发一次记忆查询）', () => {
+  // 2026-11-30 真机：`hasEntity("[图片]")` 返回 true，查询词就是字面的「[图片]」，
+  // 必然召回到一堆不相关的东西，白花一次 MCP 调用。
+  for (const s of ['[图片]', '[表情]', '[动画表情]', '[视频]', '[语音]', '[文件]']) {
+    assert.strictEqual(hasEntity(s), false, `「${s}」被误判成有实体`);
+  }
+});
+
+await t('纯 @QQ号 不是实体', () => {
+  assert.strictEqual(hasEntity('@2647970675'), false);
+  assert.strictEqual(hasEntity('@2647970675 @123456'), false);
+});
+
+await t('占位符后面有真内容 → 仍是实体', () => {
+  assert.strictEqual(hasEntity('[图片] 这是截图里的报错'), true);
+  assert.strictEqual(hasEntity('@2647970675 那个报告交了吗'), true);
+});
+
+await t('stripPlaceholders 只剥占位符，不伤正文', () => {
+  assert.strictEqual(stripPlaceholders('@123 [图片] 报错了 [表情]'), '报错了');
+  assert.strictEqual(stripPlaceholders('正常一句话'), '正常一句话');
+  assert.strictEqual(stripPlaceholders('[图片]'), '');
+  assert.strictEqual(stripPlaceholders(null), '');
+});
+
+await t('**构造查询时占位符不会变成查询词**', () => {
+  const r = buildRecallQuery([{ text: '[图片]' }, { text: '那个报告交了吗' }]);
+  assert.ok(!r.query.includes('[图片]'), `查询词里还有占位符：${r.query}`);
+  assert.ok(r.query.includes('报告'));
+});
+
+await t('全是占位符 → null（不查）', () => {
+  assert.strictEqual(buildRecallQuery([{ text: '[图片]' }, { text: '[表情]' }]), null);
 });
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);

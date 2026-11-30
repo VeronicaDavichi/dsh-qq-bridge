@@ -11,6 +11,7 @@ import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake } from './src/wake.js';
 import { buildVisibleMessage, hasSystemHead, injectHiddenContext } from './src/hidden.js';
 import { buildRecap } from './src/recap-runner.js';
+import { shouldRecall, recallAll, pickMemoryTools } from './src/recall.js';
 import { shouldRecap, RECAP_MODULE_VERSION } from './src/recap.js';
 import { sessionKeyOf, encodeSessionId, isAllowedFor } from './src/accounts.js';
 import { FaultReporter, faultsForUi } from './src/faults.js';
@@ -514,6 +515,10 @@ export function apply(ctx, rawConfig) {
         // 001 Task 2.8：上一次**发表情**的时间（冷却用）。
         // 和 lastSpokeAt 不同 —— 发言不算发表情，两者各算各的。
         lastStickerAt: 0,
+    // 004：上次查记忆的时间（Unix 毫秒，0 = 没查过）。节流用，也是诊断接口要看的。
+    lastRecallAt: 0,
+    // 004：上一次 recall 的结果摘要（内存态，重启即失忆）—— 诊断接口用
+    lastRecall: null,
       });
     }
     return state.get(key);
@@ -805,6 +810,79 @@ export function apply(ctx, rawConfig) {
           log(`[${key}] 首轮，复读提示并进可见文本`);
         }
       }
+      // ── 004：替模型去查长期记忆（代码查，模型不用自己调工具）──
+      //
+      // 顺序上**在回顾之前**：recall 更依赖「这一句在问什么」，
+      // 回顾更依赖「群最近在聊什么」。两者互不依赖，都失败也互不影响。
+      //
+      // ⚠️ 四条硬约束（少一条就出事）：
+      //   ① **只进隐藏层** —— 群友必须零感知，所以 `layered === false` 直接跳过，
+      //      绝不降级进可见层（那会在屏幕上冒出一段「相关记忆」）。
+      //   ② **失败不抛** —— recallAll 内部全兜住，这里再包一层 try 是双保险。
+      //   ③ **不碰 sendText** —— 记忆只进 prompt，一个字都不往 QQ 发。
+      //   ④ 开关没覆盖的唤醒原因**不查**（默认沉默，见 recall.js 的 REASON_SWITCH）。
+      try {
+        const gate = shouldRecall({
+          reason,
+          values: effWake.values,
+          lastRecallAt: st.lastRecallAt,
+        });
+        if (!gate.recall) {
+          // 常态就走这条（概率唤醒/节流/开关关）—— 打日志会把日志刷爆，只在**非默认**时留一句
+          if (!String(gate.reason).includes('recallOnInitiativ')) {
+            log(`[${key}] 记忆不查：${gate.reason}`);
+          }
+        } else if (!layered) {
+          log(`[${key}] 记忆跳过：首轮无 system 头，不能注入隐藏层（不降级到可见层）`);
+        } else {
+          // 工具名从 agent 取（插件自己的 ctx 看不到 MCP 工具，见 mcpVisibleFor 的注释）；
+          // 挑选逻辑是纯函数（在 src/recall.js），好单测。
+          let allToolNames = [];
+          try {
+            const tsvc = agent?.ctx?.get?.('tools') ?? agent?.ctx?.tools ?? null;
+            allToolNames = (tsvc?.schemas?.() ?? []).map((x) => String(x?.name ?? ''));
+          } catch {
+            allToolNames = [];
+          }
+          const memoryTools = pickMemoryTools(allToolNames);
+          if (memoryTools.length === 0) {
+            log(`[${key}] 记忆不查：没有可用的记忆类 MCP 工具（mcpAllow/tools.enabled 检查过）`);
+          } else {
+            const rr = await recallAll({
+              tools: memoryTools,
+              messages: fresh,
+              execute: (input) => ctx.tools.execute(input),
+              log,
+              // 记忆不可用要能被看见 —— 008 REQ-3 承诺的产生点
+              reportFault: (kind, detail) => faults.report(kind, detail),
+            });
+            st.lastRecallAt = Date.now();
+            st.lastRecall = {
+              at: st.lastRecallAt,
+              query: rr.query,
+              ok: !!rr.block,
+              items: rr.items.length,
+              tookMs: rr.ms,
+              attempts: rr.attempts,
+            };
+            if (rr.block) {
+              injectHiddenContext(session, rr.block);
+              log(
+                `[${key}] 记忆已注入（${rr.items.length} 条，${rr.ms}ms）` +
+                  ` 查询「${String(rr.query).slice(0, 30)}」`,
+              );
+              // 成功才 recover：失败时不能把故障刷成「已恢复」（会掩盖真故障）
+              faults.recover('memory');
+            } else {
+              log(`[${key}] 记忆跳过：没有可用结果（${rr.ms}ms）`);
+            }
+          }
+        }
+      } catch (e) {
+        // 记忆是增强，绝不能影响本轮回复
+        log(`[${key}] 记忆流程异常（本轮照常回）：${String(e?.message ?? e).slice(0, 120)}`);
+      }
+
       // ── 012：睡醒后补一段「气氛 + 话题」当背景 ──
       //
       // ⚠️ 三条硬约束（少一条就会出事）：
@@ -1972,6 +2050,7 @@ export function apply(ctx, rawConfig) {
       return { ...r, revision: 0, readOnly: false, isQq };
     }
   };
+
 
   /**
    * 003：算出「这个会话**真的可见**的 MCP server」——给 UI 画输入框 + 算预览用。

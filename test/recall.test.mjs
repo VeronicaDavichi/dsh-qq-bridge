@@ -9,7 +9,16 @@
 //
 // 跑法：node test/recall.test.mjs
 import assert from 'node:assert';
-import { shouldRecall, recallOnce, recallAll, REASON_SWITCH, DEFAULT_THROTTLE_MS } from '../src/recall.js';
+import fs from 'node:fs';
+import {
+  shouldRecall,
+  recallOnce,
+  recallAll,
+  pickMemoryTools,
+  QUERY_TOOL_LEAVES,
+  REASON_SWITCH,
+  DEFAULT_THROTTLE_MS,
+} from '../src/recall.js';
 
 let pass = 0;
 let fail = 0;
@@ -265,6 +274,103 @@ await t('**单库时不标来源**（省字符，也没必要）', async () => {
     execute: async () => okResult([{ event_id: 'e1', summary: '主人要交 Q4 报告' }]),
   });
   assert.ok(!r.block.includes('[a]'), r.block);
+});
+
+console.log('\n=== 挑记忆工具（白名单，防「查」变「删」）===');
+
+await t('认出 amarantine 的 memory_recall', () => {
+  assert.deepStrictEqual(pickMemoryTools(['mcp__amarantine__memory_recall']), ['mcp__amarantine__memory_recall']);
+});
+
+await t('认出 memory 知识图谱的 search_nodes / open_nodes', () => {
+  const names = ['mcp__memory__search_nodes', 'mcp__memory__open_nodes'];
+  assert.deepStrictEqual(pickMemoryTools(names), names);
+});
+
+await t('**写/删工具绝不能被当成查询**（最糟的 bug 形态）', () => {
+  const dangerous = [
+    'mcp__amarantine__memory_remember',
+    'mcp__amarantine__memory_forget',
+    'mcp__memory__create_entities',
+    'mcp__memory__delete_entities',
+    'mcp__memory__add_observations',
+    'mcp__snowluma__send_group_message',
+  ];
+  assert.deepStrictEqual(pickMemoryTools(dangerous), [], '写/删/发消息的工具一个都不能被选中');
+});
+
+await t('模糊名也不算（叶子必须精确在白名单里）', () => {
+  assert.deepStrictEqual(pickMemoryTools([
+    'mcp__x__memory_recall_v2',
+    'mcp__x__recall',
+    'mcp__x__search',
+  ]), []);
+});
+
+await t('**两段式 / 无 mcp__ 前缀的名字不算**（三段式才算）', () => {
+  // ⚠️ 注意：`mcp__onlyone__memory_recall` 是**合法**三段式（server=onlyone），
+  //    应该被选中 —— 第一版我把它写进「不算」的期望里，测试假红。
+  assert.deepStrictEqual(pickMemoryTools(['memory_recall', 'read']), []);
+  assert.deepStrictEqual(pickMemoryTools(['mcp__onlyone__memory_recall']), ['mcp__onlyone__memory_recall']);
+});
+
+await t('多库都认出，去重保序', () => {
+  const names = [
+    'mcp__amarantine__memory_recall',
+    'mcp__other__memory_recall',
+    'mcp__amarantine__memory_recall', // 重复
+  ];
+  assert.deepStrictEqual(pickMemoryTools(names), [
+    'mcp__amarantine__memory_recall',
+    'mcp__other__memory_recall',
+  ]);
+});
+
+await t('空 / 坏输入不崩', () => {
+  assert.deepStrictEqual(pickMemoryTools([]), []);
+  assert.deepStrictEqual(pickMemoryTools(null), []);
+  assert.deepStrictEqual(pickMemoryTools([null, undefined, 42]), []);
+});
+
+await t('白名单恰好是那三个（不多不少）', () => {
+  assert.deepStrictEqual([...QUERY_TOOL_LEAVES].sort(), ['memory_recall', 'open_nodes', 'search_nodes']);
+});
+
+console.log('\n=== 结构断言：记忆绝不碰发送路径 ===');
+
+await t('**index.js 的 recall 段落里没有 sendText / sendImage**', () => {
+  // 这条挡的是「记忆被当消息发出去」这种灾难：群友会看到「【相关记忆】主人讨厌柿子」。
+  // 003 的硬约束测试同样思路（AC4：prompt 里不许出现表情数据）。
+  const src = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+  const start = src.indexOf('── 004：替模型去查长期记忆');
+  const end = src.indexOf('── 012：睡醒后补一段');
+  assert.ok(start > 0 && end > start, '找不到 recall 段落');
+  const seg = src.slice(start, end);
+  // ⚠️ 先剔掉注释行 —— 我的注释里写着「不碰 sendText」，
+  //    不剔的话这条会**误报**（第一版就撞了）。
+  const code = seg
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+    .join('\n');
+  assert.ok(!/sendText|sendImage|sendPrivate|send_group_msg/.test(code), 'recall 段落（去掉注释后）里出现了发送调用');
+  assert.ok(seg.includes('injectHiddenContext'), '必须走隐藏层注入');
+});
+
+await t('**index.js 的 recall 段落有 fail-open 的 try/catch**', () => {
+  const src = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+  const start = src.indexOf('── 004：替模型去查长期记忆');
+  const end = src.indexOf('── 012：睡醒后补一段');
+  const seg = src.slice(start, end);
+  assert.ok(/try \{/.test(seg) && /catch \(e\)/.test(seg), '缺 try/catch，记忆失败会挂掉整轮');
+});
+
+await t('**首轮（layered=false）明确跳过，不降级到可见层**', () => {
+  const src = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+  const start = src.indexOf('── 004：替模型去查长期记忆');
+  const end = src.indexOf('── 012：睡醒后补一段');
+  const seg = src.slice(start, end);
+  assert.ok(/!layered/.test(seg), '没有判断 layered');
+  assert.ok(/不降级到可见层/.test(seg), '没有写明不降级的注释');
 });
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);

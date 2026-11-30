@@ -105,6 +105,27 @@ export function bigramTokens(text) {
  * 刻意**保守**（宁少勿多）：多删会把「报告」「项目」这类真实体也删掉，
  * 结果是「有话可说却判定为没有实体」，反而不查记忆了。
  */
+/**
+ * QQ 的消息占位符 / 提及 —— 不是「内容」。
+ *
+ * ⚠️ 2026-11-30 真机踩到：`hasEntity("[图片]")` 返回 `true`
+ * （`图片` 是 2 字 CJK bigram，不在停用词表），于是**一张图就触发一次记忆查询**，
+ * 而查询词就是字面上的 `[图片]`，必然召回到一堆不相关的东西。
+ *
+ * 这些是 QQ 在消息段里用的固定标记，不含语义信息，必须在判定前剥掉。
+ */
+const PLACEHOLDER_RE =
+  /\[(?:图片|表情|动画表情|视频|语音|文件|音频|转发消息|位置|名片|链接|音乐|红包|卡券|小程序|聊天记录)\]|@\d+/g;
+
+/**
+ * 剥掉 QQ 占位符与 @QQ号，只留真正的文本内容。
+ * @param {string} text
+ * @returns {string}
+ */
+export function stripPlaceholders(text) {
+  return String(text ?? '').replace(PLACEHOLDER_RE, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export const STOPWORDS = new Set([
   // 代词
   '我', '你', '他', '她', '它', '我们', '你们', '他们', '咱们', '自己', '大家', '别人',
@@ -160,7 +181,7 @@ function isPureInterjection(t) {
  * @returns {boolean}
  */
 export function hasEntity(text, knownEntities) {
-  const tokens = bigramTokens(text)
+  const tokens = bigramTokens(stripPlaceholders(text))
     .filter((t) => !STOPWORDS.has(t))
     // 纯语气（哈哈/啊啊/666）不算实体 —— 否则每句大笑都白查一次记忆
     .filter((t) => !isPureInterjection(t));
@@ -203,7 +224,9 @@ export function buildRecallQuery(messages, opts = {}) {
 
   for (const n of steps) {
     const slice = list.slice(-n);
-    const joined = slice.map((m) => String(m.text ?? '').trim()).join(' ');
+    // 判定和最终 query 都要用**剥掉占位符**的文本：
+    // 否则 `[图片]` 这种会既触发查询、又变成查询词本身（真机踩过）
+    const joined = stripPlaceholders(slice.map((m) => String(m.text ?? '').trim()).join(' '));
     if (hasEntity(joined, known)) {
       return {
         query: joined,
