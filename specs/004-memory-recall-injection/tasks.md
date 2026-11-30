@@ -84,10 +84,18 @@
 
 ## Phase 2: 时机与调用
 
+- [ ] **Task 2.0** [REQ-1] `SESSION_FIELDS` 加三个开关
+  - `recallOnPrivate` / `recallOnAddress` / `recallOnInitiative`（boolean，进「记忆」组）
+  - 默认依次 `true / true / false`（别人问我 → 查；我自己找话 → 不查）
+  - 说明文字要写清每组**具体覆盖哪几个唤醒原因**（用户看不到 `atMention` 这种内部名）
+  - 验证：`/session-config` 的 `values` 里出现三个字段，默认值正确
+  - Refs: REQ-1
+
 - [ ] **Task 2.1** [REQ-1] 判据函数 `shouldRecall({reason, scope, lastRecallAt, now})`
-  - `atMention` / 被引用 / `mustReply` / `private` → true
+  - 按三个开关分组判：`private` / (`atMention`|`nameMention`|`speaker`) / (`question`|`anyMessage`|`probability`)
   - 关键词 / 概率 / 拍一拍 / 主动开话题 → false
   - 60s 节流 → false（并返回原因，供日志用）
+  - **读三个开关**，不写死；未覆盖的新原因 → 不查 + 日志点名（防将来悄悄烧调用）
   - Test: 7 种唤醒原因 × 节流，逐条断言
   - Refs: REQ-1
 

@@ -58,7 +58,7 @@
 | 延迟是「最大不确定性」 | 延迟**不再是风险项**，Task 0.1 只用来定一个宽松的数 |
 
 **保留不变**：fail-open（超时就当没有记忆，照常回）、另外三道闸、
-「mustReply / 私聊才查」的时机闸。
+「哪几类唤醒才查」的时机闸（三个开关，见 REQ-1）。
 
 **仍然要量的**：P50/P95。不是为了「能不能做」，而是为了
 ① 定合理的超时上限 ② 万一发现是 30 秒级，那才需要回头重新设计。
@@ -73,17 +73,46 @@
 
 ## Derived Requirements
 
-### REQ-1: 时机（只在「必须回答」时 recall）
+### REQ-1: 时机 —— **由配置决定**（不是代码写死）
 
-**User Story**: 作为主人，机器人在可以装死的轮次不要花时间查记忆，但被点名时必须用上。
+**User Story**: 作为主人，我想自己决定哪几类唤醒值得花一次 recall，而不是被代码替我定死。
+
+#### ⚠️ 先纠正两个前提错误（2026-11-30 核实代码）
+
+| 原 spec 的说法 | 实际 |
+|---|---|
+| `mustReply`（补发）要 recall | ❌ **这个功能不存在**。`grep 补发\|mustReply` 全仓 0 命中 —— 它是照 README 假设的 |
+| 「拍一拍」是唤醒原因之一 | ❌ `transport` 只处理 `message` 事件，`poke` 从未实现（006 勘误里也记了这条） |
+
+`evaluateWake()` 实际只返回 7 个原因：
+
+```
+private · atMention · nameMention · speaker · question · anyMessage · probability
+```
+
+#### 配置设计：三个开关（按「这段对话是谁发起的」分组）
+
+| 字段 | 覆盖的唤醒原因 | 默认 | 语义 |
+|---|---|---|---|
+| `recallOnPrivate` | `private` | ✅ 开 | 一对一，几乎总要记性 |
+| `recallOnAddress` | `atMention`（含被引用）/ `nameMention` / `speaker` | ✅ 开 | 明确在跟我说话，最依赖记忆 |
+| `recallOnInitiative` | `question` / `anyMessage` / `probability` | ❌ 关 | 我自己挑的话题，未必需要翻旧账 |
+
+**为什么不给 7 个原因各一个开关**：那会变成一排没人看得懂的复选框。
+按「谁发起」分三组，用户一眼就懂「我要不要在我主动插话时也翻旧账」。
+
+**为什么默认值是这样**：前三类都是「别人在问我」，记忆最可能派上用场；
+后三类是「我自己找话说」，翻旧账反而容易突兀。
 
 **Acceptance Criteria**:
 
-1. GIVEN 唤醒原因是 `atMention`（被 @）或**被引用** WHEN 唤醒 THEN system SHALL 触发 recall。
-2. GIVEN 唤醒原因是 `mustReply`（补发） WHEN 唤醒 THEN system SHALL 触发 recall。
-3. GIVEN 是**私聊** WHEN 唤醒 THEN system SHALL 触发 recall。
-4. GIVEN 唤醒原因是关键词 / 概率 / 拍一拍 / 主动开话题 WHEN 唤醒 THEN system SHALL **不触发** recall（可以装死，不值得花一次 RTT）。
-5. GIVEN 同会话 60 秒内已经 recall 过 WHEN 再次唤醒 THEN system SHALL **跳过**（节流），并记日志说明。
+1. GIVEN `recallOnPrivate=true`（默认） WHEN 唤醒原因是 `private` THEN system SHALL 触发 recall。
+2. GIVEN `recallOnAddress=true`（默认） WHEN 原因是 `atMention` / `nameMention` / `speaker` THEN system SHALL 触发 recall。
+3. GIVEN `recallOnInitiative=false`（默认） WHEN 原因是 `question` / `anyMessage` / `probability` THEN system SHALL **不触发** recall。
+4. GIVEN 用户把 `recallOnInitiative` 改成 `true` WHEN 原因为后三类 THEN system SHALL **触发**（保存后下一轮即生效，不重启）。
+5. GIVEN 三个开关**全关** WHEN 任何唤醒 THEN system SHALL 一次都不查，且日志写明「三个开关都关了」。
+6. GIVEN 同会话 60 秒内已经 recall 过 WHEN 再次唤醒 THEN system SHALL **跳过**（节流），并记日志说明。
+7. GIVEN 出现了**没被任何开关覆盖的新原因**（将来 `evaluateWake` 加了一种） WHEN 判定 THEN system SHALL **不查**（默认沉默），并记日志点名该原因 —— 免得新原因悄悄开始烧 MCP 调用。
 
 **Priority**: P0
 
@@ -164,7 +193,7 @@
 
 ## Non-Functional Requirements
 
-- WHEN 常态（非 mustReply / 非私聊） THEN system SHALL 产生**零** MCP 调用（有调用次数断言）。
+- WHEN 三个开关全关（或唤醒原因不在开关覆盖内） THEN system SHALL 产生**零** MCP 调用（有调用次数断言）。
 - WHEN recall 失败 WHEN 任何情况 THEN 主链路（判定 → turn → 发送）SHALL 与今天**完全一致**。
 - WHEN 注入文本 WHEN 多轮 THEN SHALL 稳定（不含时间戳/随机值，否则破坏缓存）。
 - WHEN memory 不可用 WHEN 连续多轮 THEN 通知 SHALL 受 `emergency.notify` 与 `cooldownMs` 约束（008 已实现）。
@@ -173,7 +202,9 @@
 
 - [x] 延迟**不再是风险项**（2026-11-30 主人纠正：群聊没人计时）；Task 0.1 只用来定一个宽松上限
 - [ ] REQ-1 ~ REQ-6 的 AC 有对应单测
-- [ ] 负向：概率唤醒时 **0 次** MCP 调用
+- [ ] 负向：三个开关全关时 **0 次** MCP 调用
+- [ ] `recallOnInitiative` 打开后，概率唤醒**也会**查（保存即生效）
+- [ ] 未知唤醒原因默认不查，且有日志点名
 - [ ] 负向：注入文本不出现在 `sendText` 参数里
 - [ ] `isError` 被显式检查（有测试：返回错误时**不注入**）
 - [ ] 真机：被 @ 一次，调试视图的 `system`/隐藏层里能看到 `【相关记忆】`
