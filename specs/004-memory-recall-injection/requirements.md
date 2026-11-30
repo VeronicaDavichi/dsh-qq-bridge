@@ -184,6 +184,9 @@ private · atMention · nameMention · speaker · question · anyMessage · prob
    超时闸取**实测 P95 的 2 倍**（预计 3~5 秒）—— 它只用来防「真的挂了」，
    不是用来卡速度：群聊里没人计 300ms 的账（见篇首「关于 recall 延迟」）。
 3. GIVEN 注入文本 WHEN 统计 THEN 长度 SHALL ≤ **400 字符**。
+   ⚠️ 实测 `memory_recall` 返回 **4.5KB~24KB**（`materials` + `trace` 元数据），
+   所以这条**不是简单 slice** —— 必须解析 `materials` 取 top-K、逐条截断、
+   **丢掉 `trace`/`trace_id`**。否则一次 recall 能把 prompt 撑爆（24KB ≈ 6000 token）。
 4. GIVEN 同会话 WHEN 60 秒内已经查过 THEN 不再查（节流闸）。
 5. GIVEN 四道闸任一不过 WHEN 发生 THEN system SHALL 记**一句独立日志**说明是哪道闸挡的（009 立的规矩）。
 

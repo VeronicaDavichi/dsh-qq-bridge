@@ -29,6 +29,15 @@ const SERVER_INFO = { name: 'qq-bridge-test-fixture', version: '0.0.1' };
 /** 只暴露一个工具，名字特意跟 `mcpServersOf` 的正则对得上 */
 const TOOLS = [
   {
+    name: 'fixture_slow',
+    description: '测试夹具：睡 N 秒再回。用来验证 AbortSignal 能不能真的中断 MCP 调用。',
+    inputSchema: {
+      type: 'object',
+      properties: { seconds: { type: 'number', description: '睡几秒' } },
+      required: ['seconds'],
+    },
+  },
+  {
     name: 'fixture_echo',
     description: '测试夹具：原样回显你给的文本。用来验证 MCP 工具链路，不干别的。',
     inputSchema: {
@@ -54,7 +63,7 @@ function replyError(id, code, message) {
   send({ jsonrpc: '2.0', id, error: { code, message } });
 }
 
-function handle(msg) {
+async function handle(msg) {
   const { id, method, params } = msg;
 
   // 通知（没有 id）不需要回复
@@ -85,8 +94,20 @@ function handle(msg) {
     case 'tools/call': {
       if (isNotification) return;
       const name = String(params?.name ?? '');
-      if (name !== 'fixture_echo') {
+
+      // ⚠️ 白名单要放在**所有分支之前**，别只放 echo 一个 ——
+      // 第一版把 slow 分支插在 `name !== echo` 的提前拒绝后面，永远进不去。
+      if (name !== 'fixture_echo' && name !== 'fixture_slow') {
         replyError(id, -32602, `未知工具：${name}`);
+        return;
+      }
+
+      if (name === 'fixture_slow') {
+        const sec = Math.min(120, Math.max(0, Number(params?.arguments?.seconds ?? 5)));
+        // ⚠️ 这里故意睡很久。如果客户端没在 timeout 时真的掐断，
+        // 它的 execute() 就会一直挂着 —— 004 Task 0.3 要验的正是这一点。
+        await new Promise((r) => setTimeout(r, sec * 1000));
+        reply(id, { content: [{ type: 'text', text: `slept ${sec}s` }] });
         return;
       }
       const text = String(params?.arguments?.text ?? '');
@@ -112,7 +133,7 @@ rl.on('line', (line) => {
     return;
   }
   try {
-    handle(msg);
+    void handle(msg);
   } catch (e) {
     if (msg?.id !== undefined && msg?.id !== null) replyError(msg.id, -32603, String(e?.message ?? e));
   }

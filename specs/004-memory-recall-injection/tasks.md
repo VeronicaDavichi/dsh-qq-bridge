@@ -16,7 +16,13 @@
 > 跑完这几条**不会推翻设计**（延迟问题已排除）。它们只确认「东西在不在」：
 > 挂了哪些 memory MCP、`signal` 能不能中断、`execute()` 会不会污染上下文。
 
-- [ ] **Task 0.1** [REQ-6] 量 recall 的真实延迟 —— **只用来定上限，不再是风险项**
+- [x] **Task 0.1** [REQ-6] 量 recall 的真实延迟 —— ✅ 完成（详见 `notes.md`）
+  - **裸 MCP**（常驻进程，模拟真实场景）：稳态 P50 **276ms** / P95 **385ms**
+  - **经 DSH 端到端**：首次 **765ms**（含 MCP 内冷路径），稳态 **241~269ms**
+  - **MCP 冷启动 4.7~4.9 秒**（WSL+Python 导入）—— 启动成本，不算在每轮里
+  - ⇒ **超时闸定 2000ms**（覆盖首次 770ms + 抖动）
+  - ⚠️ README 里「1~2 秒」是**错的**；而且必须在**有数据**的库上量
+    （空库不触发检索，量出来是空转成本 —— 我第一次就踩了这个）
   - ⚠️ 2026-11-30 主人纠正了原设计：「**recall 的时间不在整体应答响应时间内**」。
     群聊里没人计 300ms 的账（真人回一句要几秒到几分钟），而且 recall 走 WSL+Python 是外部服务，
     慢起来只能接受。**所以 300ms 硬门槛废除，也不需要两段式架构。**
@@ -26,19 +32,28 @@
   - 验证：5 次耗时写进 `notes.md`，并据此设超时闸
   - Refs: REQ-6
 
-- [ ] **Task 0.2** [REQ-3] 确认 qqtest 里到底挂了哪些 memory MCP
+- [x] **Task 0.2** [REQ-3] 确认挂了哪些 memory MCP —— ✅ 完成
+  - **原本一个都没有**（qqtest 的 yml/json 里 `mcp` 零命中）
+  - 已装：`qqfixture`（自写夹具，验超时用）+ `amarantine`（真实 WSL，namespace `qq-505456846`）
+  - ⚠️ 只调 `memory_recall`（只读），没写任何记忆
   - 现状未知：`amarantine` 和 `memory` 都可能没挂
   - 做法：`agent.ctx.tools.schemas()` 或看 `mcpAllow` / 账号已加载列表
   - 若一个都没挂 → REQ-4（多 memory）无法真机验证，只能单测
   - Refs: REQ-3
 
-- [ ] **Task 0.3** [REQ-3] 确认 `AbortSignal.timeout` 对 stdio MCP 是否真的生效
+- [x] **Task 0.3** [REQ-3] `AbortSignal.timeout` 是否真能中断 —— ✅ **能**
+  - 测法：夹具加 `fixture_slow(10s)`，`timeoutMs=800`
+  - 结果：**墙钟 821ms** 就返回（工具本身要 10 秒）⇒ 真的掐断了
+  - ⚠️ 返回形态是 **`isError: true` 而不是抛异常** ⇒ 调用方必须显式检查（支撑 REQ-3 AC2）
   - README「待验证」第 3 条
   - 如果 signal 不生效，超时闸形同虚设（调用会一直挂着）
   - 做法：设一个极短的 timeout，看 `execute()` 是抛错、返回错误、还是照常完成
   - Refs: REQ-3
 
-- [ ] **Task 0.4** [REQ-3] 确认探针结论：`ctx.tools.execute()` **不写 Session 事件**
+- [x] **Task 0.4** [REQ-3] `execute()` 不写 Session 事件 —— ✅ 确认
+  - `additionalContexts = 0`，返回键只有 `["callId","result"]`
+  - 与 README（2026-11-23 的 `seq 0→0`）一致
+  - 说明：这是**间接**验证（看「要往历史追加的 user 消息」那个字段），实现时仍应在真机抓一次 session 日志复核
   - README 说「seq 0→0，事件列表为空」——这很重要，否则会污染上下文
   - 复核一次（代码可能变了）
   - Refs: REQ-3
