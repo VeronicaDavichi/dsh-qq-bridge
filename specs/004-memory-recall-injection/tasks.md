@@ -220,13 +220,21 @@
 
 ## Phase 5: 收口
 
-- [ ] **Task 5.1** [REQ-3] 把 Phase 0 的四个结论写进 `notes.md`
+- [x] **Task 5.1** [REQ-3] Phase 0 四个结论写进 `notes.md` —— ✅ 完成
+  - 真实延迟：裸 MCP P50 276ms / 经 DSH 稳态 241~269ms（首次 765ms）
+  - 超时闸由此定 **2000ms**（覆盖首次 + 抖动）
+  - `signal` 能真中断（10 秒的慢工具 821ms 就返回），且失败形态是 `isError` 不是异常
+  - qqtest 原本**一个 memory MCP 都没有**，已装 `qqfixture` + `amarantine`
+  - 另外记了两条：**返回体 4.5~24KB**（长度闸不能简单 slice）、**空库量延迟会偏乐观**
   - 特别是**真实延迟**与由此定的超时闸（这是本 Spec 的核心决策依据）
   - `signal` 是否真能中断 MCP
   - 挂了哪些 memory MCP
   - Refs: REQ-3
 
-- [ ] **Task 5.2** [REQ-3] 更新 008 的 README：`memory` 的产生点已落地
+- [x] **Task 5.2** [REQ-3] 回填 008：`memory` 的产生点已落地 —— ✅ 完成
+  - 008 的 REQ-3 当时写「等 004 落地时挂产生点」，现在挂上了：
+    `recallOnce` 失败时调 `reportFault(memory)`（`src/recall.js`），成功时**不** report
+  - 008 README 的「预留位」一节已更新为「已落地（memory）/ 仍预留（embedding）」
   - 008 的 REQ-3 说「等 004 落地时挂产生点」—— 这时要回去补一句
   - Refs: REQ-3
 

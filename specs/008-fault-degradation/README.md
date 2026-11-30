@@ -331,25 +331,33 @@ embedding 挂 →  只影响表情检索
 
 ## Notes（2026-11-30 补充）
 
-### `memory` / `embedding` 是**预留位**，不是遗漏
+### `memory` 已落地 / `embedding` 仍是预留位（2026-11-30 更新）
 
-`src/faults.js` 的 `KINDS` 里有 `memory` 和 `embedding`，但**没有任何地方 `report()` 它们**。
+`src/faults.js` 的 `KINDS` 里有 `memory` 和 `embedding`。这里如实记录当前的**两个不同状态**：
 
-这不是忘了做，是有依据的推迟：
+| kind | 状态 | 产生点 |
+|---|---|---|
+| `memory` | ✅ **已落地** | `src/recall.js` 的 `recallOnce()` —— 调记忆 MCP 失败时 `report('memory', ...)` |
+| `embedding` | ⛔ 仍预留 | 无（见下方理由） |
+
+#### `memory`：004 落地时挂上了（兑现本 Spec 的承诺）
+
+004（[Memory recall 主动注入](../004-memory-recall-injection/README.md)）实现后，
+`recallOnce()` 在三种失败上调它：`isError`（超时也是这个形态）、执行抛错、返回解析不了。
+
+**成功时不 report** —— 否则正常调用会把故障状态刷成「已恢复」，**掩盖真实故障**
+（003 发图那次踩过同类反向错误）。也不是 `recover`：recover 只在明确成功时由调用方做。
+
+#### `embedding`：为什么还是空的
 
 | 查证项 | 结论 |
 |---|---|
-| DSH 有没有 `memory` 服务 | ❌ 没有（`cordis_inspect` 查运行时服务清单：`no catalogued Service named "memory"`） |
-| DSH 有没有 `embedding` 服务 | ❌ 没有（同上；`llm` 服务只有 `stream()`，**没有 embed 方法**） |
+| DSH 有没有 `embedding` 服务 | ❌ 没有（`cordis_inspect` 查运行时服务清单；`llm` 服务只有 `stream()`，**没有 embed 方法**） |
 | 当前表情检索依赖向量吗 | ❌ 不依赖 —— 是本地 bigram+IDF 字符检索（见 [001 的 Task 5.1](../001-dsh-qq-bridge-plugin/tasks.md)） |
+| 当前记忆检索依赖向量吗 | ❌ 不依赖 —— `memory_recall` 是 MCP 工具，向量在**对方服务内部**，插件侧看不到 |
 
-**所以硬造一个「永远不会触发的故障产生点」是假交付** ——
-会让人以为监控覆盖了这两块，实际是空壳。
-
-**什么时候才做**：
-- `memory` → 等 [004 Memory recall 主动注入](../004-memory-recall-injection/README.md) 落地，
-  在「调 memory MCP 工具失败」的地方 `report('memory', ...)`
-- `embedding` → 等真的接入向量服务时（当前没有计划）
+**所以硬造一个「永远不会触发的产生点」是假交付** ——
+会让人以为监控覆盖了这块，实际是空壳。等真的在插件侧接入向量服务时再挂。
 
 **`emergency.notify` 里也刻意不放这两个选项**，理由同上：放了等于暗示用户「这两个能配」。
 

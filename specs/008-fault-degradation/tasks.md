@@ -64,6 +64,8 @@
   - 说明：DSH **没有** memory 服务、**没有** embedding 服务（附 `cordis_inspect` 查证结论）
   - 说明：当前表情检索是本地字符检索，不依赖向量
   - 说明：等 004 接入记忆时才挂产生点
+  - ⚠️ **2026-11-30 更新**：004 已落地，`memory` 的产生点挂上了（`src/recall.js` 的 `recallOnce`），
+    README 那节已从「两个都是预留位」改成「memory 已落地 / embedding 仍预留」
   - **目的**：防止以后有人把「kinds 里有 memory 却没产生点」当成 bug 去硬造
   - Refs: REQ-3
 

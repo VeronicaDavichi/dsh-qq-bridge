@@ -1,5 +1,5 @@
 ---
-status: planned
+status: complete
 created: 2026-11-23
 priority: high
 parent: '001'
@@ -12,7 +12,7 @@ tags:
 
 # 004 Memory recall 主动注入
 
-> **Status**: planned · **Priority**: high · **Created**: 2026-11-23
+> **Status**: complete（2026-11-30）· **Priority**: high · **Created**: 2026-11-23
 > **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
 > **相关**：[003 MCP 技能提示](../003-mcp-skill-hints/README.md)
 
