@@ -14,19 +14,34 @@
 
 ## Phase 0: 前提验证（先确认，别猜）
 
-- [ ] **Task 0.1** [REQ-1] 核实 `systemPrompt.section()` 的 order 该插在哪
+- [x] **Task 0.1** [REQ-1] 核实 order 与「能不能独立注册」—— 🔴 **挖出会推翻原设计的硬约束**
+  - order 表拿到了（asar 里读的）：工具从 `TOOL_BASH: 1000` 起，`MCP_SERVERS: 3100`
+  - **但真正的问题**：`assemble()` 里 `sections: completeSection === void 0 ? transformed.sections : [completeSection]`
+    —— 只要存在 complete section，**其它 section 全被丢掉且不报错**；
+    而 001 的人设正是 `complete: true`
+  - ⇒ 原计划「另注册 `qq-mcp-skills` section」**永远不会生效**，且无日志无报错
+  - **方案改为：拼进人设 section 的 text**（详见 notes.md 的三条出路评估）
+  - Test: 结论写进 `notes.md`，含 asar 里的实现原文
   - 对照 DSH 的 `SECTION_ORDERS` 常量，找「工具声明之前」的位置
   - 现状：001 的人设注入用 `complete: true` + `order: 1000`（人设是唯一 section），
     003 **不能**用 `complete`（会和 001 打架），必须共存
   - 验证：写一个最小探针，确认同 scope 下两个 section 能共存且顺序正确
   - Refs: REQ-1
 
-- [ ] **Task 0.2** [REQ-1] 核实 scoped section 与全局同名 section 的 shadow 行为
+- [x] **Task 0.2** [REQ-1] scoped 与全局同名 section 的 shadow —— ✅ 已确认（查官方服务描述）
+  - `section()` 描述原文：「A scoped section **shadows** a global section with the same name;
+    duplicates within one layer and non-finite orders throw」
+  - 我们的 `qq-persona` 是自定义名字，不存在撞名问题
+  - **但方案 A 下这条已不重要** —— 我们不新增 section
   - README Notes 里列为「待验证」第 3 条
   - 验证：注册全局 + scoped 同名 section，看 assemble 结果里剩哪个
   - Refs: REQ-1
 
-- [ ] **Task 0.3** [REQ-1] 确认 `text` 函数的调用频率与缓存策略
+- [x] **Task 0.3** [REQ-1] `text` 函数的调用频率 —— ✅ 已确认（读实现）
+  - 实现：`typeof section.text === "function" ? section.text(context) : section.text`，
+    **每次 `assemble()` 都会调**（每轮/每步）
+  - ⇒ **必须读内存缓存**，不能每次查 DB / 解析配置
+  - 缓存失效时机：`session_config` 保存、`mcpAllow`/`mcpDeny` 变化
   - README Notes 第 2 条：若每次 assemble 都调且读 DB，会有性能开销
   - 方案：内存缓存 + `session_config` 保存时失效
   - 验证：连续 assemble 两次，断言 DB 只读一次（用假 DB 计数）
@@ -71,7 +86,15 @@
   - **注意**：002 的字段计数断言要跟着更新（`config-describe` / `config-form`）
   - Refs: REQ-1
 
-- [ ] **Task 2.2** [REQ-1] 在 `agent/created` 里注册 section
+- [ ] **Task 2.2** [REQ-1] **把 skill 拼进人设 section 的 text 函数**（不是新注册 section）
+  - ⚠️ 原计划「注册 `qq-mcp-skills` section」被 Phase 0 推翻，原因见 `notes.md`
+  - 改 `src/persona.js`：`section()` 的 `text` 从**静态字符串**改成**函数**
+    `() => personaText + (guide ? "\n\n" + guide : "")`
+  - `guide` 从**内存缓存**读（不能每次查 DB，见 Task 0.3）
+  - `complete: true` **保持不变**（去掉会让人设失效）
+  - `installPersona` 增加依赖注入 `deps.getSkillGuide`
+  - Test: ① 没配 skill 时输出与今天**逐字节相同**（不破坏人设回归）
+    ② 配了 skill 时追加在末尾 ③ 缓存命中时 DB 只读一次
   - 位置：与 001 的人设注入**同一个钩子**（那里已经 `serial + awaited`，保证第一个 turn 前生效）
   - **不加 `complete`**（会顶掉人设）
   - `text` 是函数（每次 assemble 重算，但读内存缓存）
@@ -85,7 +108,10 @@
   - Test: deny / allow 非空 / allow 空 三种情况
   - Refs: REQ-2
 
-- [ ] **Task 2.4** [REQ-3] 缓存与失效
+- [ ] **Task 2.4** [REQ-3] 缓存与失效（**不做 section 生命周期管理了** —— 跟着人设走）
+  - 缓存 key = sessionId；值 = 渲染好的文本
+  - `session_config` 保存 / `mcpAllow`·`mcpDeny` 变化 ⇒ 失效
+  - Test: 连续两次 assemble 只读一次 DB；改配置后重新渲染
   - 缓存 key = sessionId；值 = 渲染好的文本
   - `session_config` 保存 / `mcpAllow`·`mcpDeny` 变化 ⇒ 失效
   - Test: 连续两次 assemble 只读一次 DB；改配置后重新渲染
@@ -122,7 +148,10 @@
 
 ## Phase 5: 收口
 
-- [ ] **Task 5.1** [REQ-1] 更新 README 的 P3 标注「已由 001 交付」
+- [ ] **Task 5.1** [REQ-1] 更新 README：P3 已交付 + **注入方案已改**
+  - P3（零工具）标「已由 001 交付」（`agent/created` 里的 `restrict`）
+  - **注入方案**从「独立 section」改成「拼进人设 section」，并说明为什么
+    （合并 Phase 0 的结论，否则以后又会有人想「加个 section 不就行了」）
   - 现在 README 的 P3 写的是待做，实际已完成 —— 会误导
   - 同时把「待验证」3 项给出结论（Phase 0 的结果）
   - Refs: REQ-1

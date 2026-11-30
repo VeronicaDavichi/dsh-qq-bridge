@@ -28,7 +28,7 @@ tags:
 
 | 方案 | 取舍 |
 |---|---|
-| **A. SnowLuma 用到不能再用**（已选） | 保留表情包/拍一拍；承认随时可能失效 |
+| **A. SnowLuma 用到不能再用**（已选） | 保留表情包；**拍一拍至今未实现**（见文末勘误）；承认随时可能失效 |
 | B. 现在做双 adapter | 两条路都通，但工作量翻倍 |
 | C. 尽快迁官方 | 官方维护更稳，但**丢失表情包和拍一拍** |
 
@@ -232,3 +232,24 @@ QQ 用户 → QQ WebSocket → dsh-qqbot → ctx.agents → dsh agent loop → L
 | 迁移后失去表情包 | 产品能力降级 | 显式告知；或考虑"图片冒充表情"（效果差） |
 | 主动消息权限拿不到 | 定时唤醒失效 | 改为"等下次被动机会"模式 |
 | 官方包升级破坏兼容 | 需要跟进 | 钉版本 + 启动自检 |
+
+---
+
+## 勘误（2026-11-30 核实）
+
+补 [requirements.md](./requirements.md) / [tasks.md](./tasks.md) 时顺手核对了本文档的能力声称，
+发现**以下几处与代码不符**。原文保留（当成历史决策记录），这里给出实际状态：
+
+| 原文声称 | 实际 | 证据 |
+|---|---|---|
+| SnowLuma 保留「拍一拍」能力 | ❌ **从未实现**。`transport` 只处理 `post_type === 'message'`，`poke` 分支不存在 | `src/transport/snowluma.js:186`；`src/session-config.js:44`、`src/wake.js:23` 都标「预留，判定尚未使用」；`docs/dev-guide.md` 把「拍一拍」列在**待办**里 |
+| 接口草案 `onEvent(handler)` | 实际是 `onMessage` + `onStatus` 两个 | `src/transport/snowluma.js` |
+| 接口草案 `sendText(target, text)` | 实际是 `sendText(scope, targetId, text, opts)` | 同上 |
+| 接口草案 `sendSticker(...)` | ❌ **不存在**。表情走 `sendImage(scope, targetId, url, opts)` 发 image 段 | 同上（001 Task 2.8 新增） |
+| 接口草案 `fetchHistory(...)` | 实际是 `getGroupHistory(groupId, {count, timeoutMs})` | 同上（012 Phase 2 新增） |
+| Plan 的 P0 三条全是 `- [ ]` | ✅ **实际已交付**：业务层只经 Transport 公开方法 | 全仓只有 `index.js:10` 一处 import `SnowLumaTransport` |
+| 风险表缓解写「尽快做 qqbot adapter」 | ⛔ 与本文档自己的决策「qqbot adapter 不做」冲突 | 以决策为准：**不做** |
+
+> **`poke` 这条要特别记**：如果以后有人看到「SnowLuma 支持拍一拍」就去写
+> `session-config` 的 poke 开关，会发现**判定里根本没用它** —— 那是「预留字段」不是「已实现」。
+> 真要做得先加事件类型（`notice` / `poke`），是新活，不是接线活。
