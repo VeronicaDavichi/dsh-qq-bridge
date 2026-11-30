@@ -1,6 +1,7 @@
 ---
-status: planned
+status: in-progress
 created: 2026-11-23
+started: 2026-11-30
 priority: high
 parent: '001'
 tags:
@@ -11,8 +12,13 @@ tags:
 
 # 008 故障降级与紧急联络
 
-> **Status**: planned · **Priority**: high · **Created**: 2026-11-23
+> **Status**: in-progress（2026-11-30 开工）· **Priority**: high · **Created**: 2026-11-23
 > **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
+
+> ⚠️ **2026-11-30 核实：本 Spec 的核心机制大部分已交付**
+> （故障分类 / 统一 report·recover / 健康面板 / 绕过 agent 私聊通知 / 同类节流 / 恢复通知）。
+> 真正剩下的是 `emergency.notify` 配置字段 + 测试补齐 + 真机验证，
+> 详见 [requirements.md](./requirements.md) 开头那张对照表与 [tasks.md](./tasks.md)。
 
 ## Overview
 
