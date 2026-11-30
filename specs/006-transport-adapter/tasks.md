@@ -37,7 +37,12 @@
 
 ## Phase 1: P0 收口（唯一真正剩下的活）
 
-- [ ] **Task 1.1** [REQ-1] 把 `fetch_custom_face_detail` 收进 transport
+- [x] **Task 1.1** [REQ-1] 收进 transport —— ✅ 完成
+  - 新增 `SnowLumaTransport.getCustomFaces(count)`，三条校验（status / data 是数组 / complete 语义）都在里面
+  - `sticker-adapter.fetchStickerList` 改成一行转发，不再碰 `_call`
+  - 🔴 **差点丢掉的校验**：第一版把「data 不是数组就抛错」简化成返回空数组 ⇒
+    `complete` 会是 true ⇒ 上层**把本地表情库全部删光**。已改回抛错，并有测试钉住
+  - 细节见 [notes.md](./notes.md)
   - `src/transport/snowluma.js` 新增公开方法 `fetchCustomFaces(count = 100)`：
     内部仍是 `this._call('fetch_custom_face_detail', { count: n })`，参数夹紧与现在一致（1..500）
   - `src/sticker-adapter.js` 的 `fetchStickerList(transport, count)` 改为 `await transport.fetchCustomFaces(n)`，
@@ -48,7 +53,9 @@
     真机点一次「同步表情」看到 `[sticker] <qq> 同步完成：新增 N / 更新 M / 移除 K，共 T 张`
   - Refs: REQ-1
 
-- [ ] **Task 1.2** [REQ-1] 新增静态边界检查 `test/transport-boundary.test.mjs`
+- [x] **Task 1.2** [REQ-1] 静态边界检查 —— ✅ 完成（**6 条**）
+  - 业务层不许出现 `._call(` / 裸 OneBot 动作名；transport 必须**有** `_call`（否则前两条假绿）
+  - 变异测试验证过：把 `_call` 加回去红 3 条；裸写动作名红 1 条；改掉 `getCustomFaces` 红 2 条
   - 读 `src/` 下所有 `.js`（**排除** `src/transport/`），正则 `/\btransport\._[a-zA-Z]/`，命中即失败并打印
     `文件:行号: 内容`
   - 同时断言 `src/transport/snowluma.js` **是**唯一出现 `fetch_custom_face_detail` 的文件
@@ -59,7 +66,11 @@
     **变异测试**：在 `sticker-adapter.js` 临时写回一行 `transport._call('x', {})` → 必须变红并指出该行；恢复后全绿
   - Refs: REQ-1
 
-- [ ] **Task 1.3** [REQ-1] 把「README 接口草案 vs 实际签名」的差异写进 `notes.md`
+- [x] **Task 1.3** [REQ-1] 差异写进 notes.md —— ✅ 完成
+  - 4 处签名差异：`onEvent`→`onMessage`+`onStatus`、`sendText` 多 `scope`、
+    `sendSticker` 不存在（走 `sendImage`）、`fetchHistory`→`getGroupHistory`
+  - 另记两条易误信：「保留拍一拍」从未实现；Plan P0 三条其实早已交付
+  - 附了完整公开方法清单
   - 四条差异，逐条给实际签名：
     ① `onEvent(handler)` → 实际 `onMessage(handler)` + 独立的 `onStatus(handler)`
     ② `sendText(target, text)` → 实际 `sendText(scope, targetId, text, { replyTo, summary })`
@@ -70,7 +81,9 @@
   - 验证：`notes.md` 里四条都在，且每条能对上代码行
   - Refs: REQ-1
 
-- [ ] **Task 1.4** [REQ-1] 真机回归：改完接口后行为不变
+- [x] **Task 1.4** [REQ-1] 真机回归 —— ✅ 完成
+  - `POST /sticker {op:sync}` → `ok=true added=0 updated=0 removed=0 total=218 complete=true`
+  - 总数 218 与改之前一致；`complete=true` 说明「拿全了，允许删本地多余记录」
   - 在 qqtest profile 发一条文字 → 群里正常收到
   - 触发一次表情发送（或点「同步表情」→「探测」）→ 表情正常发出 / 列表正常返回
   - 对比改前日志：`[transport] WS 已连接` 与发送相关行**没有新增报错**
@@ -78,6 +91,20 @@
   - Refs: REQ-1
 
 ## Phase 2: P2 capabilities（⏸ 触发式，不排期）
+
+> ⏸ **按设计推迟（2026-11-30）**：REQ-2（caps + 自动降级）是**触发式**的保险，
+> 不是现在就该做的东西。理由：
+>
+> - 当前只有 **一个** adapter（SnowLuma），caps 五个字段全是真的 —— 写出来也是死代码
+> - 单独做 Task 2.1（只定义 caps 不实现降级）**更糟**：字段没人读，却看起来像「能力处理已就绪」
+> - 所以 2.1~2.4 要么一起做，要么都不做
+>
+> **触发条件（满足任一就开工）**：
+> 1. 出现第二个 adapter（官方 API 或社区替代品），必须按能力分叉
+> 2. SnowLuma 连续 7 天以上连不上，逼着迁移
+> 3. 用户明确要求「先按能力置灰，免得配了不生效」
+>
+> 详见 [notes.md](./notes.md) 的「何时重新评估」。
 
 > **触发条件**：SnowLuma 出现失效迹象（协议变更 / 连不上 / 收不到消息）。
 > 不到那天不要开这一相 —— 所有 caps 分支都无法用真实 adapter 验，写了也是一堆没跑过的 `if`。
@@ -115,7 +142,10 @@
 
 ## Phase 3: REQ-3 的记录性任务
 
-- [ ] **Task 3.1** [REQ-3] 把「迁移 = 产品能力降级」钉进 notes
+- [x] **Task 3.1** [REQ-3] 把「迁移 = 产品能力降级」钉进 notes —— ✅ 完成
+  - 四条硬事实：① 官方无 sticker/poke ② 被动回复有配额 ③ 主动消息要权限 ④ 群历史拿不到
+  - 附「什么时候重新评估」三条触发条件（连续 7 天连不上 / hook 彻底被打死 / 官方补上 sticker）
+  - README 未改（它那句结论是对的，notes 只补细节）
   - 写清四点：① 官方 Bot API 无 sticker / poke ② 被动回复有条数配额 ③ 主动消息要权限
     ④ 群历史拿不到（隐藏层只能记 bot 收到的消息）
   - 附一句「什么时候重新评估」：SnowLuma 连续 N 天连不上且无社区替代品时

@@ -228,54 +228,39 @@ await t('llm 不可用 → 人类可读的错误', () => {
   assert.throws(() => makeDescriber({ llm: {} }), /不可用/);
 });
 
-console.log('\n=== fetchStickerList ===');
 
-/** 假 transport */
-const mockTransport = (res) => ({ _call: async () => res });
+console.log('\n=== fetchStickerList（006 Task 1.1 之后：只是转发）===');
 
-await t('正常返回 items', async () => {
-  const items = [{ emoji_id: '1', url: 'u1' }, { emoji_id: '2', url: 'u2' }];
-  const r = await fetchStickerList(mockTransport({ status: 'ok', retcode: 0, data: items }), 100);
-  assert.strictEqual(r.items.length, 2);
-});
+// ⚠️ 2026-11-30（006 Task 1.1）：这里原来 mock 的是 `_call`，测 status 校验 /
+//    data 是数组 / complete 语义 —— 那些逻辑已经**收进 transport.getCustomFaces**，
+//    所以行为测试搬到 `test/transport-custom-faces.test.mjs` 去了。
+//    这里只留「adapter 确实转发给公开方法、并把 count 原样传下去」。
 
-await t('**少于 count → complete=true**（可以删本地多余记录）', async () => {
-  const r = await fetchStickerList(mockTransport({ status: 'ok', retcode: 0, data: [{}] }), 100);
+await t('转发给 transport.getCustomFaces（不再碰 _call）', async () => {
+  const seen = [];
+  const tr = {
+    getCustomFaces: async (n) => {
+      seen.push(n);
+      return { items: [{ emoji_id: '1' }], complete: true, raw: {} };
+    },
+  };
+  const r = await fetchStickerList(tr, 100);
+  assert.strictEqual(seen.length, 1);
+  assert.strictEqual(seen[0], 100);
+  assert.strictEqual(r.items.length, 1);
   assert.strictEqual(r.complete, true);
 });
 
-await t('**拿满 count → complete=false**（不能认为其他已删）', async () => {
-  const data = Array.from({ length: 100 }, (_, i) => ({ emoji_id: String(i) }));
-  const r = await fetchStickerList(mockTransport({ status: 'ok', retcode: 0, data }), 100);
-  assert.strictEqual(r.complete, false);
+await t('**没有 _call 也能工作**（这就是本 Task 的目的）', async () => {
+  const tr = { getCustomFaces: async () => ({ items: [], complete: true, raw: {} }) };
+  assert.strictEqual(tr._call, undefined, '这个 mock 故意不带 _call');
+  const r = await fetchStickerList(tr);
+  assert.deepStrictEqual(r.items, []);
 });
 
-await t('**data 不是数组 → 抛错**（绝不拿空数组去清库）', async () => {
-  await assert.rejects(
-    () => fetchStickerList(mockTransport({ status: 'ok', retcode: 0, data: null })),
-    /不是数组/,
-  );
-});
-
-await t('status 不是 ok → 抛错带原文', async () => {
-  await assert.rejects(
-    () => fetchStickerList(mockTransport({ status: 'failed', retcode: 100, wording: 'token 不对' })),
-    /token 不对/,
-  );
-});
-
-await t('count 会被夹在 1..500', async () => {
-  const seen = [];
-  const tr = { _call: async (action, params) => { seen.push(params.count); return { status: 'ok', retcode: 0, data: [] }; } };
-  await fetchStickerList(tr, 9999);
-  await fetchStickerList(tr, -5);
-  assert.deepStrictEqual(seen, [500, 1]);
-});
-
-await t('返回里带 raw（排查用）', async () => {
-  const raw = { status: 'ok', retcode: 0, data: [] };
-  const r = await fetchStickerList(mockTransport(raw));
-  assert.strictEqual(r.raw, raw);
+await t('transport 报错时原样抛出（不吞）', async () => {
+  const tr = { getCustomFaces: async () => { throw new Error('拉表情列表失败：token 不对'); } };
+  await assert.rejects(() => fetchStickerList(tr), /token 不对/);
 });
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);

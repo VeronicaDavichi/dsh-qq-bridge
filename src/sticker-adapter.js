@@ -250,30 +250,15 @@ export function makeDescriber(opts) {
  * OneBot 动作 `fetch_custom_face_detail`（旧版 qq-bridge 用的就是这个），
  * 返回 `{ status:'ok', retcode:0, data:[{ emoji_id, resId, url, md5, desc }] }`。
  *
- * @param {object} transport  SnowLumaTransport（需要 `_call`）
+ * @param {object} transport  SnowLumaTransport（需要 `getCustomFaces`）
  * @param {number} [count=100]
  * @returns {Promise<{ items: Array, complete: boolean, raw: object }>}
  *   `complete` 表示「这次拿到的就是全部」—— 只有它为真时才允许删本地记录。
  */
 export async function fetchStickerList(transport, count = 100) {
-  const n = Math.min(500, Math.max(1, Number(count) || 100));
-  const res = await transport._call('fetch_custom_face_detail', { count: n });
-
-  if (!res || res.status !== 'ok' || (res.retcode !== 0 && res.retcode !== undefined)) {
-    throw new Error(
-      `拉表情列表失败：${res?.wording || res?.message || res?.retcode || '未知错误'}`,
-    );
-  }
-  const data = res.data;
-  if (!Array.isArray(data)) {
-    // ⚠️ 不能拿空数组去同步 —— 那会把本地库清空
-    throw new Error('拉表情列表失败：返回的 data 不是数组，已放弃同步（避免清空本地库）');
-  }
-
-  return {
-    items: data,
-    // 拿满了就说明可能还有更多，不能认为「其他的都已被删」
-    complete: data.length < n,
-    raw: res,
-  };
+  // 006 Task 1.1：走 transport 的**公开方法**，不再直接调 `_call`。
+  //
+  // 那三条校验（status / data 是数组 / complete 语义）已经收进 `getCustomFaces` ——
+  // 只有一份实现，换 adapter 时不会漏。
+  return await transport.getCustomFaces(count);
 }

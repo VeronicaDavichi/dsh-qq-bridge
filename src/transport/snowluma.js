@@ -417,6 +417,51 @@ export class SnowLumaTransport {
       return null;
     }
   }
+
+  /**
+   * 拉当前账号的**收藏表情**列表（006 Task 1.1）。
+   *
+   * ## 为什么要有这个方法（而不是让上层直接 `_call`）
+   *
+   * 006 REQ-1 要求「业务层只通过 Transport 的公开方法访问连接层」。
+   * 之前 `src/sticker-adapter.js` 直接调了 `transport._call('fetch_custom_face_detail')` ——
+   * 那是**绕过接口**，不只是「多写一行」的问题：
+   *   - 换 adapter（比如将来接官方 API）时这处会静默坏掉
+   *   - `_call` 是内部实现细节，它的超时/重试策略一改，表情同步就跟着变
+   *   - 单测只能靠 mock 私有方法
+   *
+   * ## 返回 `complete` 的语义（重要）
+   *
+   * 只有 `complete === true` 时才允许上层「删掉本地已不存在的表情记录」。
+   * 拿不全就当拿不全 —— 否则一次网络抖动会把整个本地表情库删光。
+   *
+   * @param {number} [count=100]
+   * @returns {Promise<{ items: Array, complete: boolean, raw: object }>}
+   */
+  async getCustomFaces(count = 100) {
+    // ⚠️ `|| 100` 让 `count=0` 落到 **100**（不是 1）—— 0 是 falsy。
+    // 这是老 adapter 的行为，保持不改为的是「改接口不改行为」。
+    const n = Math.min(500, Math.max(1, Number(count) || 100));
+    const res = await this._call('fetch_custom_face_detail', { count: n });
+
+    if (!res || res.status !== 'ok' || (res.retcode !== 0 && res.retcode !== undefined)) {
+      throw new Error(
+        `拉表情列表失败：${res?.wording || res?.message || res?.retcode || '未知错误'}`,
+      );
+    }
+
+    // ⚠️ **data 不是数组时必须抛错，不能返回空数组**。
+    // 因为 `complete: items.length < n` 在空数组时为 true ⇒ 上层会认为「拿全了」
+    // ⇒ 把本地表情记录**全部删掉**。一次格式异常就清库，这个代价不能接受。
+    // （原实现就是这么防的，收进接口时不能把这个校验丢掉 —— 我第一版就丢了。）
+    if (!Array.isArray(res.data)) {
+      throw new Error('拉表情列表失败：返回的 data 不是数组，已放弃同步（避免清空本地库）');
+    }
+
+    const items = res.data;
+    // 拿满了（>= 请求数）就说明可能还有更多，不能认为「其他的都已被删」
+    return { items, complete: items.length < n, raw: res };
+  }
 }
 
 /**
