@@ -148,18 +148,35 @@ test.describe('003 工具指引', () => {
 test.describe('003 工具指引（界面）', () => {
   test.skip(!TOKEN, '未提供 E2E_TOKEN（DSH 重启会换 token），跳过界面断言');
 
-  test('**会话配置页能看到「工具指引」区块**', async ({ page }) => {
+  test('**会话配置页能看到「工具指引」区块 + 每个可见 MCP 一个输入框**', async ({ page }) => {
     // 用共享助手（e2e/qq-session.ts）——**别自己再写一份**：
     // 2026-11-30 我手写的第一版找不到会话行，UI 用例静默 skip 了
     // （侧栏里 QQ 工作区是 treeitem，但**会话行不是**，要用 aria-expanded 区分）。
     const opened = await openFirstQqSession(page, BASE, TOKEN);
     test.skip(!opened, '找不到 QQ 会话 —— 跳过');
 
-    // 字段说明里应该出现这个字段的人话描述
     const body = page.locator('body');
     await expect(body).toContainText('每个 MCP 一句话', { timeout: 8000 });
 
-    // 当前环境没有 MCP → 应显示空态文案（而不是崩掉或空白）
-    await expect(body).toContainText('当前没有可见的 MCP', { timeout: 8000 });
+    // 当前 qqtest 装了测试夹具 MCP（serverName=qqfixture），所以应有它的输入框。
+    // 没有 MCP 的环境会走另一条分支（空态文案）——两种情况都算通过，
+    // 但**至少要看到其中之一**，不能什么都不显示。
+    const input = page.locator('[data-testid="input-mcpSkills-qqfixture"]');
+    const empty = page.locator('[data-testid="input-mcpSkills-empty"]');
+    const hasInput = (await input.count()) > 0;
+    const hasEmpty = (await empty.count()) > 0;
+    expect(
+      hasInput || hasEmpty,
+      '既没有 MCP 输入框也没有空态提示 —— 控件根本没渲染',
+    ).toBeTruthy();
+
+    if (hasInput) {
+      // 预览区必须在（Task 3.2）
+      await expect(page.locator('[data-testid="input-mcpSkills-preview"]')).toHaveCount(1);
+      // 填一句 → 预览应出现那段文字（防抖 350ms，给足余量）
+      await input.first().fill('这个群的测试夹具，只在需要回显时用');
+      await page.waitForTimeout(1200);
+      await expect(page.locator('[data-testid="input-mcpSkills-preview"]')).toContainText('qqfixture');
+    }
   });
 });

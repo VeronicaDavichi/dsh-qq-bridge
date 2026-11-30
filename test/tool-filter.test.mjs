@@ -139,5 +139,19 @@ t('isMcpToolOf 严格按前缀', () => {
   assert.strictEqual(isMcpToolOf('mcp__memory__x', ''), false);
 });
 
+
+t('**mcpServersOf 也接受纯工具名字符串**（003 踩过）', () => {
+  // 原来只认 `{name}` 对象。003 里把 config.tools.allow（字符串数组）传进来时，
+  // d?.name 是 undefined ⇒ 永远返回空 ⇒ 可见 MCP 永远为空 ⇒ 功能静默失效。
+  assert.deepStrictEqual(mcpServersOf(['mcp__a__x', 'mcp__b__y', 'mcp__a__z']), ['a', 'b']);
+  // 对象形状仍然工作
+  assert.deepStrictEqual(mcpServersOf([{ name: 'mcp__a__x' }, { name: 'plain' }]), ['a']);
+  // 混着也能认
+  assert.deepStrictEqual(mcpServersOf(['mcp__a__x', { name: 'mcp__b__y' }]), ['a', 'b']);
+  // 空/坏输入不崩
+  assert.deepStrictEqual(mcpServersOf([]), []);
+  assert.deepStrictEqual(mcpServersOf(null), []);
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);

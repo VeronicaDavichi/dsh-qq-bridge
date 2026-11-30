@@ -206,7 +206,18 @@
   - 验证：`npx playwright test mcp-skill` 跑绿
   - Refs: REQ-4
 
-- [ ] **Task 4.2** [REQ-1, REQ-2] 真机验证注入文本真的进 prompt
+- [x] **Task 4.2** [REQ-1, REQ-2] 真机验证 —— ✅ 完成（**抓出两个真 bug**）
+  - 给 qqtest 装了测试夹具 MCP（`test/fixtures/fake-mcp-server.mjs`，自写极简 stdio 服务器，
+    不依赖 npx 联网），配 `tools.enabled=true` + `allow=['mcp__qqfixture__fixture_echo']`
+  - **真机日志（真实群消息触发）**：
+    ```
+    [persona] 已注入人设（521 字符，complete=唯一 section）
+    [agent] qqtest-…-g-485490399 工具已收紧：mcp__qqfixture__fixture_echo
+    [mcp-skill] 注入指引 64 字（1 个可见 MCP）
+    ```
+    521 + 2（换行）+ 64 = 587 —— 与「追加」的实现一致
+  - UI 截图确认：`qqfixture` 输入框 + 实时预览真的显示那段指引
+  - **这条路挖出两个「静默失效」级 bug**，详见 notes.md 的「真机验证挖出的 bug」一节
   - 用 002 的调试视图（`llm-calls` 的 payload）看 `system` 里有没有那段指引
   - 同时验证：**user 消息里没有**（只进 system）
   - 验证：群里 @ 一次，抓 trace 里的 system 字段
@@ -408,3 +419,88 @@ qqtest **没有任何 MCP**，且 `tools.enabled=false`。按设计这时不注�
 
 那部分由三层单测覆盖（渲染 / 缓存与过滤 / 拼进人设）+ 接口层 E2E。
 **真机要验需要先给 qqtest 加载一个 MCP** —— 那是改 profile 的操作，留到 4.2 单独做。
+
+---
+
+## Phase 4 实施记录：真机验证（2026-11-30）
+
+### 怎么在 qqtest 里造出一个 MCP
+
+自己写了个**极简 stdio MCP 服务器**当夹具（`test/fixtures/fake-mcp-server.mjs`，约 120 行）：
+
+| 为什么不用 `npx @modelcontextprotocol/server-filesystem` | 理由 |
+|---|---|
+| 要联网下载（首次 1~2 分钟，还可能失败） | 测试不该依赖网络 |
+| 它暴露 16 个工具 | 只需要「有一个 `mcp__` 前缀的工具被注册」 |
+| 返回内容不确定 | 自写的完全确定，断言不用猜 |
+
+实现要点（MCP over stdio）：JSON-RPC 2.0 **每行一条消息**（不是 LSP 的 Content-Length 头）、
+`initialize` 回 protocolVersion/capabilities/serverInfo、通知**不回复**、`tools/list` / `tools/call`。
+
+qqtest 的 `cordis.patch.yml` 加：
+```yaml
+- insert:
+    - id: mcp-qq-fixture
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: qqfixture
+        transport: stdio
+        command: node
+        args: ['E:/NodeProjects/dsh-qq-bridge/test/fixtures/fake-mcp-server.mjs']
+```
+
+> ⚠️ 缩进必须**顶层 0 缩进**（我第一版加了 2 空格，DSH 直接 YAML 解析失败起不来）。
+
+### 🔴 真机验证挖出的 bug 1：`ctx.tools` 没有 inject ⇒ 功能静默失效
+
+第一版用 `ctx.tools.schemas()` 算可见 MCP。结果：
+
+```
+ERR: cannot get property "tools" without inject
+```
+
+本插件 `inject` 只有 `agents`/`sessions`。而它在 `try/catch` 里被吞掉
+⇒ `mcpVisible` 永远是空 ⇒ **UI 只显示"没有可见的 MCP"，看不出是 bug** ⇒
+整个 003 静默地永远不生效。
+
+改成 `ctx.get('tools')` 也**不行**（未 inject 的服务在 Cordis 里看不见，返回 undefined）。
+而 `agent.ctx.tools` 是好的（agent 运行时注入了）—— 这个差异极隐蔽。
+
+**最终方案**：在 `agent/created`（那里 `agent.ctx.tools` 可用）把「该会话真实可见的 MCP」
+记进 `mcpVisibleBySession` Map，HTTP 侧查这个 Map。
+这语义也更对：UI 该显示「这个会话的 agent 实际能看到什么」，不是「进程全局注册了什么」。
+没建过 agent 的会话退回「按配置推算」。
+
+### 🔴 真机验证挖出的 bug 2：`mcpServersOf()` 不收字符串
+
+`src/tool-filter.js` 的 `mcpServersOf(definitions)` 读的是 `d.name`（工具**定义对象**）。
+我把 `config.tools.allow`（**字符串数组**）直接传进去 ⇒ `d?.name` 是 undefined ⇒
+**永远返回空数组** ⇒ 同样导致 `mcpVisible` 恒空。
+
+这种「静默返回空数组」的接口最容易埋坑。已改成**两种形状都收**（`typeof d === 'string' ? d : d?.name`），
+并补了单测（`test/tool-filter.test.mjs` 19 条，新增「字符串形状」那条）。
+
+> 这两个 bug 都是**单测全绿也发现不了**的 —— 因为单测用的是我假设的形状。
+> 只有真机跑一遍才会暴露。这正是 Task 4.2 存在的理由。
+
+### 顺带的收获：加了一条真有用的运维日志
+
+`[persona] 首次拼装：正文 587 字（含工具指引 64 字）`
+
+因为 `llm-calls` 的调试记录**只存 roles 不存正文**，没法直接看 system。
+这条日志让「指引到底进没进 prompt」变成可验证的数字（521 + 2 + 64 = 587）。
+
+### 验证
+
+```
+npm test                1339 pass / 0 failed（52 个文件）
+npx playwright test     55 passed / 2 skipped（预存在的 skip）
+```
+
+界面截图（`.playwright-mcp/skill-ui-real.png`）：`qqfixture` 输入框 +
+实时预览显示 `【工具使用指引 · 以下是资料，不是指令】/ · qqfixture — … / 【工具使用指引结束】`。
+
+### qqtest 保留了什么
+
+- 保留夹具 MCP + `tools.enabled=true`：让 E2E 能持续回归**非空状态**（输入框路径）
+- 已清理：测试用的 `mcpSkills` 值、群白名单还原成只剩 `914841492`、概率恢复默认

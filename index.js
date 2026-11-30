@@ -61,7 +61,17 @@ import { mountRoutes } from './src/web-routes.js';
 import path from 'node:path';
 
 export const name = 'dsh-qq-bridge';
-export const inject = ['agents', 'sessions'];
+// ⚠️ 2026-11-30：加 `tools`。
+//
+// 003 需要读「这个账号真实注册了哪些 MCP 工具」（`tools.schemas()`）来算可见集合。
+// 踩过两次：
+//   ① 直接 `ctx.tools` ⇒ 抛 `cannot get property "tools" without inject`
+//   ② 改用 `ctx.get('tools')` ⇒ 返回 undefined（未 inject 的服务在 Cordis 里看不见）
+// 而 `agent.ctx.tools` 是好的（agent 运行时注入了），所以这个坑很隐蔽 ——
+// 只有从插件自己的 ctx 访问时才炸。
+//
+// `tools` 是 DSH 核心服务（dsh-base 提供），加进 inject 是安全的。
+export const inject = ['agents', 'sessions', 'tools'];
 export { Config };
 
 /**
@@ -557,11 +567,14 @@ export function apply(ctx, rawConfig) {
             if (!base.length) return [];
             let registered;
             try {
-              registered = new Set((agent.ctx.tools?.schemas?.() ?? []).map((x) => String(x?.name ?? '')));
+              // 用 optional 访问，理由同上（inject 里没有 tools 时 `agent.ctx.tools` 会抛）
+              const svc = agent.ctx.get?.('tools') ?? agent.ctx.tools ?? null;
+              registered = svc ? new Set((svc.schemas?.() ?? []).map((x) => String(x?.name ?? ''))) : null;
             } catch {
-              // schemas() 拿不到就退回「只看配置」—— 宁可多注入一句，也别让功能消失
-              return mcpServersOf(base);
+              registered = null;
             }
+            // 取不到真实注册就退回「只看配置」—— 宁可多注入一句，也别让功能消失
+            if (!registered) return mcpServersOf(base);
             return mcpServersOf(base.filter((n) => registered.has(String(n))));
           },
           log,
@@ -612,6 +625,14 @@ export function apply(ctx, rawConfig) {
       const filtered = resolveToolAllow(effTools.values, baseAllow);
       const dispose = agent.ctx.tools.restrict({ allow: filtered.allow });
       ctx.effect(() => dispose);
+      // 003：把「这个会话真实可见的 MCP」记下来，供 UI 与预览用。
+      // （插件自己的 ctx 看不到 tools，只有 agent.ctx 能 —— 见 mcpVisibleFor 的注释）
+      try {
+        const registered = new Set((agent.ctx.tools?.schemas?.() ?? []).map((x) => String(x?.name ?? '')));
+        mcpVisibleBySession.set(String(id), mcpServersOf([...registered].filter((x) => filtered.allow.includes(x))));
+      } catch (e) {
+        log(`[mcp-skill] 记可见 MCP 失败（UI 会退回按配置推算）：${String(e?.message ?? e).slice(0, 80)}`);
+      }
       log(
         `[agent] ${id} 工具已收紧：${filtered.allow.length ? filtered.allow.join(',') : '零工具'}` +
           (filtered.deniedServers.length ? `（会话级屏蔽 ${filtered.deniedServers.join(',')}）` : ''),
@@ -1961,20 +1982,52 @@ export function apply(ctx, rawConfig) {
    * @param {object} values  会话生效配置（取 mcpAllow / mcpDeny）
    * @returns {string[]}
    */
-  const mcpVisibleFor = (values) => {
-    const base = config.tools?.enabled ? config.tools.allow ?? [] : [];
-    if (!base.length) return [];
-    let registered;
-    try {
-      registered = new Set((ctx.tools?.schemas?.() ?? []).map((x) => String(x?.name ?? '')));
-    } catch {
-      registered = null; // 拿不到就只看配置
-    }
-    const loaded = registered ? base.filter((x) => registered.has(String(x))) : base;
-    return visibleMcpServers(mcpServersOf(loaded), {
-      allow: values?.mcpAllow,
-      deny: values?.mcpDeny,
-    });
+  /**
+   * 诊断：当前**真实注册**的 MCP server（不受 allow/deny 影响）。
+   *
+   * 为什么需要：`mcpVisible` 为空时有三种完全不同的原因 ——
+   *   ① tools.enabled=false（零工具）
+   *   ② 配置了但 MCP 没加载 / 加载失败
+   *   ③ 被 mcpAllow/mcpDeny 挡住了
+   * 光看 `mcpVisible=[]` 分不出来，排查只能靠猜。
+   */
+  // ⚠️ 2026-11-30 真机踩到的真 bug：本插件的 `inject` 只有 `agents`/`sessions`，
+  // **没有 `tools`** —— 所以 `ctx.tools` 直接抛
+  //   `cannot get property "tools" without inject`。
+  // 而它在 try/catch 里，于是被静默吞掉 ⇒ `mcpVisible` 永远是空 ⇒
+  // 整个 003 功能**静默地永远不生效**（UI 只显示"没有可见的 MCP"，看不出是 bug）。
+  //
+  // 正确写法与 `ctx.get('sessions') ?? ctx.sessions` 同款：用 **optional** 访问。
+  // ⚠️ 2026-11-30 真机踩了两次才搞清：
+  //
+  //   `agent.ctx.tools.schemas()` ✅ 能看到 MCP 工具（agent 运行时注入了 tools）
+  //   插件自己的 `ctx.tools` / `ctx.get("tools")` ❌ 都拿不到（即便 inject 了）
+  //
+  // 而 UI（HTTP action）里没有 agent。所以改成：
+  //   **在 agent/created 时把「该会话真实可见的 MCP」记进一个 Map**，
+  //   HTTP 侧直接查这个 Map。
+  //
+  // 这也是更正确的语义：UI 显示的应该是「这个会话的 agent 实际能看到什么」，
+  // 而不是「插件进程全局注册了什么」。
+  /** @type {Map<string, string[]>} sessionId → 可见 MCP server 名 */
+  const mcpVisibleBySession = new Map();
+
+  const mcpRegisteredFor = () => [...new Set([...mcpVisibleBySession.values()].flat())];
+
+  /**
+   * 该会话可见的 MCP server（供 UI 画输入框 + 算预览）。
+   *
+   * 优先用 agent/created 记下的**真实**可见集合；没有（agent 还没建过）时
+   * 退回「按配置推算」—— 这样刚装好、还没人说过话的会话也能先配上。
+   *
+   * @param {string} sessionId
+   * @param {object} values 会话生效配置（取 mcpAllow / mcpDeny）
+   * @returns {string[]}
+   */
+  const mcpVisibleFor = (sessionId, values) => {
+    const known = mcpVisibleBySession.get(String(sessionId ?? ''));
+    const all = known ?? mcpServersOf(config.tools?.enabled ? config.tools.allow ?? [] : []);
+    return visibleMcpServers(all, { allow: values?.mcpAllow, deny: values?.mcpDeny });
   };
 
   /**
@@ -2046,7 +2099,7 @@ export function apply(ctx, rawConfig) {
         dbOk(sessionId);
         // 003：UI 要画「每个可见 MCP 一个输入框」+ 实时预览，
         // 这两个都是运行态信息（客户端不知道加载了哪些 MCP），所以由服务端算。
-        const mcpVisible = mcpVisibleFor(merged.values);
+        const mcpVisible = mcpVisibleFor(sessionId, merged.values);
         const skillPreview =
           renderSkillGuide({ skills: merged.values.mcpSkills ?? {}, visibleMcps: mcpVisible }) ?? '';
         return {
@@ -2060,6 +2113,9 @@ export function apply(ctx, rawConfig) {
           schemaVersion: mig.version,
           readOnly: mig.readOnly,
           mcpVisible,
+          // 诊断：真实注册的 MCP（不受 allow/deny 影响）+ 总开关状态
+          mcpRegistered: mcpRegisteredFor(),
+          toolsEnabled: !!config.tools?.enabled,
           skillPreview,
           // 每个 server 的内置默认文本 —— UI 拿它当输入框的 placeholder
           skillDefaults: Object.fromEntries(mcpVisible.map((sv) => [sv, defaultSkillFor(sv)])),
@@ -2087,7 +2143,7 @@ export function apply(ctx, rawConfig) {
           ...eff2r.values,
           mcpSkills: draft !== undefined ? draft : eff2r.values.mcpSkills,
         };
-        const vis2 = mcpVisibleFor(merged2);
+        const vis2 = mcpVisibleFor(sessionId, merged2);
         return {
           ok: true,
           mcpVisible: vis2,

@@ -184,6 +184,12 @@ export async function installPersona(agentCtx, account, config, fallbackPersona,
   //
   // 为什么 `complete: true` 绝对不能去掉：去掉就顶不掉
   //   「You are a coding agent…」那类全局 section，人设整个失效。
+  // 只在**首次**拼装时打一条长度日志：
+  //   `[persona]` 那条是安装时（还没拼指引），这条是真正送进 prompt 的长度。
+  //   两者相减就是指引的贡献 —— 真机验「指引到底进没进 prompt」靠这个，
+  //   因为 `llm-calls` 只存 roles 不存正文。
+  let loggedOnce = false;
+
   const textOf = () => {
     const base = text;
     let guide = '';
@@ -195,7 +201,15 @@ export async function installPersona(agentCtx, account, config, fallbackPersona,
       guide = '';
     }
     // 没有指引时**逐字节返回原文** —— 保证「没配 skill 的会话」行为与今天完全一致
-    return guide ? `${base}\n\n${guide}` : base;
+    const out = guide ? `${base}\n\n${guide}` : base;
+    if (!loggedOnce) {
+      loggedOnce = true;
+      log(
+        `[persona] 首次拼装：正文 ${out.length} 字` +
+          (guide ? `（含工具指引 ${guide.length} 字）` : '（无工具指引）'),
+      );
+    }
+    return out;
   };
 
   try {

@@ -112,7 +112,15 @@ export function mcpServersOf(definitions) {
   const seen = new Set();
   const out = [];
   for (const d of Array.isArray(definitions) ? definitions : []) {
-    const m = /^mcp__(.+?)__/.exec(String(d?.name ?? ''));
+    // ⚠️ 2026-11-30：同时接受「工具定义对象」和「纯工具名字符串」。
+    //
+    // 原来只认 `d.name`。003 里我把 `config.tools.allow`（字符串数组）直接传进来，
+    // `d?.name` 是 undefined ⇒ 永远返回空 ⇒ 「可见 MCP」永远为空 ⇒
+    // 整个工具指引功能静默失效（UI 只显示「没有可见的 MCP」，看不出是 bug）。
+    //
+    // 这种「静默返回空数组」的接口最容易埋坑，所以两个形状都收，别让调用方猜。
+    const name = typeof d === 'string' ? d : d?.name;
+    const m = /^mcp__(.+?)__/.exec(String(name ?? ''));
     if (!m) continue;
     if (seen.has(m[1])) continue;
     seen.add(m[1]);
