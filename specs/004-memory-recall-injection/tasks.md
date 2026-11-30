@@ -120,14 +120,22 @@
 
 ## Phase 2: 时机与调用
 
-- [ ] **Task 2.0** [REQ-1] `SESSION_FIELDS` 加三个开关
+- [x] **Task 2.0** [REQ-1] `SESSION_FIELDS` 加三个开关 —— ✅ 完成
+  - 新分组「记忆」三个 boolean：`recallOnPrivate` / `recallOnAddress` / `recallOnInitiative`
+  - 默认 `true / true / false`；`SCHEMA_VERSION` 1 → **2**
+  - ⚠️ 顺手踩到：新 group 必须**同时加进 `FIELD_GROUPS`**，否则 `formFields` 漏字段（被测试抓到）
   - `recallOnPrivate` / `recallOnAddress` / `recallOnInitiative`（boolean，进「记忆」组）
   - 默认依次 `true / true / false`（别人问我 → 查；我自己找话 → 不查）
   - 说明文字要写清每组**具体覆盖哪几个唤醒原因**（用户看不到 `atMention` 这种内部名）
   - 验证：`/session-config` 的 `values` 里出现三个字段，默认值正确
   - Refs: REQ-1
 
-- [ ] **Task 2.1** [REQ-1] 判据函数 `shouldRecall({reason, scope, lastRecallAt, now})`
+- [x] **Task 2.1** [REQ-1] `shouldRecall()` —— ✅ 完成（`src/recall.js`，纯函数）
+  - `REASON_SWITCH` 表把 7 个真实原因映射到三个开关
+  - **未知原因默认不查**，并日志点名（防将来加唤醒原因后悄悄烧 MCP 调用）
+  - **「三个都关了」要单独报一句** —— 顺序上必须排在「单个开关=false」之前，
+    否则全关时只会看到 `开关 recallOnPrivate=false`，看不出是全关了（第一版就是这个顺序，测试抓到）
+  - 60s 节流可配
   - 按三个开关分组判：`private` / (`atMention`|`nameMention`|`speaker`) / (`question`|`anyMessage`|`probability`)
   - 关键词 / 概率 / 拍一拍 / 主动开话题 → false
   - 60s 节流 → false（并返回原因，供日志用）
@@ -135,7 +143,11 @@
   - Test: 7 种唤醒原因 × 节流，逐条断言
   - Refs: REQ-1
 
-- [ ] **Task 2.2** [REQ-3] `recallOnce({ctx, agent, toolName, query, timeoutMs})`
+- [x] **Task 2.2** [REQ-3] `recallOnce()` —— ✅ 完成
+  - **永不抛错**：任何失败返回 `ok:false` + `error`，把主链路保住（fail-open）
+  - **显式判 `isError`**（超时的返回形态），不检查就会把错误文本当记忆
+  - 失败时 `reportFault('memory')` —— **008 REQ-3 承诺的产生点**，成功时不 report（别把正常当故障）
+  - `timeoutMs` 默认 **2000**（实测稳态 260ms / 首次 765ms，见 notes.md）
   - 调 `ctx.tools.execute()`，**显式检查 `isError`**（错误是结果不是异常）
   - 任何失败返回 `null` + 记日志，**绝不抛**
   - `UNKNOWN_TOOL` 静默跳过（说明没挂这个 MCP）
@@ -143,7 +155,11 @@
   - Test: 正常 / isError / 超时 / 抛异常 / TOOL 不存在 五种
   - Refs: REQ-3
 
-- [ ] **Task 2.3** [REQ-4] 多 memory 兜底调用
+- [x] **Task 2.3** [REQ-4] `recallAll()` 多库兜底 —— ✅ 完成
+  - 逐个查，**一个失败不影响其它**；全失败则 `block=null`（不注入空标题）
+  - 单库时不标来源（省字符），多库时才带 `[server]`
+  - 为什么串行不并发：一个群挂两个库是少数，串行总耗时（~500ms）仍在预算内，
+    而串行让日志顺序稳定、失败定位更容易
   - 按 `mcpAllow` 顺序逐个调，任一个失败不影响其它
   - 全部失败 → 不注入
   - Refs: REQ-4
@@ -268,3 +284,48 @@ hasEntity('哈哈哈哈')  →  true    ← 错
 ### 测试总数
 
 `npm test` **1380 pass / 0 failed**（53 个文件，+41）。
+
+
+---
+
+## Phase 2 实施记录（2026-11-30）
+
+### 交付
+
+| 文件 | 改动 |
+|---|---|
+| `src/session-config.js` | 「记忆」组三个 boolean + `FIELD_GROUPS` + `SCHEMA_VERSION` 1→2 |
+| `src/recall.js` | 新增：`shouldRecall`（纯）+ `recallOnce`（I/O）+ `recallAll`（多库） |
+| `test/recall.test.mjs` | 新增 **28** 条 |
+
+### 三个设计决定
+
+**① 未知唤醒原因默认「不查」**
+
+将来 `evaluateWake` 加一种原因，如果默认查，它会**悄悄开始烧 MCP 调用**而没人发现。
+所以表里没有的原因一律不查，并日志点名。有测试钉住。
+
+**② 「三个都关了」要单独报**
+
+排查时如果只看到 `开关 recallOnPrivate=false`，会以为是单个开关的问题。
+所以「全关」这个更具体的判据要**排在单个开关之前** —— 第一版顺序反了，被测试抓到。
+
+**③ 失败要 `reportFault('memory')`，成功不 report**
+
+这是 008 REQ-3 承诺过的产生点（当时写「等 004 落地时挂」）。
+但成功时绝不能 report —— 否则正常调用会把故障状态刷成「已恢复」，掩盖真实故障
+（003 发图那次就踩过类似的反向错误）。
+
+### 三重变异测试
+
+| 变异 | 红了几条 |
+|---|---|
+| 未知原因默认「查」 | 2（「默认就必须沉默」） |
+| 不检查 `isError` | 1（「不当记忆」） |
+| `execute` 抛错往外抛 | **4**（fail-open 破、report 没被调、多库兜底失效、全失败不返回 null） |
+
+恢复后 28 条全绿。
+
+### 测试总数
+
+`npm test` **1408 pass / 0 failed**（54 个文件）。

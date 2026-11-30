@@ -13,7 +13,8 @@
 // 会把账号级的其它字段也一起盖成默认值。
 
 /** 当前 schema 版本。字段增删语义变化时 +1，并在 migrate 里补分支。 */
-export const SCHEMA_VERSION = 1;
+// v2：004 加了三个 recall 开关（recallOnPrivate / recallOnAddress / recallOnInitiative）
+export const SCHEMA_VERSION = 2;
 
 /**
  * 字段定义。
@@ -157,6 +158,28 @@ export const SESSION_FIELDS = {
     values: ['off', 'info', 'debug', 'trace'],
   }),
 
+  // ── 记忆（004 新增，见 specs/004-memory-recall-injection）──
+  //
+  // 为什么按「谁发起这段对话」分三组、不给 7 个唤醒原因各一个开关：
+  // 后者会变成一排没人看得懂的复选框。三组一眼就懂：
+  //   「别人问我 → 查」「我自己找话 → 查不查」
+  //
+  // 默认 true/true/false 的理由：前三类记忆最可能派上用场；
+  // 后三类是我自己找话说，翻旧账反而容易突兀。
+  recallOnPrivate: F('记忆', 'boolean', true, '私聊时查不查长期记忆'),
+  recallOnAddress: F(
+    '记忆',
+    'boolean',
+    true,
+    '被 @ / 被叫名字 / 指定成员发言时查不查长期记忆',
+  ),
+  recallOnInitiative: F(
+    '记忆',
+    'boolean',
+    false,
+    '我自己主动插话（提问 / 任意消息 / 概率）时查不查长期记忆',
+  ),
+
   // ── 回顾（012 新增，见 specs/012-group-vibe-recap）──
   //
   // 机器人睡了一觉刚醒时，先花一次极便宜的小调用把「气氛 + 话题」总结出来，
@@ -191,7 +214,7 @@ export const SESSION_FIELDS = {
 };
 
 /** UI 分组顺序（保持与 design.md 的 Section 一致） */
-export const FIELD_GROUPS = ['触发', '关键词', '概率', '成员', '节奏', '潜水', '响应', '工具', '上下文', '调试', '回顾'];
+export const FIELD_GROUPS = ['触发', '关键词', '概率', '成员', '节奏', '潜水', '响应', '工具', '记忆', '上下文', '调试', '回顾'];
 
 /** 默认值（扁平） */
 export const DEFAULTS = Object.freeze(
