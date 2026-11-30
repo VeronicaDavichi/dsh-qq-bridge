@@ -127,10 +127,14 @@
   - Test: `test/quick.test.mjs` **33 passed**
   - Refs: REQ-9
 
-- [ ] **Task 2.8**: 表情的「发图」部分（P1，等 005）
-  - 现在 `stickerCategoriesFor` 返回空数组，快问快答只会判 复读/回复
-  - 等 005 的表情库落地后，注入 `listStickers(qq)` 即可，**不用改快问快答的代码**
-  - Test: 库里有图 → 分类出现在选项里 → 选中后真的发出那张图
+- [x] **Task 2.8**: 表情的「发图」部分 —— ✅ 完成（2026-11-27，真机验证过）
+  - `stickerCategoriesFor` 注入 `listStickers` 已通；分类会出现在快问快答选项里
+  - `transport.sendImage()`（OneBot v11 image 段，只接受 http(s)）
+  - `pickStickerForCategory()` / `shouldSendSticker()`（纯函数，可单测）
+  - 新增 `sticker.cooldownMs`（默认 60s）—— 原来没有这个字段，冷却无处落地
+  - **真机证据**：日志 `[sticker] 已发（场景1…）` + 下一条入站是对方收到的 `[图片]`
+  - 顺手补了演练缺口：`dryRun` 原来只挡文本，`sendImage` 完全没保护
+  - Test: `test/sticker-send.test.mjs`(22) · `test/transport-image.test.mjs`(11)
   - Refs: REQ-9, REQ-5
 
 ## Phase 3: 压缩与故障（P1，压缩已完成）
@@ -201,26 +205,44 @@
 
 ## Phase 5: 表情系统（P1，未开始）
 
-- [ ] **Task 5.1**: SQLite schema + sqlite-vec
-  - `sticker` / `sticker_vec` 表；`node:sqlite` 需 `{allowExtension:true}`
-  - Test: `vec0.dll` 加载成功，KNN 查询返回距离
+- [x] **Task 5.1**: ~~SQLite schema + sqlite-vec~~ → **改为纯 JS 字符检索**（2026-11-27 决策）
+  - **实测过 sqlite-vec 能跑**：`vec0.dll` 加载成功、`vec_version v0.1.9`、
+    KNN 218 条 0.402ms。所以不是「做不了」，是**不该做**。
+  - **不做的理由**：① 数据量到不了（QQ 表情上限约 3000，纯 JS 暴力余弦 5000 张才 3.15ms）
+    ② 多背一个原生 DLL + 每平台打包；③ 更关键 —— **DSH 的 `llm` 服务没有 embedding 方法**
+    （查过运行时服务清单），就算有向量库也算不出 query 向量。
+  - 实现改成 `src/sticker-retrieve.js`：bigram + IDF 余弦，建索引 8ms（有缓存）/检索 1ms
+  - `sticker` 表沿用既有结构（已有 `account` 字段 + 索引，多账号天然隔离）
+  - Test: `test/sticker-retrieve.test.mjs`(29) —— 含 IDF 生效、零分丢弃、缓存失效
   - Refs: REQ-5
 
-- [ ] **Task 5.2**: 表情同步与场景标注
-  - `fetch_custom_face_detail` → 入库；有备注走文本，空备注走视觉子代理
-  - 标签用**本地词典规则**从备注推断，不调 LLM
-  - Test: 16 张表情全部有 note；标签推断结果与 `docs/sticker-scene-labels.md` 一致
+- [x] **Task 5.2**: 表情同步与场景标注 —— ✅ 完成（2026-11-27）
+  - sync 走 `fetch_custom_face_detail` 入库；505456846 实测 218 张
+  - **视觉标注改成「场景 + 情绪」两行**（`DESCRIBE_PROMPT` + `parseDescribeOutput`）
+    —— 主人标了 105 张后证明「同一句场景描述会落到不同分类」，只能让看图的模型直接判
+  - 「麻」占比从旧 prompt 的 75% 降到 30%（主人的判断是 27%）
+  - 标签仍用本地词典兜底（模型没给分类时才跑 `retagStickers`）
+  - 新增 `src/redesc-job.js`：补标注**后台化**（原来同步跑 218 张 = 315 秒，HTTP 必断）
+  - 人工标注保护：`note_source=manual` 的永不被重标覆盖
+  - Test: `test/sticker-parse.test.mjs`(17) · `test/redesc-job.test.mjs`(16)
   - Refs: REQ-5
 
-- [ ] **Task 5.3**: 发送判定与检索
-  - `rate × 自适应 − 冷却` 决定发不发；要发则用最近 3~5 条消息 embedding 检索 top-1
-  - 相似度 < `minConfidence` 则不发
-  - Test: 强制 `rate=1, cooldown=0` 时每轮都发；`minConfidence=1.0` 时永不发
+- [x] **Task 5.3**: 发送判定与检索 —— ✅ 完成（2026-11-27，**实现方式和原计划不同**）
+  - 发送判定：`shouldSendSticker()` —— 开关 → rate 掷骰子 → 冷却，三层任一不过就不发
+  - 检索：**不用 embedding**（DSH 没有），改成「群聊最近 5 条 → bigram+IDF → top 8 场景」
+  - 关键设计：**粗筛结果塞进同一次快问快答**（maxTokens 仍很小），不新增调用、不增延迟
+  - 实测延迟 281~485ms；真机日志 `[quick] sticker (候选 1/8)` → `[sticker] 已发`
+  - 没有 `minConfidence` 阈值：零分（完全无词重叠）直接丢弃，「要不要发」由模型输出 0 否决
+  - Test: `test/sticker-retrieve.test.mjs`(29) 含「rate=1 必发 / 冷却挡住 / 零分不命中」
   - Refs: REQ-5
 
-- [ ] **Task 5.4**: 硬约束回归
-  - `grep` 投递全文，断言不出现表情数据；user 消息里表情标记 ≤ 60 字符
-  - Test: 新增 `test/sticker-prompt.test.mjs`
+- [x] **Task 5.4**: 硬约束回归 —— ✅ 完成（2026-11-30）
+  - `test/sticker-prompt.test.mjs` **9 条**，钉住 REQ-5 的 AC4 / AC5：
+    AC4 常驻提示词里不出现表情数据；AC5 进 user 消息的候选描述 ≤ 60 字符
+  - 关键边界也钉了：**「快问快答那次独立调用」≠「常驻提示词」** ——
+    前者带 8 条候选是故意的，后者绝不能有。这个区别很容易被后来的人搞混。
+  - 用**变异测试**证明测试有效：注入「不截断 + 硬塞 200 条」两处违规后，
+    精确红 3 条（200 条候选 / 3213 字超预算 / 300 字超 60），恢复后全绿
   - Refs: REQ-5
 
 ## Phase 6: 配置页与状态（P3，状态路由已完成）

@@ -20,3 +20,7 @@ logs/
 
 # 浏览器探针截图（临时）
 .playwright-mcp/
+
+# 临时的当前日志路径记录
+.curlog.txt
+*.curlog.txt
