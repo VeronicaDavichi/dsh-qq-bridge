@@ -1089,9 +1089,13 @@ export function apply(ctx, rawConfig) {
       for (const [i, part] of parts.entries()) {
         if (i > 0 && gap > 0) await sleep(gap);
         // 只在第一条上带引用，后续分条自然接在后面
-        await transport.sendText(msg.scope, msg.targetId, part, {
-          replyTo: quote && i === 0 ? msg.messageId : undefined,
-        });
+        await sendTextGuarded(
+          msg.scope,
+          msg.targetId,
+          part,
+          { replyTo: quote && i === 0 ? msg.messageId : undefined },
+          '正常回复',
+        );
       }
       st.lastSpokeAt = Date.now();
       faults.recover('llm'); // 能发出回复 ⇒ LLM 通路正常
@@ -1156,6 +1160,36 @@ export function apply(ctx, rawConfig) {
     // ── ① 群里已经在复读 → 立即跟读（纯规则，0 成本）────────────
     // 姐姐的原话：「如果大家在复读，就立即复读」。
     // 这是最真实的一条路径：群友已经在刷同一句，跟上就是了，不需要任何判断。
+    // ⚠️ 2026-12-01 真事故：`repetition` 分支直接调 `transport.sendText`，
+    // **完全绕过 dryRun** —— 演练模式下真的往群里发了一句 `🦟🦟🦟`（SnowLuma 日志可见）。
+    //
+    // 根因不是「漏写一个 if」，而是**发送有很多出口**（正常回复 / 跟读 / 快问快答复读 / 表情），
+    // dryRun 只在其中一个出口上判了。这种结构下漏判是必然的。
+    //
+    // 修法：把所有**纯文本**发送收进这一个函数，此后新增出口默认就是安全的。
+    // （表情那条有自己更细的日志与返回语义，但它内部同样判定 dryRun；
+    //   边界由 test/dryrun-guard.test.mjs 静态扫住。）
+    /**
+     * 发文本，**自动遵守 dryRun**。
+     * @param {string} scope
+     * @param {string} targetId
+     * @param {string} text
+     * @param {object} [opts]  透传给 transport.sendText（如 replyTo）
+     * @param {string} [why]   日志里说明这是哪个出口
+     * @returns {Promise<boolean>} true = 真发了；false = dryRun 挡下
+     */
+    const sendTextGuarded = async (scope, targetId, text, opts, why) => {
+      if (account.dryRun) {
+        log(
+          `[${key}] [dryRun] 本应发 1 条（${why || '文本'}）：` +
+            `${String(text).slice(0, 60)}`,
+        );
+        return false;
+      }
+      await transport.sendText(scope, targetId, text, opts);
+      return true;
+    };
+
     if (config.repeat?.enabled && config.repeat?.followEcho !== false) {
       const echo = detectGroupEcho(fresh, {
         window: config.repeat?.echoWindow,
@@ -1164,10 +1198,15 @@ export function apply(ctx, rawConfig) {
       });
       if (echo.echoing) {
         // 复读永远不引用（跟风就该干巴巴甩一句）
-        await transport.sendText(msg.scope, msg.targetId, echo.text);
+        const sent = await sendTextGuarded(msg.scope, msg.targetId, echo.text, undefined, '跟读');
         st.lastSpokeAt = Date.now();
         faults.recover('llm');
-        return { handled: true, why: `跟读「${echo.text.slice(0, 20)}」×${echo.count}` };
+        return {
+          handled: true,
+          why: sent
+            ? `跟读「${echo.text.slice(0, 20)}」×${echo.count}`
+            : `[dryRun] 跟读「${echo.text.slice(0, 20)}」×${echo.count}`,
+        };
       }
     }
 
@@ -1266,12 +1305,19 @@ export function apply(ctx, rawConfig) {
 
         if (q.verdict === 'repetition') {
           // 快问快答说「在复读」，但规则没抓到重复 —— 那就跟读触发句
+          //
+          // ⚠️ 2026-12-01 真事故就在这一行：原来直接 `transport.sendText`，
+          //    **绕过 dryRun** ⇒ 演练模式下真的往群里发了一句 `🦟🦟🦟`。
+          //    现在统一走 `sendTextGuarded`（本函数顶部定义）。
           const text = String(msg.text ?? '').trim();
           if (text) {
-            await transport.sendText(msg.scope, msg.targetId, text);
+            const sent = await sendTextGuarded(msg.scope, msg.targetId, text, undefined, '快问快答复读');
             st.lastSpokeAt = Date.now();
             faults.recover('llm');
-            return { handled: true, why: '快问快答判为复读' };
+            return {
+              handled: true,
+              why: sent ? '快问快答判为复读' : '[dryRun] 快问快答判为复读（没真发）',
+            };
           }
         }
 
