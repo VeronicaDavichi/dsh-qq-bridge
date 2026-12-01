@@ -22,6 +22,42 @@ import path from 'node:path';
  * @property {number} time
  */
 
+/**
+ * **只读** OneBot 动作白名单 —— `dryRun` 下只放行这些。
+ *
+ * ## 为什么是白名单，而不是「发送动作黑名单」
+ *
+ * 2026-12-01 真事故：演练模式（`dryRun=true`）下机器人真的往群里发了 `🦟🦟🦟`。
+ * 根因是「每个发送出口自己判 dryRun」，而发送出口有四个、只在两个上判了。
+ *
+ * 当天的修法是「把漏的那两个补上」—— 那仍然靠人记得。
+ * 真正的根治是**在唯一的咽喉上默认拒绝**：
+ *   - 黑名单：将来新增 `set_group_ban` 之类忘了加名单 ⇒ 演练时真的禁言了；
+ *   - 白名单：将来新增任何动作都**默认被挡** ⇒ 最坏是「演练时少做一件事」，
+ *     而不是「演练时真的动了线上」。
+ *
+ * 宁可演练时功能少一点，也不能让演练变成真操作。
+ *
+ * ⚠️ 加新动作前先问：它**只读**吗？会改 QQ 上任何状态就**不能**加进来。
+ */
+export const READ_ONLY_ACTIONS = new Set([
+  // 账号 / 连接
+  'get_login_info',
+  'get_status',
+  'get_version_info',
+  // 群与成员（纯查询）
+  'get_group_info',
+  'get_group_list',
+  'get_group_member_info',
+  'get_group_member_list',
+  'get_group_msg_history',
+  'get_friend_list',
+  'get_stranger_info',
+  // 收藏表情（只查列表，不改收藏）
+  'fetch_custom_face',
+  'fetch_custom_face_detail',
+]);
+
 export class SnowLumaTransport {
   /**
    * @param {object} opts
@@ -44,6 +80,10 @@ export class SnowLumaTransport {
     this._healthTimer = null;
     /** 最近一次 WS 关闭码（0 = 还没关过）。上层用它给人话提示（007 REQ-4）。 */
     this.lastCloseCode = 0;
+    // 演练模式：`_call` 里按只读白名单拦截（见 READ_ONLY_ACTIONS 的注释）
+    this.dryRun = opts.dryRun === true;
+    /** 演练期间被拦下的动作（诊断/测试用，只留最近 50 条） */
+    this.blockedActions = [];
   }
 
   get connected() {
@@ -240,6 +280,20 @@ export class SnowLumaTransport {
   // ── 发送 ────────────────────────────────────────────────
 
   async _call(action, params, timeoutMs = 10000) {
+    // ⚠️ **演练模式的唯一闸门**。
+    //
+    // 放在 `_call` 而不是各个 `sendXxx` 里，是因为 `_call` 是**所有** OneBot
+    // 动作的唯一出口 —— 谁都绕不过去。这样即使将来有人加了第五个发送出口、
+    // 完全没判 dryRun，也发不出去。
+    if (this.dryRun && !READ_ONLY_ACTIONS.has(action)) {
+      this.blockedActions.push({ action, at: Date.now() });
+      if (this.blockedActions.length > 50) this.blockedActions.shift();
+      this.log(`[dryRun] ⛔ 已拦截 OneBot 动作 ${action}（演练模式只放行只读动作）`);
+      // **返回成功而不是抛错**：dryRun 的语义是「走完整个流程但不动真格」，
+      // 抛错会把调用方流程打断，演练就变成「半路崩」。
+      return { status: 'ok', retcode: 0, data: { dryRun: true, blocked: action } };
+    }
+
     const url = `${this.opts.httpUrl.replace(/\/+$/, '')}/${action}`;
     const headers = { 'content-type': 'application/json' };
     // 每次调用重新取 token（credentials 契约：不跨操作缓存）

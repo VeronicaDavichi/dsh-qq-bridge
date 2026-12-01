@@ -158,6 +158,10 @@ export function apply(ctx, rawConfig) {
         getWsToken: secrets.getWsToken,
         wsConfigured: secrets.wsConfigured,
         selfId: account.qq,
+        // 2026-12-01：演练闸门下移到 transport 的 `_call`。
+        // 业务层那些 dryRun 判断**保留**（多一层保险 + 给人话日志），
+        // 但真正兜底的是这里 —— 有它之后任何新出口都漏不出去。
+        dryRun: account.dryRun === true,
       },
       // 日志加账号前缀，多账号时能分清是谁
       (...a) => log(`[${account.qq}]`, ...a),
