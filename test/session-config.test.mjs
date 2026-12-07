@@ -303,8 +303,12 @@ t('**mode 默认必须是 active**（改回 diving 会让老用户「永不主�
 t('**预留字段的说明里必须带「预留」标记**（配了不生效要说清）', () => {
   // 这些字段定义了但判定/发送链路还没接上，字段说明里必须明说，
   // 否则用户改了没反应，会以为是 bug。
+  //
+  // ⚠️ 2026-12-07：`stickerEnabled` / `stickerRate` **已接上发送链路**，
+  //    从这份清单移除了 —— 留着会逼我们去写「预留」，那反而变成新的谎。
+  //    增删这份清单时必须和实际代码一起改。
   const reserved = ['poke', 'batchWindowMs', 'infinite', 'sleepMs',
-    'stickerEnabled', 'stickerRate', 'stickerAdaptive',
+    'stickerAdaptive',
     'contextMaxBlocks', 'contextMaxChars'];
   for (const k of reserved) {
     assert.ok(SESSION_FIELDS[k], `缺字段 ${k}`);
@@ -436,6 +440,21 @@ t('mcpSkills 只有全局配了 → 用全局', () => {
 t('mcpSkills 值可以是空串（= 显式清空，键保留）', () => {
   const r = effective({ mcpSkills: { memory: '' } }, {}, { mcpSkills: { memory: '全局M' } });
   assert.strictEqual(r.values.mcpSkills.memory, '', '空串应该覆盖全局值');
+});
+
+t('mcpSkills 坏输入不崩（null / 字符串 / 数字层）', () => {
+  // 这三条原来测的是 mcp-skill.js 里那个**已被删除的** mergeSkills ——
+  // 那份是 effective() 内联逻辑的重复实现（两份代码只有一份在跑）。
+  // 删掉重复实现时，把独有覆盖迁到这里，避免「删代码顺便删测试覆盖」。
+  for (const bad of [null, undefined, "字符串", 42, true]) {
+    const r = effective({ mcpSkills: bad }, { mcpSkills: bad }, { mcpSkills: bad });
+    assert.deepStrictEqual(r.values.mcpSkills, {}, `层是 ${JSON.stringify(bad)} 时应落到空对象`);
+  }
+});
+
+t('mcpSkills 空白键名被忽略', () => {
+  const r = effective({ mcpSkills: { '  ': 'x', good: 'y' } }, {}, {});
+  assert.deepStrictEqual(r.values.mcpSkills, { good: "y" });
 });
 
 t('sanitize：mcpSkills 非对象被丢弃', () => {

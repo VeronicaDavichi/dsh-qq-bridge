@@ -10,6 +10,7 @@
 //
 // 跑法：node test/mcp-skill.test.mjs
 import assert from 'node:assert';
+import fs from 'node:fs';
 import {
   SKILL_MAX_CHARS,
   GUIDE_MAX_CHARS,
@@ -20,7 +21,6 @@ import {
   visibleMcpServers,
   DEFAULT_SKILLS,
   defaultSkillFor,
-  mergeSkills,
   renderSkillGuide,
 } from '../src/mcp-skill.js';
 
@@ -137,37 +137,21 @@ t('每条默认指引本身都不超 80 字', () => {
   }
 });
 
-console.log('\n=== mergeSkills：键级合并（最容易写错）===');
+console.log('\n=== mergeSkills 已删除（不再是两套实现）===');
 
-t('**三层各有一半键 → 合起来是全集**', () => {
-  const g = { amarantine: '全局A', memory: '全局M' };
-  const a = { memory: '账号M' };
-  const s = { amarantine: '会话A' };
-  assert.deepStrictEqual(mergeSkills(g, a, s), { amarantine: '会话A', memory: '账号M' });
-});
+// 2026-12-07：`mergeSkills()` 是 `session-config.js` 的 `effective()` 里
+// 「skillMap 键级合并」的**重复实现**，只有 `effective()` 那份真的在跑。
+// 两份同逻辑代码最危险：改一份、另一份悄悄腐坏，而测试还是绿的（测的是死代码）。
+//
+// 已删除，`effective()` 是唯一真相。这 5 条用例的去向：
+//   · 三层合并 / 只改一个键不清空其它 / 空串显式清空 → session-config.test.mjs 已有
+//   · 坏输入不崩 / 空白键名被忽略 → 已迁到 session-config.test.mjs
+//
+// 这里留一条**结构断言**防止有人把它加回来：
 
-t('**只改一个键不会清空其它键**（整体替换的典型 bug）', () => {
-  const g = { amarantine: 'A', memory: 'M', github: 'G' };
-  const s = { amarantine: '新A' };
-  const out = mergeSkills(g, s);
-  assert.strictEqual(out.memory, 'M', 'memory 被清掉了');
-  assert.strictEqual(out.github, 'G', 'github 被清掉了');
-  assert.strictEqual(out.amarantine, '新A');
-});
-
-t('空串 = 显式清空，且键仍存在', () => {
-  const out = mergeSkills({ memory: 'M' }, { memory: '' });
-  assert.ok(Object.prototype.hasOwnProperty.call(out, 'memory'), '键应该还在（用于区分「明确不要」）');
-  assert.strictEqual(out.memory, '');
-});
-
-t('坏输入不崩', () => {
-  assert.deepStrictEqual(mergeSkills(null, undefined, 'x', 42), {});
-  assert.deepStrictEqual(mergeSkills({}, {}), {});
-});
-
-t('空白键名被忽略', () => {
-  assert.deepStrictEqual(mergeSkills({ '  ': 'x', a: 'y' }), { a: 'y' });
+t('**mcp-skill.js 里不再有 mergeSkills**', () => {
+  const src = fs.readFileSync(new URL('../src/mcp-skill.js', import.meta.url), 'utf8');
+  assert.ok(!/export function mergeSkills/.test(src), 'mergeSkills 又被加回来了 —— 合并逻辑请只留 effective() 一份');
 });
 
 console.log('\n=== renderSkillGuide：渲染与边界 ===');

@@ -744,7 +744,8 @@ export function apply(ctx, rawConfig) {
 
       const fresh = takeIncrement(key, msg);
 
-      const fast = await tryFastPath(bot, msg, fresh, key, st);
+      // 把**会话生效配置**传进快路径：表情开关/频率要按这个群自己的设置走。
+      const fast = await tryFastPath(bot, msg, fresh, key, st, effWake.values);
       if (fast.handled) {
         log(`[${key}] 快路径：${fast.why}`);
         return;
@@ -1158,7 +1159,21 @@ export function apply(ctx, rawConfig) {
    * @param {object} st
    * @returns {Promise<{handled: boolean, why?: string}>}
    */
-  async function tryFastPath(bot, msg, fresh, key, st) {
+  /**
+   * 三层判定里的「快路径」。
+   *
+   * @param {object} bot
+   * @param {object} msg
+   * @param {Array} fresh
+   * @param {string} key
+   * @param {object} st
+   * @param {object} [values]  **会话生效配置**（三层合并后的）。
+   *   2026-12-07 加这个参数，是为了让 `stickerEnabled` / `stickerRate` 真正生效 ——
+   *   之前表情判定只看全局 `config.sticker.*`，于是群配置页里那两个开关
+   *   **能调但不生效**（用户调到 0 也照样发）。
+   *   不传时退回全局（向后兼容，旧调用点与单测不用改）。
+   */
+  async function tryFastPath(bot, msg, fresh, key, st, values) {
     const { account, transport } = bot;
 
     // ── ① 群里已经在复读 → 立即跟读（纯规则，0 成本）────────────
@@ -1237,8 +1252,13 @@ export function apply(ctx, rawConfig) {
         // （cordis inspect 查过运行时服务清单）。字符 bigram + IDF 是唯一免费的路，
         // 实测 218 张检索 1ms、建索引 8ms（有缓存）。
         let scenes = [];
-        if (!config.sticker?.enabled) {
-          log('[quick] 表情总开关关闭（sticker.enabled=false），跳过表情判定 —— 想用表情去配置页打开');
+        // ⚠️ 用**会话生效值**（三层合并：本群 ?? 账号 ?? 全局）。
+        // 直接读 `config.sticker.enabled` 会让群配置页那个开关变成装饰品。
+        const stickerOn = (values?.stickerEnabled ?? config.sticker?.enabled) !== false;
+        if (!stickerOn) {
+          log(
+            `[quick] 表情关着（本群 stickerEnabled=false），跳过表情判定 —— 想用就打开「这个群允许发表情」`,
+          );
         } else {
           try {
             const db = await getStickerDb();
@@ -1364,8 +1384,9 @@ export function apply(ctx, rawConfig) {
 
             if (pick) {
               const gate = shouldSendSticker({
-                enabled: config.sticker?.enabled !== false,
-                rate: config.sticker?.rate,
+                // 同样用会话生效值：本群可以把频率调低甚至调到 0，不影响别的群
+                enabled: (values?.stickerEnabled ?? config.sticker?.enabled) !== false,
+                rate: values?.stickerRate ?? config.sticker?.rate,
                 now: Date.now(),
                 lastStickerAt: st.lastStickerAt ?? 0,
                 cooldownMs: config.sticker?.cooldownMs,
@@ -1629,22 +1650,20 @@ export function apply(ctx, rawConfig) {
     sessions: state.size,
   });
 
-  // 尝试让 DSH 给本插件自动生成配置页（007 REQ-6）。
+  // 「自动生成配置页」的尝试（007 REQ-6）。
   //
-  // ⚠️⚠️ 2026-11-24 实测：**这条路在 Desktop 这个版本上无效**，保留代码只为将来版本变化时自动受益。
+  // ⚠️ 2026-11-24 实测：**这条路在 Desktop 这个版本上无效**。保留代码只为将来版本变化时
+  //   自动受益，**不是待办**。三条路都验过，全不通：
+  //     ① `plugins.bundle.config` 槽位不传 `form`（`renderSlot(...{ view: 'page' }...)`
+  //        只给 view；`ConfigPageForm` 在 Desktop 包里只存在于文档字符串）；
+  //     ② `settings.configure({ auto: true })` 不报错，但设置页左侧导航没出现本插件；
+  //     ③ 「内置插件」标签页列的是 DSH 自带的，不是用户装的。
   //
-  // 三条路都验证过了，全都不通：
-  //   ① `plugins.bundle.config` 那个槽位**不传 `form`**。
-  //      plugin-manager 的渲染代码是
-  //        `renderSlot('plugins.bundle.config', { view: 'page' }, { entryKey })`
-  //      —— 只给 view，没有 form。类型声明里的 `ConfigPageForm` 在整个 Desktop 包里
-  //      **只出现在槽位目录的文档字符串里**，没有任何实际代码构造它。
-  //   ② `settings.configure({ auto: true })` 调用成功（不报错），但设置页左侧导航
-  //      仍然只有「账号与余额 / 通用设置 / 模型 / 内置插件 / Agent 预设」五项，没有本插件。
-  //   ③ 「内置插件」标签页列的是 DSH 自带的 tool-* 等内置部署，不是用户装的插件。
-  //
-  // 结论：配置目前**只能靠插件自己画表单**（Host 用 `settings.describe/update` 读写，
-  // Client 自绘控件）。这是 007 Task 2.2 的真正工作量，待重做。
+  // ✅ **2026-12-07 更正**：这里原来写着「配置只能靠插件自己画表单…待重做」，**已过时**。
+  //   007 早已 complete —— 配置页通过 `GET/POST /qq-bridge/config`（`src/web-routes.js`）
+  //   加 Client 自绘控件实现，走的是「插件自己画」那条路，不是这条。
+  //   所以下面这段代码是**纯冗余**，但保留无害（它只是尝试让 DSH 生成页面）。
+  //   别再以为「配置页还没做」—— 它就在那儿。
   ctx.inject(['settings'], (scoped) => {
     scoped.effect(() => {
       try {

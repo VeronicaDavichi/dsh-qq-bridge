@@ -160,42 +160,14 @@ export function visibleMcpServers(allServers, opts = {}) {
   return out;
 }
 
-/**
- * 三层合并 `mcpSkills` —— **键级**，不是整个对象替换。
- *
- * ⚠️ 这一点最容易写错：`mcpSkills` 是 `Record<string,string>`，
- * 如果按标量那样「后一层有值就整个覆盖」，那用户只改了 `amarantine` 一句，
- * 其它 MCP 的指引会**全部消失**（因为会话层的对象只有那一个键）。
- *
- * 合并规则（与 002 的三层继承同构）：
- *   - 键存在于高层 ⇒ 用高层的值
- *   - 高层的值是**空串** ⇒ 显式清空该键（等同于「不要这句」）
- *   - 键只存在于低层 ⇒ 保留低层的值
- *
- * @param {...Object<string,string>} layers 从低到高（global → account → session）
- * @returns {Object<string,string>}
- */
-export function mergeSkills(...layers) {
-  /** @type {Object<string,string>} */
-  const out = {};
-  for (const layer of layers) {
-    if (!layer || typeof layer !== 'object') continue;
-    for (const [k, v] of Object.entries(layer)) {
-      const key = String(k ?? '').trim();
-      if (!key) continue;
-      const val = String(v ?? '').trim();
-      if (!val) {
-        // 空串 = **显式清空**（不是「没配」）。
-        // 键要留着且值为空，这样 renderSkillGuide 能用 hasOwnProperty 区分
-        // 「用户明确说不要这句」和「用户没配过、该回落默认」。
-        out[key] = '';
-        continue;
-      }
-      out[key] = val;
-    }
-  }
-  return out;
-}
+// ⚠️ 2026-12-07：这里原来有个 `mergeSkills()` —— 是 `session-config.js` 的
+//
+//   `effective()` 里那段「skillMap 键级合并」的**重复实现**。
+//
+//   两份代码做同一件事，但只有 `effective()` 那一份真的在跑
+//   （`mergeSkills` 只被单测调用）。这种重复最危险：改一份、另一份悄悄腐坏，
+//   而且测试还是绿的（因为它测的是死代码）。已删除，`effective()` 是唯一真相。
+//   它独有的两条覆盖（坏输入 / 空白键名）已迁到 test/session-config.test.mjs。
 
 /**
  * 渲染整段工具指引。

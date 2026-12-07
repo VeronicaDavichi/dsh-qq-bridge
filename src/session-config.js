@@ -116,15 +116,31 @@ export const SESSION_FIELDS = {
 
   // ── 响应方式 ──
   burstMax: F('响应', 'number', 2, '一次最多连着发几条', { min: 1, max: 8, step: 1 }),
-  // ⚠️ 2026-11-25 核实：表情**库**已就绪（007 Phase 5），但「发送时按频率带表情」
-  //    这层逻辑还没实现 —— 所以下面三个字段当前**只保存不生效**。已加标注。
-  stickerEnabled: F('响应', 'boolean', true, '⚠️ 预留：这个群允许发表情（当前版本仅保存，发送链路尚未使用）'),
-  stickerRate: F('响应', 'number', 0.2, '⚠️ 预留：发消息时顺便带表情的频率（当前版本仅保存）', {
-    min: 0,
-    max: 1,
-    step: 0.01,
-  }),
-  stickerAdaptive: F('响应', 'boolean', false, '⚠️ 预留：按对方语气自动挑表情（当前版本仅保存）'),
+  // 2026-12-07：前两个**已接上发送链路**（之前只看全局 `config.sticker.*`，
+  // 群配置页里调了没反应）。第三个（adaptive）仍是真·未实现 —— 保留标注。
+  stickerEnabled: F(
+    '响应',
+    'boolean',
+    true,
+    '这个群允不允许发表情（关掉 = 这个群一张都不发，别的群不受影响）',
+  ),
+  stickerRate: F(
+    '响应',
+    'number',
+    0.2,
+    '这个群多大概率顺带发一张表情（0 = 只说话不发图）',
+    {
+      min: 0,
+      max: 1,
+      step: 0.01,
+    },
+  ),
+  stickerAdaptive: F(
+    '响应',
+    'boolean',
+    false,
+    '⚠️ 预留：按对方语气自动挑表情（当前版本仅保存，挑图仍走场景检索）',
+  ),
   // ⚠️ 不允许空数组：空了就没兜底话，会绕过「唤醒必说」（见 design.md）
   fallbackReplies: F('响应', 'string[]', ['嗯', '在', '咋了', '？'], '模型说不出话时用它兜底（不能为空）', {
     rejectEmpty: true,
