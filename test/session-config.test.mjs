@@ -304,10 +304,11 @@ t('**预留字段的说明里必须带「预留」标记**（配了不生效要�
   // 这些字段定义了但判定/发送链路还没接上，字段说明里必须明说，
   // 否则用户改了没反应，会以为是 bug。
   //
-  // ⚠️ 2026-12-07：`stickerEnabled` / `stickerRate` **已接上发送链路**，
+  // ⚠️ 2026-12-07：`stickerEnabled` / `stickerRate`（表情链路）、
+  //    `poke`（notice 事件）、`infinite` / `sleepMs`（潜水计时）**都已接上**，
   //    从这份清单移除了 —— 留着会逼我们去写「预留」，那反而变成新的谎。
   //    增删这份清单时必须和实际代码一起改。
-  const reserved = ['poke', 'batchWindowMs', 'infinite', 'sleepMs',
+  const reserved = ['batchWindowMs',
     'stickerAdaptive',
     'contextMaxBlocks', 'contextMaxChars'];
   for (const k of reserved) {

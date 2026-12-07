@@ -19,10 +19,11 @@
 //   9. 概率                普通消息
 //   10. null              不唤醒
 //
-// ⚠️ 不在这里判的（预留字段，见 src/session-config.js 的注释）：
-//   - `poke`：transport 只处理 message 事件，不处理 notice/poke
-//   - `infinite` / `sleepMs`：需要潜水计时状态
-//   这三个字段当前「只保存不生效」，字段说明里已标注。
+// 2026-12-07 补上的：
+//   - `poke`：transport 现在也处理 `notice`（只认 notify/poke）。
+//     **默认关闭** —— 一拍就回在群里太吵，要显式打开。
+//   - `infinite` / `sleepMs`：潜水可以有期限，到点自动醒。
+//     `infinite=true`（默认）仍是「潜到永远」，行为不变。
 
 /**
  * @param {object} msg   { scope, atSelf, quoteSelf, text, senderId, targetId }
@@ -37,6 +38,15 @@ export function evaluateWake(msg, eff, state, opts = {}) {
 
   // ① 私聊恒唤醒
   if (msg.scope === 'private') return 'private';
+
+  // ①½ 被拍一拍
+  //
+  // `poke` **必须显式打开**（=== true）才生效，和 atMention（默认开）不一样。
+  // 理由：拍一拍在群里太常见，默认响应会变很吵；而且这是 2026-12-07 新增的行为，
+  // 老配置没这个字段，默认沉默才不会突然改变群里的观感。
+  //
+  // 位置在 @ 之前：拍一拍也是「明确在叫我」，不该被后面的概率/冷却挡。
+  if (msg.pokeSelf === true && cfg.poke === true) return 'poke';
 
   // ② @ / 引用自己
   if ((msg.atSelf || msg.quoteSelf) && cfg.atMention !== false) return 'atMention';
@@ -66,7 +76,32 @@ export function evaluateWake(msg, eff, state, opts = {}) {
 
   // ⑥ 潜水模式：上面的「明确叫到」都能叫醒，但**不主动搭话**
   //    ⚠️ 默认是 active（见 session-config.js 的说明），所以不配的用户行为不变。
-  if (cfg.mode === 'diving') return null;
+  //
+  // 2026-12-07 加上「临时潜水」：
+  //   infinite !== false（默认）⇒ 潜到永远，与以前完全一致；
+  //   infinite === false ⇒ 潜水 sleepMs 之后自动醒（回到 active 继续往下判）。
+  //
+  // ⚠️ `divingSince` 是**惰性写入**的（第一次判到 diving 时记下），所以这里会改 state。
+  //    state 本来就是「会话运行态」，允许改；为了让这个函数好测，`now` 走 opts.now。
+  if (cfg.mode === 'diving') {
+    const infinite = cfg.infinite !== false;
+    if (infinite) return null;
+
+    const sleepMs = Math.max(0, Number(cfg.sleepMs) || 0);
+    // 没设期限（0）⇒ 当成无限期，别让「有限但没填时长」变成「立刻醒」
+    if (sleepMs <= 0) return null;
+
+    const now = Number.isFinite(Number(opts.now)) ? Number(opts.now) : Date.now();
+    const since = Number(state?.divingSince) || 0;
+    if (!since) {
+      // 第一次判到：从这一刻开始计时
+      if (state) state.divingSince = now;
+      return null;
+    }
+    if (now - since < sleepMs) return null;
+    // 睡满了 ⇒ 清掉标记，按 active 继续往下判（本轮就当醒了）
+    if (state) state.divingSince = 0;
+  }
 
   // ⑦ 任何消息都随机接话（原来叫 anyMessage 开关，2026-11-26 改成概率）
   //

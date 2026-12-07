@@ -42,8 +42,13 @@ export const SESSION_FIELDS = {
   // ── 触发源：什么样的消息算「叫到了」 ──
   atMention: F('触发', 'boolean', true, '被 @ 时算不算唤起它'),
   nameMention: F('触发', 'boolean', true, '消息里出现它的名字时算不算唤起'),
-  // ⚠️ 预留：transport 目前只处理 message 事件，不处理 notice/poke； 判定里还没用到
-  poke: F('触发', 'boolean', true, '⚠️ 预留：被拍一拍时算不算唤起（当前版本仅保存，判定尚未使用）'),
+  // 2026-12-07 接上了：transport 现在处理 notice/notify/poke 并交给 evaluateWake。
+  //
+  // ⚠️ **默认 false**（和 atMention 默认开相反）。理由：
+  //    拍一拍在群里太常见，默认响应会变很吵；而且这是新加的行为，
+  //    老配置没这个字段，默认沉默才不会突然改变群里的观感。
+  //    要开就是「我心里有数」的主动选择。
+  poke: F('触发', 'boolean', false, '被拍一拍时算不算唤起它（默认关：拍一拍太常见，开了会比较吵）'),
 
   // ── 关键词 ──
   keywords: F('关键词', 'string[]', [], '出现这些词就唤起它'),
@@ -104,10 +109,22 @@ export const SESSION_FIELDS = {
   mode: F('潜水', 'enum', 'active', '活跃=会按概率主动接话；潜水=只在被叫到时才说话', {
     values: ['diving', 'active'],
   }),
-  // 下面两个是**预留字段**：判定里还没用到（需要潜水计时状态），
-  // 写进 say 里免得用户配了以为会生效。
-  infinite: F('潜水', 'boolean', true, '⚠️ 预留：潜水是否无限期（当前版本仅保存，判定尚未使用）'),
-  sleepMs: F('潜水', 'number', 3600000, '⚠️ 预留：有限潜水的时长（当前版本仅保存，判定尚未使用）', {
+  // 2026-12-07 接上了（`wake.js` 里按 `st.divingSince` 计时）。
+  //
+  // ⚠️ `infinite` 默认 **true** = 潜到永远 = **与以前行为完全一致**。
+  //    只有显式关掉它，`sleepMs` 才会起效（到点自动醒）。
+  infinite: F(
+    '潜水',
+    'boolean',
+    true,
+    '潜水是否无限期（关掉它才会用下面的时长，到点自动醒）',
+  ),
+  sleepMs: F(
+    '潜水',
+    'number',
+    3600000,
+    '潜水多久后自动醒（只在「无限期」关掉时生效；默认 1 小时）',
+    {
     min: 60000,
     max: 86400000,
     step: 60000,

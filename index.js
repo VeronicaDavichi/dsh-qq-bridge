@@ -449,6 +449,20 @@ export function apply(ctx, rawConfig) {
       pendingMessages.set(key, st);
     }
 
+    // 2026-12-07：notice（拍一拍）**不进增量**。
+    //
+    // 它不是聊天消息，进增量会污染四个下游：
+    //   ① 复读判定（两人连拍 ⇒ 以为在刷同一句 ⇒ 真的把这句话发出去）
+    //   ② 表情场景检索（拿它当语境去查图）
+    //   ③ recall 查询词（拿它去查记忆）
+    //   ④ 群聊记录（模型看到一串「拍了拍你」，占用名额）
+    //
+    // 只把「已展示水位」推到队尾，避免下一轮真的消息把陈年增量一起带出来。
+    if (msg.notice === true) {
+      st.shown = st.list.length;
+      return [];
+    }
+
     st.list.push({
       name: msg.senderName || msg.senderId,
       id: msg.senderId,

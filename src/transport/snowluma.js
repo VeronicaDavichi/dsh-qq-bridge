@@ -223,18 +223,7 @@ export class SnowLumaTransport {
       } catch {
         return;
       }
-      if (payload?.post_type !== 'message') return;
-      if (!this.selfId && payload.self_id) this.selfId = String(payload.self_id);
-
-      const msg = toInbound(payload, this.selfId);
-      if (!msg) return;
-      for (const h of this._handlers) {
-        try {
-          h(msg);
-        } catch (e) {
-          this.log(`[transport] 消息处理异常：${e?.message ?? e}`);
-        }
-      }
+      this._dispatch(payload);
     });
 
     ws.addEventListener('close', (ev) => {
@@ -278,6 +267,47 @@ export class SnowLumaTransport {
   }
 
   // ── 发送 ────────────────────────────────────────────────
+
+  /**
+   * 分发一条 WS payload（2026-12-07 从监听器里提出来，为了让测试能直接喂数据）。
+   *
+   * 为什么抽出来：原来这段内联在 `ws.addEventListener('message')` 里，
+   * 而 Node 没有内置的 WebSocket **服务端** —— 想测「notice 能不能走到 handler」
+   * 就得自己手搓 WS 握手，太脆。抽成方法后可以直接喂 JSON，测的是同一段代码。
+   *
+   * @param {object} payload 已解析的 OneBot v11 事件
+   */
+  _dispatch(payload) {
+    // `notice` 单独一路（目前只关心拍一拍）。
+    //
+    // 为什么不能混进 message 分支：notice 没有 `message` 数组、没有文本，
+    // 走 `toInbound` 会到 `if (!targetId || !senderId) return null` 被丢掉。
+    if (payload?.post_type === 'notice') {
+      const n = toInboundNotice(payload, this.selfId);
+      if (!n) return;
+      for (const h of this._handlers) {
+        try {
+          h(n);
+        } catch (e) {
+          this.log(`[transport] notice 处理异常：${e?.message ?? e}`);
+        }
+      }
+      return;
+    }
+
+    if (payload?.post_type !== 'message') return;
+    if (!this.selfId && payload.self_id) this.selfId = String(payload.self_id);
+
+    const msg = toInbound(payload, this.selfId);
+    if (!msg) return;
+    for (const h of this._handlers) {
+      try {
+        h(msg);
+      } catch (e) {
+        this.log(`[transport] 消息处理异常：${e?.message ?? e}`);
+      }
+    }
+  }
 
   async _call(action, params, timeoutMs = 10000) {
     // ⚠️ **演练模式的唯一闸门**。
@@ -522,6 +552,65 @@ export class SnowLumaTransport {
  * OneBot v11 消息 → 内部结构。
  * 只提取 P0 需要的：文本、@、引用。
  */
+/**
+ * OneBot v11 `notice` → 内部结构（2026-12-07，目前只认「拍一拍」）。
+ *
+ * ## SnowLuma 实际发什么（从它的源码里读出来的）
+ *
+ * ```js
+ * // convertGroupPoke
+ * { post_type:'notice', notice_type:'notify', sub_type:'poke',
+ *   group_id, user_id, target_id, action, suffix, action_img_url }
+ * // convertFriendPoke：同理，但没有 group_id，多一个 sender_id
+ * ```
+ *
+ * ## 为什么 `text` 是空串（这点很重要）
+ *
+ * 拍一拍**不是消息** —— 让 `text` 留空之后，下游会**自动**跳过它：
+ *   - `isRepeatable`：`if (!text) return { ok: false }` ⇒ 不会被跟读；
+ *   - `detectGroupEcho`：`if (!raw) return` ⇒ 不进复读计数；
+ *   - `buildRecallQuery`：只收有文本的消息 ⇒ 不会拿它去查记忆；
+ *   - 表情场景检索：`bigrams('')` 是空 ⇒ 不会触发发图。
+ *
+ * 如果给它编一句假文本（比如「拍了拍你」），上面四条全都会误判 ——
+ * 尤其两个人连拍会让复读判定以为「群友在刷同一句」，然后真的把这句话发出去。
+ *
+ * @param {object} payload
+ * @param {string} selfId
+ * @returns {object|null}
+ */
+export function toInboundNotice(payload, selfId) {
+  if (payload?.notice_type !== 'notify' || payload?.sub_type !== 'poke') return null;
+
+  const groupId = String(payload.group_id ?? '').trim();
+  const scope = groupId ? 'group' : 'private';
+  // 群：targetId = 群号；私聊：targetId = 对方 QQ
+  const targetId = scope === 'group' ? groupId : String(payload.user_id ?? payload.sender_id ?? '').trim();
+  const senderId = String(payload.user_id ?? payload.sender_id ?? '').trim();
+  if (!targetId || !senderId) return null;
+
+  const target = String(payload.target_id ?? '').trim();
+  // 拍的是不是「我」。selfId 还没学到时按「不是」处理（宁可漏一次也不误唤醒）
+  const pokeSelf = !!selfId && target === String(selfId);
+
+  return {
+    scope,
+    targetId,
+    senderId,
+    // notice 里没有昵称/群名片 —— 留空，可见文本用 QQ 号兜底
+    senderName: "",
+    // ⚠️ 空串，理由见上面的注释
+    text: "",
+    messageId: "",
+    atSelf: false,
+    quoteSelf: false,
+    images: [],
+    // 这几个标记让上层知道「这是 notice 不是消息」
+    notice: true,
+    pokeSelf,
+  };
+}
+
 export function toInbound(payload, selfId) {
   const scope = payload.message_type === 'group' ? 'group' : 'private';
   const targetId = scope === 'group' ? String(payload.group_id ?? '') : String(payload.user_id ?? '');

@@ -84,6 +84,15 @@ export function injectHiddenContext(session, text) {
  * @param {number} maxLines   最多显示几行（超出只保留最新的）
  */
 export function buildVisibleMessage(msg, increment = [], maxLines = 10) {
+  // 拍一拍（notice，不是消息）：没有 text，得给它一句人能看懂的描述。
+  //
+  // ⚠️ 这句**只在可见层**出现，不进「增量」—— 否则两个人连拍会让复读判定
+  //    以为群友在刷同一句，然后真的把这句话发出去（见 toInboundNotice 的注释）。
+  if (msg.notice === true) {
+    const who = msg.senderName || msg.senderId || '有人';
+    return msg.pokeSelf === true ? `（${who} 拍了拍你）` : `（${who} 拍了别人）`;
+  }
+
   // 私聊：干净原文
   if (msg.scope === 'private') return msg.text;
 
