@@ -679,6 +679,96 @@ export const Config = z.object({
 
   quick: Quick.description('快问快答（1 token 决定 复读/表情分类/回复）').extra('volatile', true),
 
+  /**
+   * 关注期（2026-12-08）。
+   *
+   * 被叫到之后**继续盯着群聊**，期间按「每 30 秒 或 5 句」批量跑一次
+   * 快问快答判断「这些话是不是在说我」，是就接话。
+   *
+   * 为什么必须批量：群里一分钟几十条，逐条问会把钱烧穿；
+   * 批量后上限 2 次/分钟，10 分钟窗口最多 20 次，成本可预期。
+   */
+  attention: z
+    .object({
+      enabled: z
+        .boolean()
+        .default(true)
+        .description(
+          say(
+            '被叫到之后继续关注群聊，判断到在说自己就接话。',
+            '开启 —— 否则它只在自己被 @ 的那一秒存在，之后别人聊到它全不知道。',
+            '关掉 = 回到「每条消息独立判定」，只在 @/叫名字/关键词时说话。',
+          ),
+        ),
+      windowMs: z
+        .number()
+        .min(60000)
+        .max(3600000)
+        .step(60000)
+        .default(600000)
+        .description(
+          say(
+            '关注期多长（毫秒），从**最后一次被叫到或自己说话**起算。',
+            '600000（10 分钟）。',
+            '调长 = 话题延续更久，但每条消息都可能花钱；调短 = 聊到一半就掉了。',
+          ),
+        ),
+      batchMs: z
+        .number()
+        .min(5000)
+        .max(300000)
+        .step(1000)
+        .default(30000)
+        .description(
+          say(
+            '攒多久至少判断一次（毫秒）。和下面的句数**先到先触发**。',
+            '30000（30 秒）—— 相当于关注期内的判断频率上限是 2 次/分钟。',
+            '调小 = 更跟手、更贵；调大 = 更省钱、更容易漏接。',
+          ),
+        ),
+      batchCount: z
+        .number()
+        .min(1)
+        .max(50)
+        .step(1)
+        .default(5)
+        .description(
+          say(
+            '攒够几条就立刻判断一次。和上面的时间**先到先触发**。',
+            '5 —— 群里聊得密的时候，5 条基本就是几十秒。',
+            '调小 = 更敏感；调大 = 更迟钝但省。',
+          ),
+        ),
+      context: z
+        .number()
+        .min(1)
+        .max(20)
+        .step(1)
+        .default(5)
+        .description(
+          say(
+            '判断时带几条上文（条）。',
+            '5 —— 主人指定的。',
+            '调大能提供更多语境，但每次判断的输入 token 也线性增加。',
+          ),
+        ),
+      timeoutMs: z
+        .number()
+        .min(500)
+        .max(15000)
+        .step(500)
+        .default(4000)
+        .description(
+          say(
+            '这次判断的超时（毫秒）。超时就当「无关」，不接话。',
+            '4000。',
+            '超时宁可沉默 —— 卡住比漏接一句更糟。',
+          ),
+        ),
+    })
+    .description('关注期（被叫到后继续盯群，判断到在说自己就接话）')
+    .extra('volatile', true),
+
   repeat: Repeat.description('复读（跟风重复别人那句话）').extra('volatile', true),
 
   tools: Tools.description('工具可见性（默认零工具）').extra('volatile', true),

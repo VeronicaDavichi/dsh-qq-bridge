@@ -48,6 +48,14 @@ import { visibleMcpServers, renderSkillGuide, defaultSkillFor } from './src/mcp-
 import { mcpServersOf } from './src/tool-filter.js';
 import { candidateMcpServers } from './src/mcp-visible.js';
 import { makeTextSender } from './src/send-guard.js';
+import {
+  shouldJudgeAttention,
+  DEFAULT_WINDOW_MS,
+  DEFAULT_BATCH_MS,
+  DEFAULT_BATCH_COUNT,
+  DEFAULT_CONTEXT,
+} from './src/attention.js';
+import { judgeAttention } from './src/attention-judge.js';
 import { createRedescJobs, JOB_RUNNING } from './src/redesc-job.js';
 import {
   Cursor,
@@ -530,6 +538,12 @@ export function apply(ctx, rawConfig) {
     if (!state.has(key)) {
       state.set(key, {
         lastSpokeAt: 0,
+    // ── 关注期（2026-12-08）──
+    // 被叫到之后到这里为止一直「盯着」群聊，见 src/attention.js 的设计说明。
+    engagedUntil: 0,
+    lastJudgeAt: 0,
+    /** 还没被判断过的新消息（判断时取尾部 N 条） */
+    pendingJudge: [],
         busy: false,
         lastCompactedUsage: 0,
         // 012：最后一次**活动**（收到并处理消息）的时间。
@@ -757,15 +771,87 @@ export function apply(ctx, rawConfig) {
     // 否则会话级改的 probability / keywords / mode 一点效果都没有。
     const evalSessionId = encodeSessionId(key, account.sessionPrefix || 'qqb-');
     const effWake = await effectiveFor(evalSessionId);
-    const reason = evaluateWake(msg, effWake.values, st, { botName: account.nickname });
+    let reason = evaluateWake(msg, effWake.values, st, { botName: account.nickname });
+
+    // ═══ 关注期（2026-12-08 主人要求）═══════════════════════════════════
+    //
+    // 原话：「唤醒之后应该要一直关注群里的事情，在判断到是自己的时候接话，
+    //        这个判断是否和自己有关可以走快问快答（带上文5句）」
+    //
+    // 改之前：每条消息**独立**判定，它只在自己被 @ 的那一秒存在。
+    // 现在：被叫到之后进入 10 分钟关注期，期间按「每 30 秒 或 5 句」批量问
+    //       「这几条在说我吗」，是就接话。
+    //
+    // ⚠️ 批量是硬要求：群里一分钟几十条，逐条问会把钱烧穿。批量后上限 2 次/分钟。
+    const attnCfg = config.attention ?? {};
+    const attnOn = attnCfg.enabled !== false;
+    const nowTs = Date.now();
+
+    if (reason) {
+      // 被明确叫到 ⇒ 进入/续期关注期，并清空待判队列（已经要回了）
+      if (attnOn) {
+        st.engagedUntil = nowTs + (Number(attnCfg.windowMs) || DEFAULT_WINDOW_MS);
+        st.lastJudgeAt = nowTs;
+        st.pendingJudge = [];
+      }
+      log(`[${key}] 唤醒原因：${reason}`);
+    } else if (attnOn && st.engagedUntil > nowTs) {
+      // 在关注期里、但没被叫到 ⇒ 先攒着，够条件了才问一次
+      st.pendingJudge.push({
+        name: msg.senderName || msg.senderId,
+        id: msg.senderId,
+        text: msg.text,
+      });
+      if (st.pendingJudge.length > 30) {
+        st.pendingJudge.splice(0, st.pendingJudge.length - 30);
+      }
+
+      const pendingCount = st.pendingJudge.length;
+      const gate = shouldJudgeAttention({
+        now: nowTs,
+        engagedUntil: st.engagedUntil,
+        lastJudgeAt: st.lastJudgeAt,
+        pendingCount,
+        batchMs: Number(attnCfg.batchMs) || DEFAULT_BATCH_MS,
+        batchCount: Number(attnCfg.batchCount) || DEFAULT_BATCH_COUNT,
+      });
+
+      if (gate.judge) {
+        const llm = ctx.get('llm');
+        const judged = await judgeAttention({
+          stream: (o) => llm.stream(o),
+          provider: config.llm?.provider || undefined,
+          model: config.llm?.model || undefined,
+          messages: st.pendingJudge,
+          context: Number(attnCfg.context) || DEFAULT_CONTEXT,
+          timeoutMs: Number(attnCfg.timeoutMs) || 4000,
+        });
+        st.lastJudgeAt = Date.now();
+        st.pendingJudge = [];
+        log(
+          `[${key}] 关注判断（${gate.reason}，${pendingCount} 条，${judged.ms}ms）` +
+            `→ ${judged.verdict}「${String(judged.raw).trim().slice(0, 6)}」` +
+            (judged.error ? `（${judged.error}）` : ''),
+        );
+        if (judged.verdict === 'related') {
+          reason = 'attention';
+          st.engagedUntil = nowTs + (Number(attnCfg.windowMs) || DEFAULT_WINDOW_MS);
+          log(`[${key}] 关注判断：在说我 → 接话`);
+        }
+      }
+    }
+
     if (!reason) {
       log(
         `[${key}] 未触发唤醒（模式 ${effWake.values.mode}，概率 ${effWake.values.probability}，` +
-          `冷却 ${effWake.values.cooldownMs}ms）`,
+          `冷却 ${effWake.values.cooldownMs}ms` +
+          (st.engagedUntil > nowTs
+            ? `，关注期剩 ${Math.round((st.engagedUntil - nowTs) / 1000)}s`
+            : '') +
+          `）`,
       );
       return;
     }
-    log(`[${key}] 唤醒原因：${reason}`);
 
     st.busy = true;
 

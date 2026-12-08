@@ -65,8 +65,11 @@ const PATHS = ALL.map((f) => f.path);
 
 console.log('=== 结构完整性 ===');
 
-t('字段数与预期一致（60 个叶子字段 —— 011 账号级 + 010 persona + 001 cooldownMs + 008 emergency.notify）', () => {
-  assert.strictEqual(ALL.length, 60);
+// ⚠️ 这个数字是**刻意钉死的**：加配置字段时必须来这里改一次，
+//    强迫你确认「我真的要加」，而不是悄悄多出一堆没人懂的开关。
+// 2026-12-08：+6（attention 组：enabled/windowMs/batchMs/batchCount/context/timeoutMs）
+t('字段数与预期一致（66 个叶子字段 —— 011 账号级 + 010 persona + 001 cooldownMs + 008 notify + 关注期 6）', () => {
+  assert.strictEqual(ALL.length, 66);
 });
 
 t('**send 组里没有重复定义**（2026-11-24 bug：maxSendPerHour 被覆盖成死配置）', () => {
