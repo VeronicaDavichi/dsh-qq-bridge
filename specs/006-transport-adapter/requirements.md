@@ -125,9 +125,14 @@
 
 ## Success Criteria
 
-- [ ] REQ-1 的 AC1/AC3 有一条**可执行的静态检查**（不是靠自觉），并做过变异测试（故意写回 `transport._call` 必须变红）
-- [ ] REQ-1 的 AC2 落地后，`grep -n "_call(" src/sticker-adapter.js` 无命中
-- [ ] REQ-1 的 AC5 差异清单写进 notes（4 条：`onEvent` / `sendText` / `sendSticker` / `fetchHistory`）
+- [x] REQ-1 的 AC1/AC3 有一条**可执行的静态检查**（不是靠自觉），并做过变异测试（故意写回 `transport._call` 必须变红）
+  → `test/transport-boundary.test.mjs`（6 条）；变异：加回 `_call` 红 3 条
+- [x] REQ-1 的 AC2 落地后，`grep -n "_call(" src/sticker-adapter.js` 无命中
+  → 2026-12-08 复核：0 命中（只有注释里提到「不再直接调」）
+- [x] REQ-1 的 AC5 差异清单写进 notes（4 条：`onEvent` / `sendText` / `sendSticker` / `fetchHistory`）
+  → notes.md「Task 1.3」一节
 - [ ] REQ-2 的 7 条 AC 在**触发条件成立后**才开工，且全部有单测 + 一条 E2E（配置页置灰）
-- [ ] REQ-3 的「不做」写进 notes，避免以后被当成遗漏
+  → ⏸ **尚未触发**。这不是「没做完」，是「不该现在做」
+- [x] REQ-3 的「不做」写进 notes，避免以后被当成遗漏
+  → notes.md「Task 3.1」四条硬事实 + 何时重新评估
 - [ ] 真机：改完接口后发一条文字 + 一张表情，行为与改前完全一致

@@ -1,6 +1,7 @@
 ---
-status: planned
+status: in-progress
 created: 2026-11-23
+started: 2026-11-30
 priority: high
 parent: '001'
 tags:
@@ -11,7 +12,21 @@ tags:
 
 # 006 连接层抽象（保险，不是迁移计划）
 
-> **Status**: planned · **Priority**: low（保险） · **Created**: 2026-11-23
+> ## 当前交付状态（2026-12-08）
+>
+> | 需求 | 状态 |
+> |---|---|
+> | **REQ-1** 业务层只经 Transport 公开方法 | ✅ **已交付** —— 唯一一处泄漏（`sticker-adapter` 直调 `_call`）已收进 `getCustomFaces()`；6 条静态边界检查 + 变异验证 |
+> | **REQ-2** caps 与自动降级（Task 2.1~2.4） | ⏸ **触发式推迟** —— 只定义不实现降级是假交付，要么一起做要么都不做。触发条件见 [tasks.md](./tasks.md) 的 Phase 2 |
+> | **REQ-3** qqbot adapter | ⛔ **明确不做** —— 官方 API 无 sticker/poke，迁移是产品能力降级（四条硬事实见 [notes.md](./notes.md)） |
+>
+> **7/11 任务完成，剩下 4 条是刻意推迟的，不是漏做。**
+>
+> **Parent**: in-progress（2026-11-30 开工）· **Priority**: high · **Created**: 2026-11-23
+>
+> ⚠️ **原正文写 `Priority: low（保险）`，与 frontmatter 的 `high` 矛盾** —— 2026-12-08 统一成 `high`。
+> 它的性质确实是「保险」（防将来迁移踩空），但保险 ≠ 低优先级：
+> 接口边界一旦破，换 adapter 时会**静默坏掉**，那属于 P0 隐患。
 > **Parent**: [001 dsh-qq-bridge](../001-dsh-qq-bridge-plugin/README.md)
 
 ## Overview
