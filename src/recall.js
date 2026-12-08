@@ -56,6 +56,11 @@ export const REASON_SWITCH = {
   atMention: 'recallOnAddress',
   nameMention: 'recallOnAddress',
   speaker: 'recallOnAddress',
+  // 2026-12-08：`poke`（被拍一拍）是新加的唤醒原因，忘了映射 ⇒ 按「未知原因默认不查」
+  // 处理，于是拍它一律查不到记忆。拍一拍是**明确冲着它来**的，归「被叫到」。
+  poke: 'recallOnAddress',
+  // 关注期里判出来「在说我」也是冲它来的（属于被叫到，不是我自找话）
+  attention: 'recallOnAddress',
   // 我自己找话说
   question: 'recallOnInitiative',
   anyMessage: 'recallOnInitiative',

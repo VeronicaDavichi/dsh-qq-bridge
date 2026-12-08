@@ -31,15 +31,36 @@ const ON = { recallOnPrivate: true, recallOnAddress: true, recallOnInitiative: f
 
 console.log('=== 开关映射表 ===');
 
-await t('7 个真实唤醒原因都在表里', () => {
-  // 与 wake.js 的 evaluateWake 返回的 7 个原因一一对应
-  const expected = ['private', 'atMention', 'nameMention', 'speaker', 'question', 'anyMessage', 'probability'];
+await t('**9 个真实唤醒原因都在表里**', () => {
+  // 与 wake.js 的 evaluateWake 返回的原因一一对应。
+  // ⚠️ 2026-12-08：`poke`（拍一拍）和 `attention`（关注期判出「在说我」）是今天新加的。
+  //    它们刚加时**忘了映射**，于是按「未知原因默认不查」处理 —— 拍它一律查不到记忆。
+  //    这条测试就是防「加了新唤醒原因却漏了映射」。
+  const expected = [
+    'private',
+    'atMention',
+    'nameMention',
+    'speaker',
+    'question',
+    'anyMessage',
+    'probability',
+    'poke',
+    'attention',
+  ];
   assert.deepStrictEqual(Object.keys(REASON_SWITCH).sort(), expected.sort());
 });
 
-await t('**没实现的 mustReply / poke 不在表里**（它们压根不存在）', () => {
+await t('`mustReply` 仍不在表里（这个原因压根不存在）', () => {
+  // 2026-12-08 更正：以前这条同时断言 `poke` 不存在，但 poke 现在已经实现了。
+  // `mustReply` 至今不存在，继续钉住。
   assert.strictEqual(REASON_SWITCH.mustReply, undefined);
-  assert.strictEqual(REASON_SWITCH.poke, undefined);
+});
+
+await t('**poke / attention 归「被叫到」而不是「我自找话」**', () => {
+  // 拍一拍、被判定「在说我」都是冲它来的；归到 recallOnInitiative 会让它们
+  // 跟着「主动插话」开关走 —— 那个默认关，等于又不查了。
+  assert.strictEqual(REASON_SWITCH.poke, 'recallOnAddress');
+  assert.strictEqual(REASON_SWITCH.attention, 'recallOnAddress');
 });
 
 console.log('\n=== shouldRecall ===');
