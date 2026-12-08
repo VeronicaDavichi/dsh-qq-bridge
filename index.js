@@ -41,6 +41,7 @@ import { createSkillGuideProvider } from './src/mcp-skill-runtime.js';
 import { visibleMcpServers, renderSkillGuide, defaultSkillFor } from './src/mcp-skill.js';
 import { mcpServersOf } from './src/tool-filter.js';
 import { candidateMcpServers } from './src/mcp-visible.js';
+import { makeTextSender } from './src/send-guard.js';
 import { createRedescJobs, JOB_RUNNING } from './src/redesc-job.js';
 import {
   Cursor,
@@ -773,6 +774,10 @@ export function apply(ctx, rawConfig) {
     //    「处理消息异常」，排查时完全看不出原始原因（这次就是这样被误导的）。
     //
     //    修法：提到 try 之外声明，catch 里安全判断。
+    // 「正常回复」这条出口用同一个守卫（见 src/send-guard.js）。
+    // ⚠️ 必须和 tryFastPath 里那个**同源**，否则 dryRun 的保护会分叉。
+    const sendTextGuarded = makeTextSender({ transport, dryRun: account.dryRun, key, log });
+
     /** @type {any} */
     let session = null;
 
@@ -799,9 +804,18 @@ export function apply(ctx, rawConfig) {
         return;
       }
 
+      // ⚠️ 2026-12-08 真坑：会话目录存在但**里面是空的**（之前的 session-reset 删了
+      //   `session.v4.jsonl.zstd` 却留下空目录）时，DSH 会认为会话「已存在」，
+      //   于是 `agents.create()` 成功、但 turn 在 step=0 抛：
+      //
+      //     session "…" is already owned by an active write handle
+      //
+      //   表现是「群里一片安静、日志只有一句错误」，而且**重发也不会好**
+      //   —— 因为坏目录一直在。这里在创建前把这些空目录清掉。
+      await healEmptySessionDir(bot, key);
       const agent = await getOrCreateAgent(bot, key);
       session = ctx.sessions.get(agent.id);
-      if (!session) throw new Error('拿不到 session');
+      if (!session) throw new Error('拿不到会话');
 
       // 拍一张「本轮开始前，我自己说过什么」的快照。
       // ⚠️ 必须在 runTurn 之前拍：turn 结束后 deriveMessages() 的最后一条 assistant
@@ -1236,26 +1250,11 @@ export function apply(ctx, rawConfig) {
     // 修法：把所有**纯文本**发送收进这一个函数，此后新增出口默认就是安全的。
     // （表情那条有自己更细的日志与返回语义，但它内部同样判定 dryRun；
     //   边界由 test/dryrun-guard.test.mjs 静态扫住。）
-    /**
-     * 发文本，**自动遵守 dryRun**。
-     * @param {string} scope
-     * @param {string} targetId
-     * @param {string} text
-     * @param {object} [opts]  透传给 transport.sendText（如 replyTo）
-     * @param {string} [why]   日志里说明这是哪个出口
-     * @returns {Promise<boolean>} true = 真发了；false = dryRun 挡下
-     */
-    const sendTextGuarded = async (scope, targetId, text, opts, why) => {
-      if (account.dryRun) {
-        log(
-          `[${key}] [dryRun] 本应发 1 条（${why || '文本'}）：` +
-            `${String(text).slice(0, 60)}`,
-        );
-        return false;
-      }
-      await transport.sendText(scope, targetId, text, opts);
-      return true;
-    };
+    // 2026-12-08：这里原来内联定义了一个 `sendTextGuarded`，但「正常回复」那条出口
+    //   在 `handleInbound` 里 —— **看不到**这个局部函数，于是真机上抛
+    //   `sendTextGuarded is not defined`，一条都发不出去。
+    //   现在统一由 `src/send-guard.js` 的 `makeTextSender()` 提供（模块层，作用域不会错）。
+    const sendTextGuarded = makeTextSender({ transport, dryRun: account.dryRun, key, log });
 
     if (config.repeat?.enabled && config.repeat?.followEcho !== false) {
       const echo = detectGroupEcho(fresh, {
@@ -1533,6 +1532,29 @@ export function apply(ctx, rawConfig) {
     }
     log(`[workspace] attach ${id} 未生效（会话还没持久化？下条消息再试）`);
     return false;
+  }
+
+  /**
+   * 清掉「空壳会话目录」（逻辑在 `src/session-heal.js`，可单测）。
+   *
+   * ⚠️ 2026-12-08 真坑：`session-reset` 删了会话文件却留下空目录 ⇒
+   *   DSH 认为会话还在 ⇒ create 成功、turn 在 step=0 抛「already owned」⇒
+   *   **群里一片安静，而且重发也不会好**（坏目录一直在）。
+   */
+  async function healEmptySessionDir(bot, key) {
+    try {
+      const sessionId = encodeSessionId(key, bot.account.sessionPrefix || 'qqb-');
+      const { homedir } = await import('node:os');
+      const { healEmptySessionDirs } = await import('./src/session-heal.js');
+      healEmptySessionDirs({
+        sessionsRoot: `${homedir()}/.dsh/sessions`,
+        sessionId,
+        log,
+      });
+    } catch (e) {
+      // 自检失败不能挡住正常流程
+      log(`[heal] 自检异常（忽略）：${e?.message ?? e}`);
+    }
   }
 
   async function getOrCreateAgent(bot, key) {

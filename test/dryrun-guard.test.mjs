@@ -56,38 +56,29 @@ function hits(pattern) {
 
 console.log('=== 纯文本发送只能有一个出口 ===');
 
-t('**`transport.sendText(` 只出现 1 次**（在 sendTextGuarded 内部）', () => {
+// ⚠️ 2026-12-08 结构调整：真正的 `transport.sendText()` 调用搬到了
+//    `src/send-guard.js`（模块层，作用域不会错）。见那里的注释：
+//    内联在 `tryFastPath` 里导致 `handleInbound` 看不到它，真机抛
+//    `sendTextGuarded is not defined`，一条都发不出去。
+const GUARD_SRC = fs.readFileSync(new URL('../src/send-guard.js', import.meta.url), 'utf8');
+
+t('**`src/send-guard.js` 里恰好 1 次 `transport.sendText(`**', () => {
+  const n = (GUARD_SRC.match(/transport\.sendText\s*\(/g) ?? []).length;
+  assert.strictEqual(n, 1, `send-guard.js 里有 ${n} 处，应该恰好 1 处`);
+});
+
+t('**`index.js` 里一处都没有**（所有文本发送都必须走守卫）', () => {
   const hs = hits(/transport\.sendText\s*\(/);
-  assert.strictEqual(
-    hs.length,
-    1,
-    `出现了 ${hs.length} 次（行 ${hs.join(', ')}）。` +
-      '所有文本发送必须走 sendTextGuarded()，否则演练会真的发出去。',
+  assert.deepStrictEqual(
+    hs,
+    [],
+    `index.js 第 ${hs.join(', ')} 行直接调了 transport.sendText —— 绕过守卫就等于绕过 dryRun`,
   );
 });
 
-t('那唯一一次确实在 `sendTextGuarded` 函数体内', () => {
-  const [line] = hits(/transport\.sendText\s*\(/);
-  // 向上找最近的函数定义
-  let fnLine = -1;
-  for (let i = line - 1; i >= 0; i--) {
-    if (/const sendTextGuarded\s*=/.test(LINES[i])) { fnLine = i + 1; break; }
-    // 遇到别的函数定义就停（说明 sendText 不在助手内）
-    if (/^\s*(const|function)\s+\w+\s*=?\s*(async\s*)?\(?/.test(LINES[i]) && /=>|\{$/.test(LINES[i])) break;
-  }
-  assert.ok(fnLine > 0, `第 ${line} 行的 transport.sendText 不在 sendTextGuarded 内（最近定义行 ${fnLine}）`);
-});
-
-t('**`sendTextGuarded` 内部真的判了 `account.dryRun`**', () => {
-  const def = LINES.findIndex((l) => /const sendTextGuarded\s*=/.test(l));
-  assert.ok(def >= 0, '找不到 sendTextGuarded 定义');
-  // 取函数体后 30 行
-  const body = LINES.slice(def, def + 30).join('\n');
-  // ⚠️ 必须锚住边界：第一版写的是 `/account\.dryRun/`，
-  //    把 account.dryRun 改成 account.dryRunDISABLED 时**照样匹配**（子串）⇒ 假阴性。
-  //    变异测试当场发现：助手里的 dryRun 被改名，这条还是绿的。
-  assert.ok(/if\s*\(\s*account\.dryRun\s*\)/.test(body), 'sendTextGuarded 里没有真正的 dryRun 判断');
-  assert.ok(/return false/.test(body), 'dryRun 时应该 return false（让调用方知道没真发）');
+t('`send-guard.js` 里的 dryRun 判断**真的在**（锚住边界，防子串假绿）', () => {
+  assert.ok(/if\s*\(\s*dryRun\s*\)/.test(GUARD_SRC), 'send-guard.js 里没有 dryRun 判断');
+  assert.ok(/return false/.test(GUARD_SRC), 'dryRun 时应 return false');
 });
 
 console.log('\n=== 所有文本出口都走助手 ===');
@@ -125,8 +116,9 @@ t('`transport.sendImage(` 前 20 行内必须有 `account.dryRun`', () => {
 console.log('\n=== 反假绿 ===');
 
 t('**源码里确实存在这些发送调用**（否则上面全是空过）', () => {
-  assert.ok(hits(/transport\.sendText\s*\(/).length === 1, 'sendText 数量不对');
-  assert.ok(hits(/transport\.sendImage\s*\(/).length === 1, 'sendImage 数量不对');
+  // sendText 在 send-guard.js（恰好 1 处）；sendImage 还在 index.js（恰好 1 处）
+  assert.strictEqual((GUARD_SRC.match(/transport\.sendText\s*\(/g) ?? []).length, 1, 'sendText 数量不对');
+  assert.strictEqual(hits(/transport\.sendImage\s*\(/).length, 1, 'sendImage 数量不对');
 });
 
 t('`dryRun` 在 index.js 里确实被用到（不是被我删光了）', () => {
