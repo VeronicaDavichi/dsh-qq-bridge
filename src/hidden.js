@@ -116,8 +116,13 @@ export function buildVisibleMessage(msg, increment = [], maxLines = 10) {
  * - 隐藏层 = 告诉模型该怎么做（只有模型看）
  */
 export function buildPromptHint(msg, reason) {
-  if (reason === 'atMention') return '（有人 @ 了你。直接说话，不要解释。）';
-  if (reason === 'private') return '（私聊消息。直接说话，不要解释。）';
-  if (reason.startsWith('keyword:')) return `（提到了「${reason.slice(8)}」。想接就接。）`;
-  return '（群里在聊。想接一句就接，不想接就只回一个「嗯」。）';
+  const r = String(reason ?? '');
+  // 每一条都带上「不要分析」—— 2026-12-08 实测：不写这句，模型会把群聊记录
+  // 当成要分析的素材，回「看起来他是……意思是……」，主人看到直接崩溃。
+  const NO_ANALYZE = '不要分析、不要解读别人说的话，只说你自己的那一句。';
+  if (r === 'atMention') return `（有人 @ 了你。直接说话，不要解释。${NO_ANALYZE}）`;
+  if (r === 'private') return `（私聊消息。直接说话，不要解释。${NO_ANALYZE}）`;
+  if (r === 'poke') return `（有人拍了拍你。${NO_ANALYZE}）`;
+  if (r.startsWith('keyword:')) return `（提到了「${r.slice(8)}」。想接就接。${NO_ANALYZE}）`;
+  return `（群里在聊。想接一句就接，不想接就只回一个「嗯」。${NO_ANALYZE}）`;
 }

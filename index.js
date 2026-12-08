@@ -9,7 +9,7 @@
 import { Config } from './src/config.js';
 import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake } from './src/wake.js';
-import { buildVisibleMessage, hasSystemHead, injectHiddenContext } from './src/hidden.js';
+import { buildVisibleMessage, hasSystemHead, injectHiddenContext, buildPromptHint } from './src/hidden.js';
 import { buildRecap } from './src/recap-runner.js';
 import { shouldRecall, recallAll, pickMemoryTools, REASON_SWITCH } from './src/recall.js';
 import { shouldRecap, RECAP_MODULE_VERSION } from './src/recap.js';
@@ -1079,6 +1079,28 @@ export function apply(ctx, rawConfig) {
         content: [...imageBlocks, { type: 'text', text: finalText || '[发来一张图片]' }],
         source: { kind: 'user' },
       };
+
+      // ⚠️ 2026-12-08：把「现在轮到你说话了」这句提示**真正注入**进去。
+      //
+      // `buildPromptHint()` 从 001 就写好了，但**生产代码一次都没调用过**
+      // （只在单测里用）—— 所以模型从来没见过「有人 @ 你，直接说话」这句。
+      // 后果实测：它把群聊记录当成**要分析的素材**，回了
+      //
+      //   「看起来他就是随口开个玩笑，意思是自己的鱼（或者自己）心里有太多想说的话…」
+      //
+      // 主人原话：「她怎么连分析都往上放啊我不行了」。
+      //
+      // 为什么放在 followup 之前、而不是和记忆一起注入：
+      //   记忆/回顾是**可能跳过**的（首轮 / 无结果 / 节流），而这句提示每轮都必须有。
+      // 首轮注入不了（`system/message` 还没落地，注入会让 session corrupt）——
+      //   这种情况下靠 persona 里的「不许分析」条款兜底。
+      try {
+        if (hasSystemHead(session)) {
+          injectHiddenContext(session, buildPromptHint(msg, reason));
+        }
+      } catch (e) {
+        log(`[${key}] 提示词注入失败（不影响本轮）：${String(e?.message ?? e).slice(0, 100)}`);
+      }
 
       log(`[${key}] 唤醒（${reason}）→ followup`);
       const before = session.seq;
