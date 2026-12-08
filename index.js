@@ -1554,10 +1554,33 @@ export function apply(ctx, rawConfig) {
       );
     } catch (e) {
       const msg = String(e?.message ?? e);
-      if (!msg.includes('already exists')) throw e;
-      handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions });
-      // 已存在的 session 保持它原来的 preset（DSH 契约：preset 在首轮前固定）
-      log(`[${key}] 接管已有 agent ${sessionId}（沿用原 preset，新 preset 只对新会话生效）`);
+
+      // ── 情况 A：session 已存在（上次运行留下）⇒ resume 接管 ──
+      if (msg.includes('already exists')) {
+        handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions });
+        // 已存在的 session 保持它原来的 preset（DSH 契约：preset 在首轮前固定）
+        log(`${key.includes(':') ? `[${key}] ` : ''}接管已有 agent ${sessionId}（沿用原 preset）`);
+      } else if (/already owned by an active write handle/i.test(msg)) {
+        // ── 情况 B：session 存在**且**正被另一个写者持有 ──
+        //
+        // 2026-12-08 真事：主人在 GUI 里开着「大肥鱼乐园」那个会话（QQ 配置页），
+        // 同时在 QQ 里 @ 了机器人 —— 于是日志只有一句含糊的「本轮失败」，聊天里一片安静。
+        //
+        // DSH 的 session 是**单写者**的：GUI 打开会话就持有写句柄，
+        // 桥接这边既 create 不出新 agent、resume 也拿不到，只能失败。
+        //
+        // 这不是能自动绕过的（硬抢会破坏持久化），所以把原因说清楚，
+        // 让人知道该关掉 GUI 那个标签，而不是对着「没反应」瞎猜。
+        const hint =
+          `session 「${sessionId}」正被另一个写者占用 —— 通常是 **DSH GUI 里开着这个会话**` +
+          `（单写者，GUI 打开即持锁）。先切到别的会话或关掉那个标签，再在群里 @ 它。`;
+        log(`[${key}] ⛔ ${hint}`);
+        const err = new Error(hint);
+        err.code = 'session-busy';
+        throw err;
+      } else {
+        throw e;
+      }
     }
 
     // ⚠️ ctx.effect(callback) 会**执行** callback，callback 的返回值才是清理函数。
