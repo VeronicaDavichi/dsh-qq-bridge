@@ -741,13 +741,29 @@ export function apply(ctx, rawConfig) {
     const who = account.qq;
 
     // 诊断日志：先确认「收到了」，再判断「为什么不处理」
-    log(`[in] ${who} ${msg.scope}:${msg.targetId} from ${msg.senderId} at=${msg.atSelf} "${msg.text.slice(0, 30)}"`);
+    // 拍一拍没有文本，光看 `""` 完全不知道发生了什么 —— 单独标出来。
+log(
+  msg.notice === true
+    ? `[in] ${who} ${msg.scope}:${msg.targetId} from ${msg.senderId} notice=poke ` +
+      `pokeSelf=${msg.pokeSelf === true}${msg.pokeSelf === true ? '' : '（拍的不是我，忽略）'}`
+    : `[in] ${who} ${msg.scope}:${msg.targetId} from ${msg.senderId} at=${msg.atSelf} "${msg.text.slice(0, 30)}"`,
+);
 
     // 纯表情/纯转发（既没文字也没图片）才跳过。
     // ⚠️ 2026-11-25 修：原来写的是 `if (!msg.text) return` ——
     // 一旦某条消息只有图片段、transport 又没拼 `[图片]` 占位符，图就被直接丢了。
     // 有图就必须放行，否则模型永远看不到图。
-    if (!msg.text && !(Array.isArray(msg.images) && msg.images.length)) return;
+    //
+    // ⚠️ 2026-12-08 修：**拍一拍（notice）也在这里被误杀过**。
+    //   poke 的 `text` 是空串、`images` 是空数组 ⇒ 被当成「纯媒体」直接 return，
+    //   于是 `cfg.poke=true` 也永远不理人（主人报的「打开开关拍一拍不理」就是这个）。
+    //   notice 必须放行到唤醒判定。
+    if (msg.notice !== true && !msg.text && !(Array.isArray(msg.images) && msg.images.length)) {
+      return;
+    }
+    // 群里任何一次拍一拍都会作为 notice 送过来，**包括拍别人**。
+    // 拍别人时直接结束并说明原因 —— 否则日志里像「收到了一条但什么都没发生」。
+    if (msg.notice === true && msg.pokeSelf !== true) return;
     if (!isAllowedFor(account, msg, config)) {
       // 诊断日志要能回答「为什么这条没被处理」：
       // 2026-11-25 起白名单在账号级，所以要打这个账号自己的名单
@@ -889,8 +905,13 @@ export function apply(ctx, rawConfig) {
 
       const fresh = takeIncrement(key, msg);
 
-      // 把**会话生效配置**传进快路径：表情开关/频率要按这个群自己的设置走。
-      const fast = await tryFastPath(bot, msg, fresh, key, st, effWake.values);
+      // 拍一拍**不走快路径**：它没有文本，复读 / 关键词 / 表情场景检索全都无从判断，
+      // 白跑一次 `quickDecide` 只会多花钱。直接进正式 turn，让模型说一句反应。
+      let fast = { handled: false, why: '' };
+      if (msg.notice !== true) {
+        // 把**会话生效配置**传进快路径：表情开关/频率要按这个群自己的设置走。
+        fast = await tryFastPath(bot, msg, fresh, key, st, effWake.values);
+      }
       if (fast.handled) {
         log(`[${key}] 快路径：${fast.why}`);
         return;

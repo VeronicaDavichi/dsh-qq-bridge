@@ -10,6 +10,7 @@
 //
 // 跑法：node test/poke-and-dive.test.mjs
 import assert from 'node:assert';
+import fs from 'node:fs';
 import { evaluateWake } from '../src/wake.js';
 import { toInboundNotice, SnowLumaTransport } from '../src/transport/snowluma.js';
 import { buildVisibleMessage } from '../src/hidden.js';
@@ -260,6 +261,32 @@ t('handler 抛错不影响其它 handler（也不能崩掉 WS）', () => {
   tr.onMessage(() => { throw new Error('boom'); });
   tr._dispatch({ post_type: 'notice', notice_type: 'notify', sub_type: 'poke', group_id: 1, user_id: 2, target_id: 2751722562 });
   assert.strictEqual(got.length, 1, '后面的 handler 应该照常收到');
+});
+
+console.log('\n=== handleInbound 的守卫：notice 不能被误杀 ===');
+
+const SRC = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+
+t('**「纯媒体才跳过」那条守卫给 notice 开了口子**', () => {
+  // 2026-12-08 真 bug：poke 的 text 是空串、images 是空数组 ⇒ 被当成「纯媒体」
+  //   直接 return，于是 cfg.poke=true 也永远不理人（主人报的症状）。
+  assert.ok(
+    /if \(msg\.notice !== true && !msg\.text &&/.test(SRC),
+    '守卫里没有 notice 豁免 —— 拍一拍会在到达唤醒判定之前就被丢掉',
+  );
+});
+
+t('**拍一拍不走快路径**（没有文本，复读/表情判定无从判断）', () => {
+  const i = SRC.indexOf('await tryFastPath(');
+  assert.ok(i > 0, '找不到快路径调用');
+  const before = SRC.slice(Math.max(0, i - 400), i);
+  assert.ok(/if \(msg\.notice !== true\) \{/.test(before), '没有 notice 判断包住快路径');
+});
+
+t('`evaluateWake` 里 poke 是真的一个分支（不是注释掉的）', () => {
+  const W = fs.readFileSync(new URL('../src/wake.js', import.meta.url), 'utf8');
+  assert.ok(/pokeSelf === true && cfg\.poke === true/.test(W), 'wake.js 里没有 poke 判定');
+  assert.ok(/return 'poke'/.test(W));
 });
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
