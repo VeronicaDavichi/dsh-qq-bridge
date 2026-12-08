@@ -3321,6 +3321,21 @@ export function apply(ctx, rawConfig) {
       return { ok: false, error: '需要 confirm:true 才执行（会物理删除会话记录）', needConfirm: true };
     }
 
+    // ⚠️ 2026-12-08 真事：主人在 turn 跑到一半时点了「重置会话」，
+    //    会话文件被删掉 ⇒ turn 永远等不到 assistant 消息 ⇒ 卡满 90 秒超时，
+    //    而且这期间所有新消息都被「忙，丢弃」。
+    //
+    //    重置本身是对的操作，但**不能在它正在说话的时候做**。直接拒绝，
+    //    比事后让用户对着「没反应」猜要好得多。
+    const busyState = state.get(sessionIdKeyOfAgent(sessionId));
+    if (busyState?.busy) {
+      return {
+        ok: false,
+        error: '这个会话正在回复中，等它说完再重置（现在删会把这一轮打断，还会卡 90 秒超时）',
+        busy: true,
+      };
+    }
+
     const result = { agentStopped: false, path: null, filesRemoved: false, configRemoved: 0, callsRemoved: 0, cacheRemoved: false };
 
     // ① 先停掉活着的 agent（按 id 找我们自己的 handle）
