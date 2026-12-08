@@ -40,6 +40,7 @@ import { createSceneIndexCache } from './src/sticker-retrieve.js';
 import { createSkillGuideProvider } from './src/mcp-skill-runtime.js';
 import { visibleMcpServers, renderSkillGuide, defaultSkillFor } from './src/mcp-skill.js';
 import { mcpServersOf } from './src/tool-filter.js';
+import { candidateMcpServers } from './src/mcp-visible.js';
 import { createRedescJobs, JOB_RUNNING } from './src/redesc-job.js';
 import {
   Cursor,
@@ -2199,11 +2200,27 @@ export function apply(ctx, rawConfig) {
    * @param {object} values 会话生效配置（取 mcpAllow / mcpDeny）
    * @returns {string[]}
    */
-  const mcpVisibleFor = (sessionId, values) => {
-    const known = mcpVisibleBySession.get(String(sessionId ?? ''));
-    const all = known ?? mcpServersOf(config.tools?.enabled ? config.tools.allow ?? [] : []);
-    return visibleMcpServers(all, { allow: values?.mcpAllow, deny: values?.mcpDeny });
-  };
+  // 候选 = 已注册 ∪ 全局声明 ∪ 会话手填（**提前写说明是合理的**）。
+  //
+  // ⚠️ 2026-12-08 修：原来只认「已注册」——而注册发生在 `agent/created`，
+  //    要等群里先有人说话。于是填了 `mcpAllow:['amarantine']` 仍显示
+  //    「当前没有可见的 MCP」，**一行说明都写不了**。
+  //
+  // 并集逻辑抽到 `src/mcp-visible.js`（纯函数，可单测），这里只负责取输入。
+  const mcpVisibleFor = (sessionId, values) =>
+    candidateMcpServers(
+      {
+        known: mcpVisibleBySession.get(String(sessionId ?? '')),
+        declared: mcpServersOf(config.tools?.enabled ? config.tools.allow ?? [] : []),
+        sessionAllow: values?.mcpAllow,
+        allow: values?.mcpAllow,
+        deny: values?.mcpDeny,
+      },
+      visibleMcpServers,
+    ).visible;
+
+  /** 已经**真的加载**的 MCP server（供 UI 标「未加载」）。 */
+  const mcpLoadedFor = (sessionId) => mcpVisibleBySession.get(String(sessionId ?? '')) ?? [];
 
   /**
    * 从插件 Config 里抽出「会话级同名字段」的全局默认值。
@@ -2288,6 +2305,8 @@ export function apply(ctx, rawConfig) {
           schemaVersion: mig.version,
           readOnly: mig.readOnly,
           mcpVisible,
+          // 其中哪些**真的加载了** —— UI 用它给没加载的打「未加载」标
+          mcpLoaded: mcpLoadedFor(sessionId),
           // 诊断：真实注册的 MCP（不受 allow/deny 影响）+ 总开关状态
           mcpRegistered: mcpRegisteredFor(),
           toolsEnabled: !!config.tools?.enabled,
@@ -2322,6 +2341,7 @@ export function apply(ctx, rawConfig) {
         return {
           ok: true,
           mcpVisible: vis2,
+          mcpLoaded: mcpLoadedFor(sessionId),
           skillPreview: renderSkillGuide({ skills: merged2.mcpSkills ?? {}, visibleMcps: vis2 }) ?? '',
           skillDefaults: Object.fromEntries(vis2.map((sv) => [sv, defaultSkillFor(sv)])),
         };

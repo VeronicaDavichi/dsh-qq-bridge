@@ -578,12 +578,24 @@ window.__ModuleLoader__.load({
       //
       //   默认（全局配置页）：[说明(固定200px)] [控件]
       //     那里字段少、类型杂（输入框、表格），保持原样更稳。
-      const labelFlex = field.compact ? '1 1 auto' : '0 0 200px';
       const controlFlex = field.compact ? '0 0 auto' : '1 1 auto';
+
+      // ⚠️ 2026-12-08 修「空白太多」：`0 0 200px` 里的 200px 是 **flex-basis**，
+      //    它作用于**主轴**。而下面字段行对非 inline 字段用的是 `flexDirection: column`
+      //    ⇒ basis 变成**高度** ⇒ 说明文字那一块被撑成 200px 高，下方留一大片空白。
+      //    （实测：`用哪个 LLM 提供商` 那一行 267px 高，其中标签块占 200px。）
+      //
+      //    正确做法：200px 只在**行方向**（inline 控件）时当宽度用；列方向让高度自适应。
+      const isRowLayout = isInline;
+      const labelStyle = field.compact
+        ? { flex: '1 1 auto', minWidth: 0 }
+        : isRowLayout
+          ? { flex: '0 0 200px', minWidth: 0 }
+          : { flex: '0 0 auto', width: '100%', minWidth: 0 };
 
       const labelNode = h(
         'div',
-        { style: { flex: labelFlex, minWidth: 0 } },
+        { style: labelStyle },
         label,
         field.volatile
           ? h('span', { style: { ...S.badge, marginLeft: '6px' } }, '热改')
@@ -720,6 +732,117 @@ window.__ModuleLoader__.load({
      *
      * 行内每个格子是一个输入框；布尔是勾选，0~1 数字是数字框（不做滑块，格子太窄）。
      */
+    /**
+     * 表格单元格里的「标签输入」：胶囊 + 回车添加 + 点 × 删除。
+     *
+     * 为什么单独写一个而不是直接用 TagInput：
+     *   TagInput 是给整行字段用的（占满宽度、字号 12、placeholder 很长），
+     *   塞进表格单元格会撑破行高。这里做紧凑版：胶囊更小、输入框同一行内。
+     *
+     * 关键点：**输入中的文本不写回 value**（只在回车/失焦时才提交）。
+     * 这样打字时光标不会跳，也不会把半截值当成一个 tag。
+     */
+    function CellTagInput(props) {
+      const { testid, value, placeholder, onChange } = props;
+      const list = Array.isArray(value) ? value : [];
+      const draftSt = react.useState('');
+      const draft = draftSt[0];
+      const setDraft = draftSt[1];
+
+      const commit = () => {
+        const parts = String(draft)
+          .split(/[,，\s]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        setDraft('');
+        if (!parts.length) return;
+        const seen = new Set(list);
+        const next = [...list];
+        for (const p of parts) {
+          if (seen.has(p)) continue;
+          seen.add(p);
+          next.push(p);
+        }
+        if (next.length !== list.length) onChange(next);
+      };
+      const remove = (t) => onChange(list.filter((x) => x !== t));
+
+      return h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px' } }, [
+        ...list.map((tag) =>
+          h(
+            'span',
+            {
+              key: String(tag),
+              'data-testid': `${testid}-tag`,
+              style: {
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '2px',
+                padding: '1px 2px 1px 6px',
+                borderRadius: '999px',
+                border: '1px solid var(--dsw-alias-border-l3)',
+                background: 'var(--dsw-alias-bg-layer-2)',
+                fontSize: '11px',
+                lineHeight: '16px',
+                maxWidth: '100%',
+              },
+            },
+            h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, String(tag)),
+            h(
+              'button',
+              {
+                type: 'button',
+                'data-testid': `${testid}-tag-remove`,
+                'aria-label': `删除 ${tag}`,
+                style: {
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--dsw-alias-label-tertiary)',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  lineHeight: 1,
+                  padding: '0 2px',
+                },
+                onClick: () => remove(tag),
+              },
+              '×',
+            ),
+          ),
+        ),
+        h('input', {
+          type: 'text',
+          'data-testid': testid,
+          value: draft,
+          placeholder,
+          onChange: (e) => setDraft(e.target.value),
+          onBlur: commit,
+          onKeyDown: (e) => {
+            if (e?.key === 'Enter') {
+              e.preventDefault();
+              commit();
+            }
+            // 空输入时按退格删最后一个（跟 TagInput 一样的手感）
+            if (e?.key === 'Backspace' && !draft && list.length) {
+              e.preventDefault();
+              remove(list[list.length - 1]);
+            }
+          },
+          style: {
+            flex: '1 1 80px',
+            minWidth: '80px',
+            boxSizing: 'border-box',
+            padding: '2px 6px',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l3)',
+            background: 'transparent',
+            color: 'inherit',
+            font: 'inherit',
+            fontSize: '11px',
+          },
+        }),
+      ]);
+    }
+
     function RowTable(props) {
       const { field, testid, value, onChange } = props;
       const columns = field.columns ?? [];
@@ -770,17 +893,20 @@ window.__ModuleLoader__.load({
           });
         }
         if (col.type === 'list' || col.type === 'tags') {
-          return h('input', {
-            type: 'text',
-            value: Array.isArray(v) ? v.join(',') : '',
-            placeholder: '逗号分隔',
-            onChange: (e) =>
-              setCell(
-                rowIndex,
-                col.key,
-                String(e.target.value).split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean),
-              ),
-            style,
+          // ⚠️ 2026-12-08 修：这里原来是个「逗号分隔」的纯文本框。
+          //
+          // 问题不是难看，是**改不动**：群号那种值一旦多了，用户没法单独删掉中间一个
+          // （只能在文本框里数逗号）；而且 `onChange` 每次按键都 split 一次，
+          // 光标会跳 —— 实测「914841492」想改成「914841492,485490399」时
+          // 打到一半就被重算成数组、光标移回开头。
+          //
+          // 改成标签：每个值一个胶囊（点 × 删），下面一个输入框回车添加。
+          // 与 TagInput 视觉一致，但布局收紧成单元格样式。
+          return h(CellTagInput, {
+            testid: `${testid}-${col.key}-${rowIndex}`,
+            value: Array.isArray(v) ? v.map(String) : [],
+            placeholder: col.placeholder ?? '回车添加',
+            onChange: (next) => setCell(rowIndex, col.key, next),
           });
         }
         // 人设卡：表格单元格里也要用完整的选择器（tag + 弹框），
@@ -956,12 +1082,47 @@ window.__ModuleLoader__.load({
      *   ② 输入框留空 = 用内置默认（placeholder 显示默认文本，让用户知道不填也有话说）
      *   ③ 预览在**服务端**算（渲染规则只有一份，两边各写一份必然对不上）
      */
+
+    /**
+     * 把**当前表单里**的 mcpAllow 并进 mcpVisible，供 skillMap 的候选列表使用。
+     *
+     * 为什么需要：`mcpVisible` 是打开页面时从服务端取的快照。用户在
+     * 「只保留这些 MCP」里刚打完 `amarantine`，快照里还没有它 ——
+     * 上面那块就一直显示「还没有可写的 MCP」，看起来像配不了。
+     *
+     * 这里做的是**乐观预览**：按「用户当前想保留的」算一遍。真正生效仍然要保存。
+     *
+     * @param {string[]} base    服务端给的 mcpVisible
+     * @param {string[]} allow   表单里当前的 mcpAllow
+     * @param {string[]} deny    表单里当前的 mcpDeny
+     * @returns {string[]}
+     */
+    function mergeVisibleForDraft(base, allow, deny) {
+      const asList = (v) =>
+        Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean) : [];
+      const allowList = asList(allow);
+      const denyList = asList(deny);
+      // 服务端给的 + 表单里刚填的（`mcpAllow` 非空时它本身就是可见集合，并进去等价）
+      const merged = [...new Set([...asList(base), ...allowList])];
+      const denySet = new Set(denyList);
+      const allowSet = new Set(allowList);
+      return merged.filter((n) => {
+        if (denySet.has(n)) return false;
+        if (allowSet.size > 0 && !allowSet.has(n)) return false;
+        return true;
+      });
+    }
+
     function SkillMapEditor(props) {
       const { field, testid, value, onChange } = props;
       const map = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
       const servers = Array.isArray(field.mcpVisible) ? field.mcpVisible : [];
       const defaults = field.skillDefaults && typeof field.skillDefaults === 'object' ? field.skillDefaults : {};
       const sessionId = String(field.sessionId ?? '');
+      // 哪些 MCP **真的加载了**。没加载的也允许写说明（提前配），但要标出来 ——
+      // 否则用户会以为「写了就会生效」，其实工具还没接上。
+      const loaded = Array.isArray(field.mcpLoaded) ? field.mcpLoaded.map(String) : [];
+      const isLoaded = (n) => loaded.includes(n);
 
       const pvSt = react.useState(String(field.skillPreview ?? ''));
       const preview = pvSt[0];
@@ -995,10 +1156,21 @@ window.__ModuleLoader__.load({
 
       const rows = servers.length
         ? servers.map((name) =>
-            h('div', { key: name, style: { display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '6px' } }, [
+            h(
+              'div',
+              {
+                key: name,
+                // width:'100%'：父级的 align-items 未必是 stretch（实测只给了 346px，
+                // 导致「未加载」被挤、输入框只剩 218px）。显式写死不靠继承。
+                style: { display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '6px', width: '100%' },
+              },
+              [
               h('code', {
                 style: {
-                  minWidth: '150px',
+                  // 2026-12-08：原来是 minWidth 150px，配上徽标后把输入框挤没了。
+                  // 改成 flexShrink:0 + 自适应宽度（长名字靠 ellipsis 截，title 里有全名）。
+                  flexShrink: 0,
+                  maxWidth: '180px',
                   fontSize: '12px',
                   opacity: 0.85,
                   overflow: 'hidden',
@@ -1007,6 +1179,18 @@ window.__ModuleLoader__.load({
                 },
                 title: name,
               }, name),
+              isLoaded(name)
+                ? null
+                : h(
+                    'span',
+                    {
+                      'data-testid': `${testid}-${name}-unloaded`,
+                      title: '这个 MCP 还没加载 —— 说明可以先写着，但要它生效得先在账号里加载',
+                      // nowrap + flexShrink:0：不加的话在窄容器里会被挤成一个字一行
+                      style: { ...S.badge, fontSize: '10px', whiteSpace: 'nowrap', flexShrink: 0 },
+                    },
+                    '未加载',
+                  ),
               h('input', {
                 type: 'text',
                 'data-testid': `${testid}-${name}`,
@@ -1032,10 +1216,14 @@ window.__ModuleLoader__.load({
               }),
             ]),
           )
-        : h('div', { 'data-testid': testid + '-empty', style: { ...S.hint, fontSize: '12px' } }, '当前没有可见的 MCP —— 先在账号配置里开启工具并加载 MCP，这里才会出现可填项。');
+        : h(
+            'div',
+            { 'data-testid': testid + '-empty', style: { ...S.hint, fontSize: '12px' } },
+            '还没有可写的 MCP —— 在下面「只保留这些 MCP」里填一个名字（比如 amarantine），这里就会出现可填项。',
+          );
 
-      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } }, [
-        h('div', { key: 'rows' }, rows),
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', width: '100%' } }, [
+        h('div', { key: 'rows', style: { width: '100%' } }, rows),
         h('div', { key: 'pv', style: { marginTop: '4px' } }, [
           h('div', { style: { ...S.hint, fontSize: '11px', marginBottom: '3px' } },
             busy ? '模型会看到的文本（计算中…）' : '模型会看到的文本（实时预览）'),
@@ -3662,6 +3850,22 @@ window.__ModuleLoader__.load({
                           },
                         },
                         g.fields.map(function (f) {
+                          // ⚠️ 2026-12-08：skillMap 的可填项要把**当前表单里的 mcpAllow** 并进去。
+                          //
+                          // 否则会遇到这个尴尬：用户在「只保留这些 MCP」里刚打完 `amarantine`，
+                          // 上面那块仍然显示「还没有可写的 MCP」—— 因为 `data.mcpVisible`
+                          // 是**打开页面时**从服务端取的快照，不会跟着表单编辑刷新。
+                          // 用户以为配不了，其实只是没保存。
+                          var fieldData =
+                            f.type === 'skillMap'
+                              ? Object.assign({}, data, {
+                                  mcpVisible: mergeVisibleForDraft(
+                                    data.mcpVisible,
+                                    valueOf('mcpAllow'),
+                                    valueOf('mcpDeny'),
+                                  ),
+                                })
+                              : data;
                           return renderSessionField(
                             f,
                             valueOf(f.key),
@@ -3672,7 +3876,7 @@ window.__ModuleLoader__.load({
                             testid,
                             data.overridden.indexOf(f.key) >= 0 || draft[f.key] !== undefined,
                             inheritField,
-                            data,
+                            fieldData,
                           );
                         }),
                       ),
@@ -4430,6 +4634,8 @@ window.__ModuleLoader__.load({
         ...(spec.type === 'skillMap'
           ? {
               mcpVisible: data?.mcpVisible ?? [],
+              // 哪些真的加载了（没加载的 UI 上打「未加载」）
+              mcpLoaded: data?.mcpLoaded ?? [],
               skillDefaults: data?.skillDefaults ?? {},
               skillPreview: data?.skillPreview ?? '',
               sessionId: data?.sessionId,
@@ -4509,12 +4715,23 @@ window.__ModuleLoader__.load({
       }
 
       // 其它：说明在上，控件在下
+      //
+      // ⚠️ 2026-12-08：`skillMap` 是「每个 MCP 一行」的复合控件，塞进 340px 一格会
+      //    把「未加载」徽标挤成竖排、输入框溢出到看不见。让它**占满整行**。
+      const wide = spec.type === 'skillMap';
       return h(
         'div',
         {
           key: spec.key,
           'data-testid': testid + '-field-' + spec.key,
-          style: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '5px 0', minWidth: 0 },
+          style: {
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '4px',
+            padding: '5px 0',
+            minWidth: 0,
+            ...(wide ? { gridColumn: '1 / -1' } : null),
+          },
         },
         sayNode,
         h('div', { style: { display: 'flex' } }, control),
