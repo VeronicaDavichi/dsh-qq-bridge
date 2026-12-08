@@ -9,7 +9,13 @@
 import { Config } from './src/config.js';
 import { SnowLumaTransport } from './src/transport/snowluma.js';
 import { evaluateWake } from './src/wake.js';
-import { buildVisibleMessage, hasSystemHead, injectHiddenContext, buildPromptHint } from './src/hidden.js';
+import {
+  buildVisibleMessage,
+  hasSystemHead,
+  injectHiddenContext,
+  buildPromptHint,
+  buildSelfNote,
+} from './src/hidden.js';
 import { buildRecap } from './src/recap-runner.js';
 import { shouldRecall, recallAll, pickMemoryTools, REASON_SWITCH } from './src/recall.js';
 import { shouldRecap, RECAP_MODULE_VERSION } from './src/recap.js';
@@ -1096,7 +1102,13 @@ export function apply(ctx, rawConfig) {
       //   这种情况下靠 persona 里的「不许分析」条款兜底。
       try {
         if (hasSystemHead(session)) {
-          injectHiddenContext(session, buildPromptHint(msg, reason));
+          // 两句一起注入：
+          //   ① 「轮到你说话了，别分析」
+          //   ② 「记录里你自己是哪个号码」—— 人设里虽有完整版，但贴着消息说更有效
+          const hiddenNote = [buildPromptHint(msg, reason), buildSelfNote(account)]
+            .filter(Boolean)
+            .join('\n');
+          injectHiddenContext(session, hiddenNote);
         }
       } catch (e) {
         log(`[${key}] 提示词注入失败（不影响本轮）：${String(e?.message ?? e).slice(0, 100)}`);

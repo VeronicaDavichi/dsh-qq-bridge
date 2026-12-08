@@ -115,6 +115,22 @@ export function buildVisibleMessage(msg, increment = [], maxLines = 10) {
  * - 可见层 = 对方说了什么（人看的）
  * - 隐藏层 = 告诉模型该怎么做（只有模型看）
  */
+/**
+ * 隐藏层里的「你是谁」提醒 —— 贴着这条消息再说一遍。
+ *
+ * 人设里已经写了完整版（`persona.js` 的 `selfIdentityBlock`），
+ * 但那在 system prompt 里、离对话很远；实测把这条放在**消息旁边**
+ * 效果更直接 —— 尤其是「哪几行是自己说的」这种需要就近对照的信息。
+ *
+ * @param {object} account
+ * @returns {string} 拿不到 QQ 号时返回空串（不注入噪音）
+ */
+export function buildSelfNote(account) {
+  const qq = String(account?.qq ?? '').trim();
+  if (!qq) return '';
+  return `（上面记录里，括号中是「${qq}」的那些行都是**你自己**说过的话，不是别人。）`;
+}
+
 export function buildPromptHint(msg, reason) {
   const r = String(reason ?? '');
   // 每一条都带上「不要分析」—— 2026-12-08 实测：不写这句，模型会把群聊记录

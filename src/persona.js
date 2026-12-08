@@ -48,6 +48,50 @@ export const DEFAULT_PERSONA = `You are a member of a QQ group chat. You are NOT
 
 export const PERSONA_SECTION = 'qq-persona';
 
+/**
+ * 「你自己是谁」这一段 —— 2026-12-08 主人反馈后加的。
+ *
+ * ## 为什么必须要
+ *
+ * 群聊记录长这样：
+ *
+ * ```
+ * 狐狐(3371825943): 谢谢老板w
+ * 𝒜𝓇𝓉𝓊𝓇𝒾𝒶 𝒢.(2751722562): 我搓的玻璃
+ * ```
+ *
+ * 模型没有被告知**哪一行是自己** —— 于是它把「𝒜𝓇𝓉𝓊𝓇𝒾𝒶 𝒢.」也当成别人，
+ * 表现成：接不上自己的话、把自己说过的当别人的、下一句自相矛盾。
+ * 主人原话：「关于自己的聊天内容还是很难识别到」。
+ *
+ * ## ⚠️ 为什么要以 QQ 号为锚，而不是昵称
+ *
+ * 记录里显示的是 **QQ 那边的昵称/群名片**（`𝒜𝓇𝓉𝓊𝓇𝒾𝒶 𝒢.`），
+ * 而本地配置里写的是别名（`阿图`）—— **两者不一样**。
+ * 用户还可能随时改 QQ 昵称。所以只认号码，昵称只说「可能叫这个」。
+ *
+
+ * @param {object} account
+ * @returns {string} 空串表示拿不到 QQ 号（不注入，别塞一句 「QQ 号 undefined」）
+ */
+export function selfIdentityBlock(account) {
+  const qq = String(account?.qq ?? '').trim();
+  if (!qq) return '';
+  const alias = String(account?.nickname ?? '').trim();
+  const lines = [
+    '',
+    '【你自己是谁】',
+    `你是 QQ 号 ${qq} 这个人。`,
+    `群聊记录里，括号中是「${qq}」的那些行 —— **就是你之前说过的话**，不是别人说的。`,
+  ];
+  if (alias) lines.push(`本地给你配的名字是「${alias}」，但群里显示的可能是别的昵称（以号码为准）。`);
+  lines.push(
+    '看到自己说过的话时：不要当成别人说的，不要复述或解释它们，顺着自己的话往下接。',
+    '也要记住自己的立场和之前说过什么，别下一句就自相矛盾。',
+  );
+  return lines.join('\n');
+}
+
 /** 放在最后（越大越靠后）；因为 complete=true，实际会是唯一 section */
 const PERSONA_ORDER = 1000;
 
@@ -171,10 +215,15 @@ export async function installPersona(agentCtx, account, config, fallbackPersona,
 
   // ⚠️ 2026-11-25：personaTextFor 改成异步（人设卡要读文件）
   const resolved = await personaTextFor(account, config, fallbackPersona, { ...deps, log });
-  const text = String(resolved?.text ?? '').trim();
-  if (!text) {
+  const baseText = String(resolved?.text ?? '').trim();
+  if (!baseText) {
     return { installed: false, reason: 'empty-persona', disposers: [] };
   }
+
+  // 「你自己是谁」追加在**所有来源**之后（卡片 / 全局前缀 / 内置兜底都一样要）——
+  // 少这一段，模型就分不清记录里哪一行是自己（见 selfIdentityBlock 的注释）。
+  const selfBlock = selfIdentityBlock(account);
+  const text = selfBlock ? `${baseText}${selfBlock}` : baseText;
 
   const disposers = [];
 

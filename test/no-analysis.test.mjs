@@ -88,11 +88,15 @@ t('**index.js 里调用了 buildPromptHint**（防它再变回死代码）', () 
   );
 });
 
-t('它被真的注入进隐藏层（`injectHiddenContext(..., buildPromptHint(...))`）', () => {
-  assert.ok(
-    /injectHiddenContext\(\s*session\s*,\s*buildPromptHint\(/.test(SRC),
-    '调用了但没注入 —— 等于没调用',
-  );
+t('它被真的注入进隐藏层（内容最终交给 injectHiddenContext）', () => {
+  // 2026-12-08：原来是 `injectHiddenContext(session, buildPromptHint(...))` 直接调；
+  // 后来把「别分析」和「你是谁」合成一句 hiddenNote 一起注入，所以这里
+  // 改成检查**数据流**：buildPromptHint 的结果进了那个被注入的数组。
+  const i = SRC.indexOf('buildPromptHint(msg, reason)');
+  assert.ok(i > 0, '找不到 buildPromptHint 调用');
+  const seg = SRC.slice(i, i + 700);
+  assert.ok(/injectHiddenContext\s*\(/.test(seg), '调用了但没注入 —— 等于没调用');
+  assert.ok(/\.filter\(Boolean\)/.test(seg) || /\.join\(/.test(seg), '应该拼成一句再注入');
 });
 
 t('注入带了 `hasSystemHead` 守卫（首轮注入会让 session corrupt）', () => {
