@@ -56,10 +56,30 @@ export function resolveToolAllow(eff, baseAllow, available) {
   // 起点：账号/全局的上限。空数组就是零工具，不能放宽。
   let out = uniq(baseAllow);
 
-  // 有 available 时先滤掉不存在的（避免把不存在的名字塞给 restrict）
+  // 有 available 时做两件事：
+  //
+  //   ① **把 server 名展开成工具名** —— 配置页里「只保留这些 MCP」填的是 server 名
+  //      （`amarantine`），而 `tools.restrict()` 只认 `mcp__amarantine__*` 这种工具名。
+  //      2026-12-08 真 bug：不展开就整段抛错，**工具收紧完全没生效**。
+  //   ② 展开不出来的名字一律丢掉 —— restrict 收到未知名字直接抛，
+  //      那会把「零工具」契约破掉（本该零工具，结果一个都没收紧）。
   if (Array.isArray(available) && available.length) {
-    const set = new Set(available.map(String));
-    out = out.filter((n) => set.has(n));
+    const avail = available.map(String);
+    const set = new Set(avail);
+    /** @type {string[]} */
+    const expanded = [];
+    for (const n of out) {
+      if (set.has(n)) {
+        // 本来就是合法工具名
+        expanded.push(n);
+        continue;
+      }
+      // 当 server 名处理：展开它的所有工具（顺序跟 available 走，保证输出稳定）
+      const hits = avail.filter((t) => isMcpToolOf(t, n));
+      if (hits.length) expanded.push(...hits);
+      // 既不是工具名、也没有同名 server ⇒ 丢弃
+    }
+    out = uniq(expanded);
   }
 
   // ② mcpAllow 非空 → 只留这些 server

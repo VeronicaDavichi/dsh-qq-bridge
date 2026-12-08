@@ -646,7 +646,25 @@ export function apply(ctx, rawConfig) {
       //    agent 是消息驱动的，apply 期间不会有消息，所以成立。
       //    以后若把这段挪到 apply 期间执行的路径上，会变成 TDZ 报错（ReferenceError）。
       const effTools = await effectiveFor(id);
-      const filtered = resolveToolAllow(effTools.values, baseAllow);
+
+      // ⚠️ 2026-12-08 真 bug：原来没把 `available` 传进去，于是 `baseAllow` 里的
+      //    **MCP server 名**（配置页里填的 `amarantine`）被原样塞给 `tools.restrict()`，
+      //    而 restrict 要的是**工具名**（`mcp__amarantine__memory_recall`）⇒ 整段抛错：
+      //
+      //      restrict 失败：tools.restrict() names unknown global tool "amarantine"
+      //
+      //    后果不是「少点工具」，而是**工具收紧整个没生效**（零工具契约破了）+ 日志噪音。
+      //
+      //    现在先把真实工具名读出来传进去，由 resolveToolAllow 把 server 名展开成
+      //    该 server 的全部工具；展开不出来的一律丢掉（restrict 收到未知名字会抛）。
+      let registeredTools = [];
+      try {
+        registeredTools = (agent.ctx.tools?.schemas?.() ?? []).map((x) => String(x?.name ?? ''));
+      } catch (e) {
+        log(`[agent] ${id} 读工具清单失败（按不过滤处理）：${String(e?.message ?? e).slice(0, 80)}`);
+      }
+
+      const filtered = resolveToolAllow(effTools.values, baseAllow, registeredTools);
       const dispose = agent.ctx.tools.restrict({ allow: filtered.allow });
       ctx.effect(() => dispose);
       // 003：把「这个会话真实可见的 MCP」记下来，供 UI 与预览用。
@@ -743,6 +761,21 @@ export function apply(ctx, rawConfig) {
     log(`[${key}] 唤醒原因：${reason}`);
 
     st.busy = true;
+
+    // ⚠️ 2026-12-08 真 bug：`session` 原来是在 try 内部 `const` 声明的，
+    //    但 catch 里用 `if (session) markSessionFaultDown(session, 'llm')` ——
+    //    一旦失败发生在拿 session 之前（比如 agent 创建/首轮就挂了），
+    //    catch 里访问未声明的 `session` 会抛：
+    //
+    //      ReferenceError: session is not defined
+    //
+    //    后果很严重：**真正的错误被这个 ReferenceError 顶掉**，日志里只剩一句
+    //    「处理消息异常」，排查时完全看不出原始原因（这次就是这样被误导的）。
+    //
+    //    修法：提到 try 之外声明，catch 里安全判断。
+    /** @type {any} */
+    let session = null;
+
     try {
       // ── 三层判定（2026-11-24）：从快到慢，命中就短路，省掉整个 LLM turn ──
       // ① 群里已经在复读（纯规则、0 成本）→ 代码直接跟读
@@ -767,7 +800,7 @@ export function apply(ctx, rawConfig) {
       }
 
       const agent = await getOrCreateAgent(bot, key);
-      const session = ctx.sessions.get(agent.id);
+      session = ctx.sessions.get(agent.id);
       if (!session) throw new Error('拿不到 session');
 
       // 拍一张「本轮开始前，我自己说过什么」的快照。
@@ -1572,8 +1605,10 @@ export function apply(ctx, rawConfig) {
         // 这不是能自动绕过的（硬抢会破坏持久化），所以把原因说清楚，
         // 让人知道该关掉 GUI 那个标签，而不是对着「没反应」瞎猜。
         const hint =
-          `session 「${sessionId}」正被另一个写者占用 —— 通常是 **DSH GUI 里开着这个会话**` +
-          `（单写者，GUI 打开即持锁）。先切到别的会话或关掉那个标签，再在群里 @ 它。`;
+          `session 「${sessionId}」的写权已被占用 —— ` +
+          `DSH 的会话持久化是单写者（session-persistence 的 writers map），` +
+          `**在 GUI 里打开这个会话就会占住它**。` +
+          `先切到别的会话（或新建一个会话）再在群里 @ 它。`;
         log(`[${key}] ⛔ ${hint}`);
         const err = new Error(hint);
         err.code = 'session-busy';
