@@ -222,5 +222,37 @@ t('buildVisibleMessage 不传 extra 时行为与以前一致', () => {
   assert.strictEqual(buildVisibleMessage(m, [], 10), '甲(1)：你好');
 });
 
+console.log('\n=== 引用判定：别人互相引用不该唤醒它 ===');
+
+const W = fs.readFileSync(new URL('../src/wake.js', import.meta.url), 'utf8');
+
+t('唤醒判据确实是 atSelf || quoteSelf（所以要能把 quoteSelf 纠对）', () => {
+  assert.ok(/msg\.atSelf \|\| msg\.quoteSelf/.test(W), '唤醒判据变了，这条测试要跟着改');
+});
+
+t('**index.js 在唤醒判定前纠正 quoteSelf**', () => {
+  // 2026-12-09 真 bug：toInbound 对任何 reply 都置 quoteSelf=true，
+  // 于是「甲引用丙」也会把机器人唤醒。群里互相引用很频繁 ⇒ 空烧钱。
+  const i = SRC.indexOf('const mine = String(quotedMsg.senderId) === String(account.qq);');
+  assert.ok(i > 0, '没有把被引用者的 senderId 和机器人比对');
+  const after = SRC.slice(i, i + 400);
+  assert.ok(/msg\.quoteSelf = mine/.test(after), '算出来了却没写回 msg.quoteSelf');
+});
+
+t('纠正发生在 evaluateWake **之前**（否则这一轮已经误唤醒了）', () => {
+  const iCorrect = SRC.indexOf('msg.quoteSelf = mine');
+  const iWake = SRC.indexOf('evaluateWake(msg,');
+  assert.ok(iCorrect > 0 && iWake > 0, '找不到两处代码');
+  assert.ok(iCorrect < iWake, '纠正放在唤醒之后了 —— 白改，这一轮还是会被误唤醒');
+});
+
+t('**取不到原话时保持保守（quoteSelf 仍为 true）** —— 宁可多醒也别漏', () => {
+  // 分支里没有把 quoteSelf 改成 false，就是保守
+  const i = SRC.indexOf('被引用消息取不到');
+  assert.ok(i > 0, '没有「取不到」的日志分支');
+  const before = SRC.slice(Math.max(0, i - 300), i);
+  assert.ok(!/msg\.quoteSelf = false/.test(before), '取不到时被设成 false 了 —— 会漏掉真正在回它的话');
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);

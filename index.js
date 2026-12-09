@@ -827,6 +827,39 @@ log(
       return;
     }
 
+    // ═══ 先纠正「引用到底是不是在引用我」══════════════════════════════
+    //
+    // ⚠️ 2026-12-09 真 bug：`toInbound` 对**任何** reply 段都置 `quoteSelf = true`（P0 的粗放做法）。
+    //    而 `evaluateWake` 的判据是 `msg.atSelf || msg.quoteSelf` ⇒
+    //    **群里任何人引用任何人的消息，它都会被唤醒。**
+    //
+    //    热闹的群里互相引用很频繁，那等于每几条就空唤醒一次（真金白银）。
+    //
+    //    现在：既然已经能 `getMsg` 拿到被引用消息的 senderId，就一比定真假。
+    //    ⚠️ 取不到时**保持 true**（宁可多醒一次，也别漏掉真正在回它的话），并记日志。
+    /** 被引用的原话（拿不到为 null） */
+    let quotedMsg = null;
+    if (msg.replyToId) {
+      try {
+        quotedMsg = await transport.getMsg(msg.replyToId, { timeoutMs: 2500 });
+      } catch {
+        /* getMsg 内部已记日志，永不抛 */
+      }
+      if (quotedMsg?.senderId) {
+        const mine = String(quotedMsg.senderId) === String(account.qq);
+        if (mine !== msg.quoteSelf) {
+          log(
+            `[${key}] 引用判定纠正：被引用的是 ${quotedMsg.senderName || quotedMsg.senderId}` +
+              `(${quotedMsg.senderId}) ⇒ ${mine ? '是在回我' : '不是回我（不唤醒）'}`,
+          );
+        }
+        msg.quoteSelf = mine;
+      } else {
+        // 取不到原话：保持 toInbound 的保守判断（true）
+        log(`[${key}] 被引用消息取不到（${msg.replyToId}），按「可能是在回我」处理`);
+      }
+    }
+
     // 唤醒判定读**三层合并后的配置**（002 Task 4.1）。
     // ⚠️ 这里必须用 effectiveFor，不能再用全局 config ——
     // 否则会话级改的 probability / keywords / mode 一点效果都没有。
@@ -1053,17 +1086,7 @@ log(
       //   ① **被引用的原话** —— 之前只记了个 quoteSelf 布尔，模型不知道在接哪一句，
       //      于是硬编（真事：回了「乐完了记得去睡」，而上下文里没有「睡」的线索）。
       //   ② **@号码补名字** —— QQ 的 at 段只有号码，模型不知道 @3599604450 是谁。
-      let quotedMsg = null;
-      if (msg.replyToId) {
-        try {
-          quotedMsg = await transport.getMsg(msg.replyToId, { timeoutMs: 2500 });
-          if (quotedMsg) {
-            log(`[${key}] 还原被引用消息 ${msg.replyToId}（${quotedMsg.senderName || quotedMsg.senderId}）`);
-          }
-        } catch {
-          /* getMsg 内部已记日志，永不抛 */
-        }
-      }
+      // 被引用原话已经在进入 handleInbound 时取好了（见上面的「引用判定纠正」）。
 
       const triggerText = buildVisibleMessage(msg, fresh, 10, {
         quote: quotedMsg,
