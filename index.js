@@ -3157,6 +3157,112 @@ log(
    * @param {{account?: string}} [opts] 只重启某个账号；不传 = 全部
    * @returns {Promise<{ok: boolean, results: Array, ms: number}>}
    */
+  /**
+   * 把 settings 里**最新的**账号配置同步到运行中的 bot。
+   *
+   * ## 为什么需要（2026-12-09 主人报的）
+   *
+   * 「我现在更新了接管的群号，点了重启桥接，没生效」
+   *
+   * 原因：`bots[].account` 是插件启动时从 config 拷的**快照**，
+   * 而 `restartBridges` 只是断线重连，**从不重读配置**。
+   * 于是改了群号必须重启整个 DSH —— 这对「点一下重启桥接」的预期来说是错的。
+   *
+   * ## 同步哪些字段
+   *
+   * 只同步「每条消息现读」的：`groups` / `privateAllow` / `dryRun` /
+   * `sessionPrefix` / `nickname` / `personaCard` / `personaCards`。
+   *
+   * ⚠️ 连接参数（`wsUrl` / `httpUrl` / token）**不同步** ——
+   *   它们被 `SnowLumaTransport` 构造时固化了，改了必须重建 transport，
+   *   也就是重启 DSH。这种情况如实返回 `needFullRestart`，不假装已生效。
+   *
+   * @param {Array} targets
+   */
+  const applyFreshAccountConfig = async (targets) => {
+    const settings = ctx.get('settings');
+    if (!settings) return { ok: false, reason: 'settings 服务未就绪' };
+
+    let fresh = null;
+    try {
+      fresh = findSettingsEntry(settings)?.value ?? null;
+    } catch (e) {
+      return { ok: false, reason: `读配置失败：${String(e?.message ?? e).slice(0, 80)}` };
+    }
+    if (!fresh || !Array.isArray(fresh.accounts)) {
+      return { ok: false, reason: '配置里没有 accounts' };
+    }
+
+    const applied = [];
+    const needFullRestart = [];
+
+    for (const bot of targets) {
+      const qq = String(bot.account.qq);
+      const src = fresh.accounts.find((a) => String(a?.qq ?? '') === qq);
+      if (!src) continue; // 配置里已经删掉这个账号 —— 交给上层提示重启
+
+      // 连接参数变了 ⇒ 只能重启 DSH（transport 内部已固化）
+      const connChanged =
+        String(src.wsUrl ?? '') !== String(bot.account.wsUrl ?? '') ||
+        String(src.httpUrl ?? '') !== String(bot.account.httpUrl ?? '');
+      if (connChanged) {
+        needFullRestart.push({ account: qq, fields: ['wsUrl', 'httpUrl'], why: '连接地址改了' });
+      }
+
+      const beforeGroups = [...(bot.account.groups ?? [])].map(String);
+      const beforeDry = bot.account.dryRun === true;
+
+      bot.account.groups = Array.isArray(src.groups) ? src.groups.map(String) : [];
+      bot.account.privateAllow = Array.isArray(src.privateAllow)
+        ? src.privateAllow.map(String)
+        : [];
+      bot.account.dryRun = src.dryRun === true;
+      if (src.sessionPrefix !== undefined) {
+        bot.account.sessionPrefix = String(src.sessionPrefix || 'qqb-');
+      }
+      if (src.nickname !== undefined) bot.account.nickname = String(src.nickname || '');
+      if (src.personaCard !== undefined) bot.account.personaCard = String(src.personaCard || '');
+      if (Array.isArray(src.personaCards)) {
+        bot.account.personaCards = src.personaCards.map(String);
+      }
+
+      // ⚠️ transport 的演练闸门是**构造时固化**的（`this.dryRun`），
+      //    光改 account.dryRun 会让「界面显示真发、实际还被挡」。必须一起同步。
+      bot.transport.dryRun = bot.account.dryRun === true;
+
+      const groupsChanged =
+        beforeGroups.length !== bot.account.groups.length ||
+        beforeGroups.some((g, i) => g !== bot.account.groups[i]);
+      if (groupsChanged) {
+        log(
+          `[restart] ${qq} 群白名单已更新：${JSON.stringify(beforeGroups)} → ` +
+            `${JSON.stringify(bot.account.groups)}`,
+        );
+      }
+      if (beforeDry !== bot.account.dryRun) {
+        log(`[restart] ${qq} 演练模式：${beforeDry} → ${bot.account.dryRun}`);
+      }
+
+      applied.push({
+        account: qq,
+        groups: bot.account.groups,
+        dryRun: bot.account.dryRun,
+        groupsChanged,
+      });
+    }
+
+    // 配置里有、但运行中没有的账号 ⇒ 需要重启 DSH 才能建出来
+    const runningQq = new Set(bots.map((b) => String(b.account.qq)));
+    for (const a of fresh.accounts) {
+      const q = String(a?.qq ?? '').trim();
+      if (q && !runningQq.has(q)) {
+        needFullRestart.push({ account: q, fields: ['新增账号'], why: '运行中还没有这个账号' });
+      }
+    }
+
+    return { ok: true, applied, needFullRestart };
+  };
+
   const restartBridges = async (opts = {}) => {
     // 防连点：前端也会 disable，但后端这一层是硬保证
     if (restarting) {
@@ -3179,6 +3285,14 @@ log(
     restarting = true;
     const t0 = Date.now();
     const results = [];
+
+    // ⚠️ 先同步最新配置再重连 —— 否则「改了群号点重启桥接」不会生效
+    //    （2026-12-09 主人报的问题：改完群号点重启，新群还是不理）。
+    const sync = await applyFreshAccountConfig(targets);
+    if (sync.ok === false) {
+      log(`[restart] ⚠️ 同步配置失败（继续重连）：${sync.reason}`);
+    }
+
     log(`[restart] 开始重启 ${targets.length} 个连接…`);
 
     for (const bot of targets) {
@@ -3218,7 +3332,14 @@ log(
       `[restart] 完成（${ms}ms）：` +
         results.map((r) => `${r.account}=${r.ok ? '已连接' : '失败'}`).join(' / '),
     );
-    return { ok, results, ms };
+    return {
+      ok,
+      results,
+      ms,
+      // 配置同步的结果：`applied` 是已生效的账号字段，
+      // `needFullRestart` 非空表示「有些改动重启桥接搞不定，得重启 DSH」。
+      configSync: sync.ok === false ? { ok: false, error: sync.reason } : sync,
+    };
   };
 
   /** 统一入口：GET/POST /qq-bridge/sticker */

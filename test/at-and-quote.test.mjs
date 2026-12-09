@@ -254,5 +254,46 @@ t('**取不到原话时保持保守（quoteSelf 仍为 true）** —— 宁可�
   assert.ok(!/msg\.quoteSelf = false/.test(before), '取不到时被设成 false 了 —— 会漏掉真正在回它的话');
 });
 
+console.log('\n=== 重启桥接必须重读账号配置 ===');
+
+const SRC2 = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+
+await t('**restartBridges 里会先同步账号配置**', () => {
+  // 2026-12-09 主人报：「更新了接管的群号，点了重启桥接，没生效」
+  // 原因：bots[].account 是启动时的快照，restartBridges 只重连、不重读配置。
+  assert.ok(/applyFreshAccountConfig/.test(SRC2), '没有同步配置的函数');
+  const i = SRC2.indexOf('const sync = await applyFreshAccountConfig(');
+  assert.ok(i > 0, 'restartBridges 里没调用它');
+  const after = SRC2.slice(i, i + 200);
+  assert.ok(/applyFreshAccountConfig\(targets\)/.test(after), '没传 targets');
+});
+
+await t('同步在**重连之前**（否则白改）', () => {
+  const iSync = SRC2.indexOf('const sync = await applyFreshAccountConfig(');
+  const iConn = SRC2.indexOf('await bot.transport.connect();');
+  assert.ok(iSync > 0 && iConn > 0, '找不到两处代码');
+  assert.ok(iSync < iConn, '同步放在重连之后了');
+});
+
+await t('**transport 的 dryRun 也要同步**（它是构造时固化的）', () => {
+  // 只改 account.dryRun 会让「界面说真发、实际还被闸门挡」
+  assert.ok(/bot\.transport\.dryRun = bot\.account\.dryRun === true/.test(SRC2), '没同步 transport.dryRun');
+});
+
+await t('同步的字段包含 groups / privateAllow / dryRun', () => {
+  const i = SRC2.indexOf('const applyFreshAccountConfig = async');
+  const seg = SRC2.slice(i, i + 3000);
+  for (const f of ['groups', 'privateAllow', 'dryRun']) {
+    assert.ok(new RegExp(`bot\\.account\\.${f} =`).test(seg), `没同步 ${f}`);
+  }
+});
+
+await t('**连接参数不同步，而是报 needFullRestart**（不假装已生效）', () => {
+  const i = SRC2.indexOf('const applyFreshAccountConfig = async');
+  const seg = SRC2.slice(i, i + 3000);
+  assert.ok(/needFullRestart\.push/.test(seg), '没有 needFullRestart 上报');
+  assert.ok(/wsUrl/.test(seg) && /httpUrl/.test(seg), '没检查连接参数是否变了');
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);
