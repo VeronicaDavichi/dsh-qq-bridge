@@ -83,7 +83,34 @@ export function injectHiddenContext(session, text) {
  * @param {Array} increment   「上次触发之后 → 现在」的消息，最后一条是当前这条
  * @param {number} maxLines   最多显示几行（超出只保留最新的）
  */
-export function buildVisibleMessage(msg, increment = [], maxLines = 10) {
+/**
+ * 可见层内容：屏幕上显示的东西，也是模型唯一能看到的「聊天记录」。
+ *
+ * ## 2026-12-09 补的两件事（主人反馈 @ 和名字干扰）
+ *
+ * ### ① 被引用的原话要带上
+ *
+ * 之前 `toInbound` 对引用段只记 `quoteSelf=true`，**原话丢掉了**。于是：
+ *
+ *     乌角鲨邀请您加入大群(505456846)：@3599604450 我听过了，非常乐
+ *
+ * 模型不知道「我听过了」是在接哪一句，硬接出一句「乐完了记得去睡」。
+ * 现在会多一行 `↩ 被引用：张三(123): 原话`。
+ *
+ * ### ② `@数字` 补上名字
+ *
+ * QQ 的 at 段只有号码（SnowLuma 的 `toSegment` 只输出 `{ qq }`），
+ * 模型看到 `@3599604450` 并不知道是谁。如果这个名字在我们近期记录里出现过，
+ * 就渲染成 `@名字(3599604450)`。
+ *
+ * @param {object} msg
+ * @param {Array} increment
+ * @param {number} maxLines
+ * @param {object} [extra]
+ * @param {{senderName?: string, senderId?: string, text?: string} | null} [extra.quote] 被引用的原话
+ * @param {Record<string, string>} [extra.nameOf]  QQ号 → 昵称（补 @ 用）
+ */
+export function buildVisibleMessage(msg, increment = [], maxLines = 10, extra = {}) {
   // 拍一拍（notice，不是消息）：没有 text，得给它一句人能看懂的描述。
   //
   // ⚠️ 这句**只在可见层**出现，不进「增量」—— 否则两个人连拍会让复读判定
@@ -102,10 +129,28 @@ export function buildVisibleMessage(msg, increment = [], maxLines = 10) {
   const prior = increment.length > 0 ? increment.slice(0, -1) : [];
   const shown = prior.slice(-Math.max(1, maxLines - 1));
 
-  const history = shown.map((m) => `${m.name || m.id}(${m.id}): ${m.text}`);
-  const current = `${who}(${msg.senderId})：${msg.text}`;
+  // 引用原文：贴在当前消息**上面**，紧挨着，模型一眼能对上
+  const q = extra?.quote;
+  const quoteLine =
+    q && q.text
+      ? `↩ 被引用 ${q.senderName || q.senderId || '某人'}(${q.senderId || '?'}): ${String(q.text).slice(0, 80)}`
+      : '';
 
-  return history.length > 0 ? `${history.join('\n')}\n\n${current}` : current;
+  // @ 补名字：号码 → 昵称。查不到就保持 `@号码`（不能凭空编）
+  const nameOf = extra?.nameOf && typeof extra.nameOf === 'object' ? extra.nameOf : {};
+  const withAtNames = (text) =>
+    String(text ?? '').replace(/@(\d{3,})/g, (all, qq) => {
+      const n = nameOf[qq];
+      return n ? `@${n}(${qq})` : all;
+    });
+
+  const history = shown.map((m) => `${m.name || m.id}(${m.id}): ${withAtNames(m.text)}`);
+  const current = `${who}(${msg.senderId})：${withAtNames(msg.text)}`;
+
+  const lines = [...history];
+  if (quoteLine) lines.push(quoteLine);
+  if (!lines.length) return current;
+  return `${lines.join('\n')}\n\n${current}`;
 }
 
 /**

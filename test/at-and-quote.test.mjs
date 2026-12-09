@@ -1,0 +1,226 @@
+// 「@ 识别」与「引用原文」的回归保护（2026-12-09）。
+//
+// ## 主人报的两件事
+//
+// ① 「@xxx 这个形态似乎不太能被识别成 mentioning xxx 说话，会被名字上的词汇干扰」
+// ② 看截图发现它回了「乐完了记得去睡」—— 而输入里根本没有「睡」的线索
+//
+// ## 查出来的根因
+//
+// **②** 的那一轮日志：
+//
+// ```
+// [in] from 505456846 at=false "@3599604450  我听过了，非常乐"
+// 唤醒原因：atMention          ← 不是因为 @，是因为「引用了机器人的消息」
+// 已回复 1 条 / 8 字            ← 「乐完了记得去睡。」（自己编的）
+// ```
+//
+// `toInbound` 对引用段只记了 `quoteSelf = true`，**原话没保存** ——
+// 模型只知道「有人在回我」，不知道回的是哪一句，于是硬接。
+//
+// **①** QQ 的 at 段只有号码，模型看到 `@3599604450` 不知道是谁；
+// 而发言者标签用的是 QQ 昵称，群里有人的昵称本身就是句子
+// （`乌角鲨邀请您加入大群`），很容易被当成内容。
+//
+// ## 修法
+//
+// - `toInbound` 捕获 `replyToId`；`transport.getMsg()` 还原原话
+// - 可见层渲染 `↩ 被引用 名字(号): 原话`
+// - `@号码` 在能查到名字时渲染成 `@名字(号码)`
+// - 人设里把格式讲清楚（含「昵称可能是句子，不是内容」）
+//
+// 跑法：node test/at-and-quote.test.mjs
+import assert from 'node:assert';
+import fs from 'node:fs';
+import { buildVisibleMessage } from '../src/hidden.js';
+import { toInbound } from '../src/transport/snowluma.js';
+import { DEFAULT_PERSONA } from '../src/persona.js';
+
+let pass = 0;
+let fail = 0;
+function t(name, fn) {
+  try { fn(); console.log(`  ✅ ${name}`); pass++; }
+  catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
+}
+
+const SELF = '2751722562';
+const groupMsg = (segments, over = {}) => ({
+  post_type: 'message',
+  message_type: 'group',
+  group_id: 485490399,
+  user_id: 505456846,
+  message_id: 999,
+  message: segments,
+  sender: { card: '乌角鲨邀请您加入大群', nickname: '乌角鲨' },
+  ...over,
+});
+
+console.log('=== toInbound：引用要留下 id ===');
+
+t('**引用段会记下 replyToId**（原话靠它去取）', () => {
+  const m = toInbound(
+    groupMsg([
+      { type: 'reply', data: { id: '123456' } },
+      { type: 'text', data: { text: '我听过了，非常乐' } },
+    ]),
+    SELF,
+  );
+  assert.strictEqual(m.replyToId, '123456', '没记下被引用的消息 id');
+  assert.strictEqual(m.quoteSelf, true);
+});
+
+t('**负数的 message_id 也要能保留**（QQ 的 id 有符号）', () => {
+  const m = toInbound(groupMsg([{ type: 'reply', data: { id: '-1702261140' } }]), SELF);
+  assert.strictEqual(m.replyToId, '-1702261140');
+});
+
+t('没有引用 ⇒ replyToId 是空串（不是 undefined）', () => {
+  const m = toInbound(groupMsg([{ type: 'text', data: { text: '普通消息' } }]), SELF);
+  assert.strictEqual(m.replyToId, '');
+});
+
+t('**@别人不会被当成在叫自己**（atSelf 只看号码）', () => {
+  const m = toInbound(
+    groupMsg([
+      { type: 'at', data: { qq: '3599604450' } },
+      { type: 'text', data: { text: ' 我听过了' } },
+    ]),
+    SELF,
+  );
+  assert.strictEqual(m.atSelf, false, '@的不是我，却标记成 atSelf');
+  assert.ok(m.text.includes('3599604450'), '别人的 @ 号码应该留在文本里');
+});
+
+t('@自己 ⇒ atSelf=true，且自己的号不进正文', () => {
+  const m = toInbound(
+    groupMsg([{ type: 'at', data: { qq: SELF } }, { type: 'text', data: { text: ' 醒醒' } }]),
+    SELF,
+  );
+  assert.strictEqual(m.atSelf, true);
+  assert.ok(!m.text.includes(SELF), '自己的号码不该出现在正文里');
+});
+
+console.log('\n=== 可见层：引用原文要贴上 ===');
+
+const CUR = {
+  scope: 'group',
+  senderId: '505456846',
+  senderName: '乌角鲨邀请您加入大群',
+  text: '@3599604450 我听过了，非常乐',
+};
+
+t('**有引用时多一行「被引用」**（这条直接防「自己编上下文」）', () => {
+  const out = buildVisibleMessage(CUR, [], 10, {
+    quote: { senderName: '阿图', senderId: SELF, text: '乐完了记得去睡。' },
+  });
+  assert.ok(out.includes('被引用'), '没有「被引用」标记');
+  assert.ok(out.includes('乐完了记得去睡。'), '原话没进来');
+  assert.ok(out.includes('阿图'), '被引用的人没写');
+});
+
+t('引用行排在当前消息**之前**（紧挨着，方便对照）', () => {
+  const out = buildVisibleMessage(CUR, [], 10, {
+    quote: { senderName: '阿图', senderId: SELF, text: '原话' },
+  });
+  const iQuote = out.indexOf('被引用');
+  const iCur = out.indexOf('乌角鲨邀请您加入大群');
+  assert.ok(iQuote >= 0 && iCur > iQuote, '引用没有排在当前消息前面');
+});
+
+t('没有引用 ⇒ 不出现「被引用」（别留空壳）', () => {
+  const out = buildVisibleMessage(CUR, [], 10, {});
+  assert.ok(!out.includes('被引用'));
+});
+
+t('引用原话过长要截断（防止一条长文吃掉上下文）', () => {
+  const out = buildVisibleMessage(CUR, [], 10, {
+    quote: { senderName: '甲', senderId: '1', text: 'x'.repeat(500) },
+  });
+  assert.ok(out.length < 400, `太长：${out.length}`);
+});
+
+console.log('\n=== 可见层：@ 号码补名字 ===');
+
+t('**名字表里有 ⇒ 渲染成 @名字(号码)**', () => {
+  const out = buildVisibleMessage(CUR, [], 10, { nameOf: { '3599604450': '小张' } });
+  assert.ok(out.includes('@小张(3599604450)'), `实际：${out}`);
+});
+
+t('**名字表里没有 ⇒ 保持 @号码**（绝不凭空编名字）', () => {
+  const out = buildVisibleMessage(CUR, [], 10, { nameOf: {} });
+  assert.ok(out.includes('@3599604450'), '号码丢了');
+  assert.ok(!out.includes('undefined'), '出现了 undefined');
+});
+
+t('@ 补名字在历史行里也生效（不只当前这条）', () => {
+  const increment = [
+    { name: '甲', id: '1', text: '@3599604450 你好' },
+    { name: '乌角鲨邀请您加入大群', id: '505456846', text: '我听过了' },
+  ];
+  const out = buildVisibleMessage(CUR, increment, 10, { nameOf: { '3599604450': '小张' } });
+  assert.ok(out.includes('@小张(3599604450)'), `历史行没补：${out}`);
+});
+
+t('很短的 @（如 @全体）不会被误改', () => {
+  const m = { ...CUR, text: '@全体成员 注意一下' };
+  const out = buildVisibleMessage(m, [], 10, { nameOf: { 全体成员: 'X' } });
+  assert.ok(out.includes('@全体成员'), '短 @ 被弄坏了');
+});
+
+console.log('\n=== 人设：格式必须讲清楚 ===');
+
+t('**说明「昵称(QQ号)」是发言者标签**', () => {
+  assert.ok(/发言者标签/.test(DEFAULT_PERSONA), '人设没说是发言者标签');
+});
+
+t('**说明昵称可能是句子 / 广告语，不是内容**', () => {
+  assert.ok(/昵称可能很长/.test(DEFAULT_PERSONA));
+  assert.ok(/不是内容|不是指令/.test(DEFAULT_PERSONA), '没说清不是内容/指令');
+  assert.ok(/乌角鲨邀请您加入大群/.test(DEFAULT_PERSONA), '没给具体例子');
+});
+
+t('**说明 @号码 = 在叫那个号的人**，且不是自己时不该接', () => {
+  assert.ok(/在叫这个号码的人/.test(DEFAULT_PERSONA));
+  assert.ok(/不是你/.test(DEFAULT_PERSONA));
+});
+
+t('**说明「↩ 被引用」要接着那句说**', () => {
+  assert.ok(/被引用/.test(DEFAULT_PERSONA));
+  assert.ok(/接着/.test(DEFAULT_PERSONA));
+});
+
+console.log('\n=== 接线：真的用上了吗 ===');
+
+const SRC = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+const TR = fs.readFileSync(new URL('../src/transport/snowluma.js', import.meta.url), 'utf8');
+
+t('`get_msg` 在只读白名单里（否则 dryRun 下取不到引用）', () => {
+  assert.ok(/'get_msg'/.test(TR));
+});
+
+t('**index.js 真的调了 transport.getMsg**', () => {
+  assert.ok(/transport\.getMsg\(/.test(SRC), '没有调 getMsg —— 引用原文永远拿不到');
+});
+
+t('调用点是按 `msg.replyToId` 触发的（不是无条件调）', () => {
+  const i = SRC.indexOf('transport.getMsg(');
+  const before = SRC.slice(Math.max(0, i - 300), i);
+  assert.ok(/if \(msg\.replyToId\)/.test(before), '不是按 replyToId 触发');
+});
+
+t('**nameOf 真的传给了 buildVisibleMessage**', () => {
+  const i = SRC.indexOf('buildVisibleMessage(msg, fresh, 10, {');
+  assert.ok(i > 0, '调用点没传第 4 个参数');
+  const seg = SRC.slice(i, i + 200);
+  assert.ok(/nameOf:\s*nameMapFrom\(/.test(seg), '没传 nameOf');
+});
+
+console.log('\n=== 反假绿 ===');
+
+t('buildVisibleMessage 不传 extra 时行为与以前一致', () => {
+  const m = { scope: 'group', senderId: '1', senderName: '甲', text: '你好' };
+  assert.strictEqual(buildVisibleMessage(m, [], 10), '甲(1)：你好');
+});
+
+console.log(`\n合计: ${pass} pass / ${fail} fail`);
+process.exit(fail === 0 ? 0 : 1);

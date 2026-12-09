@@ -458,6 +458,27 @@ export function apply(ctx, rawConfig) {
    * 取「上次触发之后」的新消息（含当前这条，最后一条就是本次触发句），
    * 并推进游标。
    */
+  /**
+   * 从近期消息里建「QQ号 → 昵称」表，给 `@号码` 补名字用。
+   *
+   * 为什么只查近期：@ 的对象绝大多数是刚刚说过话的人（引用/回复场景），
+   * 为了一次渲染去调群成员列表（几百人）不划算。查不到就保持 `@号码`。
+   *
+   * @param {Array<{name?: string, id?: string}>} messages
+   * @returns {Record<string, string>}
+   */
+  function nameMapFrom(messages) {
+    /** @type {Record<string, string>} */
+    const out = {};
+    for (const m of Array.isArray(messages) ? messages : []) {
+      const id = String(m?.id ?? '').trim();
+      const name = String(m?.name ?? '').trim();
+      // 名字为空或等于号码时不必记（补了也无信息量）
+      if (id && name && name !== id) out[id] = name;
+    }
+    return out;
+  }
+
   function takeIncrement(key, msg) {
     let st = pendingMessages.get(key);
     if (!st) {
@@ -1027,7 +1048,27 @@ log(
       //   不再往 user 层塞提示词 —— 那会污染屏幕，而且首轮根本藏不住。
       // 增量已经在上面（快路径判定要用）算过了
       // 可见层：私聊=原文；群聊=增量消息（最后一条用空行分隔）
-      const triggerText = buildVisibleMessage(msg, fresh, 10);
+      //
+      // ⚠️ 2026-12-09 补两样东西（主人反馈「@xxx 识别不出来、被名字干扰」）：
+      //   ① **被引用的原话** —— 之前只记了个 quoteSelf 布尔，模型不知道在接哪一句，
+      //      于是硬编（真事：回了「乐完了记得去睡」，而上下文里没有「睡」的线索）。
+      //   ② **@号码补名字** —— QQ 的 at 段只有号码，模型不知道 @3599604450 是谁。
+      let quotedMsg = null;
+      if (msg.replyToId) {
+        try {
+          quotedMsg = await transport.getMsg(msg.replyToId, { timeoutMs: 2500 });
+          if (quotedMsg) {
+            log(`[${key}] 还原被引用消息 ${msg.replyToId}（${quotedMsg.senderName || quotedMsg.senderId}）`);
+          }
+        } catch {
+          /* getMsg 内部已记日志，永不抛 */
+        }
+      }
+
+      const triggerText = buildVisibleMessage(msg, fresh, 10, {
+        quote: quotedMsg,
+        nameOf: nameMapFrom(fresh),
+      });
 
       // 复读（2026-11-24）：代码掷骰子决定「给不给机会」，模型判断「是不是真逆天」。
       // 提示优先走**隐藏层**（模型看得到、UI 看不到）；首轮没有 system 头时只能并进可见文本。

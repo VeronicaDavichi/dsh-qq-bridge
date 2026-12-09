@@ -51,6 +51,8 @@ export const READ_ONLY_ACTIONS = new Set([
   'get_group_member_info',
   'get_group_member_list',
   'get_group_msg_history',
+  // 取单条消息：用来还原「被引用的那句原话」（2026-12-09）
+  'get_msg',
   'get_friend_list',
   'get_stranger_info',
   // 收藏表情（只查列表，不改收藏）
@@ -449,6 +451,61 @@ export class SnowLumaTransport {
    * @returns {Promise<Array<{time:number, userId:string, name:string, text:string}>>}
    *   已归一化（time 毫秒、name 优先群名片），时间升序
    */
+  /**
+   * 取单条消息（用来还原「被引用的原话」）。
+   *
+   * ## 为什么需要（2026-12-09 真事）
+   *
+   * 主人引用机器人上一条消息，写「@xxx 我听过了，非常乐」。
+   * `toInbound` 对引用段只记了 `quoteSelf = true`，**原话没保存** ——
+   * 于是模型只知道「有人在回我」，不知道回的是哪一句，
+   * 硬接出一句「乐完了记得去睡。」（上下文里根本没有「睡」这个线索）。
+   *
+   * ⚠️ 永不抛错：拿不到就返回 null，调用方按「引用内容未知」处理。
+   *   为了还原一句上下文而让整轮聊天挂掉是不划算的。
+   *
+   * @param {string|number} messageId
+   * @param {{timeoutMs?: number}} [opts]
+   * @returns {Promise<{senderId: string, senderName: string, text: string} | null>}
+   */
+  async getMsg(messageId, opts = {}) {
+    const id = String(messageId ?? '').trim();
+    // QQ 的消息 id 可以为负 —— 只校验「像整数」，不能要求 > 0
+    if (!id || !/^-?\d+$/.test(id)) return null;
+
+    try {
+      const r = await this._call('get_msg', { message_id: Number(id) }, opts.timeoutMs ?? 3000);
+      const d = r?.data;
+      if (!d || typeof d !== 'object') return null;
+
+      const senderId = String(d.sender?.user_id ?? d.user_id ?? '');
+      const senderName = String(d.sender?.card || d.sender?.nickname || '');
+
+      // 正文：message 可能是段数组，也可能直接是字符串（不同实现）
+      let text = '';
+      if (typeof d.message === 'string') {
+        text = d.message;
+      } else if (Array.isArray(d.message)) {
+        for (const seg of d.message) {
+          if (seg?.type === 'text') text += seg.data?.text ?? '';
+          else if (seg?.type === 'at') text += `@${seg.data?.qq} `;
+          else if (seg?.type === 'face') text += '[表情]';
+          else if (seg?.type === 'image') text += '[图片]';
+        }
+      } else if (typeof d.raw_message === 'string') {
+        text = d.raw_message;
+      }
+
+      text = String(text ?? '').trim();
+      if (!text) return null;
+      return { senderId, senderName, text };
+    } catch (e) {
+      // 超时 / 消息不在存储里 / 权限 —— 都只记一条，不影响这一轮
+      this.log(`[transport] 取被引用消息失败（按未知处理）：${String(e?.message ?? e).slice(0, 100)}`);
+      return null;
+    }
+  }
+
   async getGroupHistory(groupId, opts = {}) {
     const gid = String(groupId ?? '').trim();
     if (!gid) return [];
@@ -621,6 +678,8 @@ export function toInbound(payload, selfId) {
   let text = '';
   let atSelf = false;
   let quoteSelf = false;
+  // 被引用消息的 id —— 只有它才能还原「原话」（2026-12-09）
+  let replyToId = '';
   // 图片 URL 单独收集（2026-11-25 修：原来只拼 '[图片]' 占位文字，
   // 图片本体被丢掉，模型只能说「我看不到图」）
   const images = [];
@@ -630,8 +689,11 @@ export function toInbound(payload, selfId) {
       if (String(seg.data?.qq) === String(selfId)) atSelf = true;
       else text += `@${seg.data?.qq} `;
     } else if (seg?.type === 'reply') {
-      // 引用：只能判断"引用了某条"，是否引用了自己需要查历史；P0 先按引用即视为对话
+      // 引用：记下被引用的消息 id，供上层还原原话（transport.getMsg）。
+      // 引用**一律**视为「在跟我说话」—— 引用的可能是别人的消息，
+      // 但实测按「引用即对话」处理观感是对的（P0 就这么定的）。
       quoteSelf = true;
+      replyToId = String(seg.data?.id ?? '').trim();
     } else if (seg?.type === 'face') {
       text += '[表情]';
     } else if (seg?.type === 'image') {
@@ -651,6 +713,8 @@ export function toInbound(payload, selfId) {
     messageId: String(payload.message_id ?? ''),
     atSelf,
     quoteSelf,
+    // 被引用消息的 id（空串 = 不是引用）。上层用它去 transport.getMsg 还原原话。
+    replyToId,
     // 空数组表示这条消息没有图片
     images,
     time: Number(payload.time ?? Math.floor(Date.now() / 1000)) * 1000,
