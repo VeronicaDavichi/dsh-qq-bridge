@@ -1989,6 +1989,36 @@ log(
   /** 注册完成信号（永不 reject） */
   let presetReady = null;
 
+  // ═══ 启动时把「已配置但还没会话」的群/私聊建成会话（2026-12-09）═════════
+  //
+  // 主人：「一旦群/账号被加入了，就应该立即生成一个会话，
+  //        因为没有会话没法配置该群的配置」
+  //
+  // 会话级配置存在会话上，而会话原本是「第一条消息才懒创建」——
+  // 于是刚加进接管的群在配置页里根本不存在，无法打开观察模式。
+  ctx.inject(['agents'], (scoped) => {
+    scoped.effect(() => {
+      let cancelled = false;
+      void (async () => {
+        // 等 preset 注册完（它决定人设）；拿不到 preset 也要建，只是人设走兜底
+        try {
+          if (presetReady) await presetReady;
+        } catch {
+          /* 内部已记日志 */
+        }
+        if (cancelled) return;
+        try {
+          await materializeSessions('启动');
+        } catch (e) {
+          log(`[materialize] 启动建会话异常（不影响桥接）：${String(e?.message ?? e).slice(0, 120)}`);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    });
+  });
+
   ctx.inject(['agentPresets'], (scoped) => {
     scoped.effect(() => {
       let disposers = [];
@@ -3494,6 +3524,124 @@ log(
     observeTimers.set(key, timer);
   }
 
+  /**
+   * 给「已配置但还没有会话」的群 / 私聊**立刻建出会话**。
+   *
+   * ## 为什么需要（2026-12-09 主人的设计判断）
+   *
+   * 原话：「一旦群/账号被加入了，就应该立即生成一个会话，
+   *        因为没有会话没法配置该群的配置」
+   *
+   * 会话级配置（观察模式、poke、记忆开关…）都存在**会话**上，
+   * 而会话是「第一条消息来了才懒创建」的。
+   * ⇒ 刚加进接管列表的群，在侧栏里根本不存在 ⇒ 配置页找不到它 ⇒ 没法开观察模式。
+   * 这是个死循环：要配置得先有会话，要有会话得先有人说话。
+   *
+   * 所以：配置里出现的每个群 / 私聊，都主动把会话建出来（不跑 turn，不花 token）。
+   *
+   * ## 顺带解决另一个问题
+   *
+   * `lastKnownToolNames` 只在 `agent/created` 时才有值。
+   * 观察模式从不跑 turn，之前就拿不到记忆写入的工具名 ——
+   * 现在会话提前建好，工具名也就有了。
+   *
+   * @param {string} reason  日志里说明触发原因（启动 / 配置变更）
+   * @returns {Promise<{created: string[], existed: string[], failed: Array}>}
+   */
+  async function materializeSessions(reason) {
+    const created = [];
+    const existed = [];
+    const failed = [];
+
+    for (const bot of bots) {
+      const qq = String(bot.account?.qq ?? '');
+      if (!qq) continue;
+      const prefix = bot.account.sessionPrefix || 'qqb-';
+
+      const groups = (Array.isArray(bot.account.groups) ? bot.account.groups : [])
+        .map(String)
+        .filter(Boolean);
+      const privates = (Array.isArray(bot.account.privateAllow) ? bot.account.privateAllow : [])
+        .map(String)
+        .filter(Boolean);
+
+      const keys = [
+        ...groups.map((g) => `${qq}:group:${g}`),
+        ...privates.map((p) => `${qq}:private:${p}`),
+      ];
+
+      // ⚠️ 先把 workspace 解析出来再建会话，否则会话会落到 `_no-cwd` 分组里
+      //    （侧栏看不到它，等于还是配不了）。
+      //    启动早期 `workspaceRegistry` 可能还没就绪 —— 它不缓存失败，多试几次就好。
+      for (let i = 0; i < 8; i += 1) {
+        let ws = null;
+        try {
+          ws = await getAccountWorkspace(bot);
+        } catch {
+          /* 拿不到继续重试 */
+        }
+        if (ws) break;
+        if (i === 7) log(`[materialize] ${qq} workspace 一直没就绪，会话会落到「未分组」`);
+        await new Promise((r) => {
+          const t = setTimeout(r, 500);
+          if (typeof t.unref === 'function') t.unref();
+        });
+      }
+
+      for (const key of keys) {
+        const sessionId = encodeSessionId(key, prefix);
+        // 已经有活 agent ⇒ 跳过（不要重复 create）
+        try {
+          if (ctx.agents.get(sessionId)) {
+            existed.push(sessionId);
+            continue;
+          }
+        } catch {
+          /* get 拿不到就当没有 */
+        }
+
+        // ⚠️ 启动时机：`ctx.inject(['agents'])` 只保证 agents 服务在，
+        //    不代表 **agent-loop 插件**已经注册了工厂。
+        //    真机：前两个群报 `no agent factory registered (load an agent-loop plugin)`，
+        //    后面几个又好了 —— 典型的「跑得太早」。
+        //    只对这一种错误重试；其它（比如会话被 GUI 占着）重试也没用。
+        let lastErr = null;
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          try {
+            await getOrCreateAgent(bot, key);
+            lastErr = null;
+            created.push(sessionId);
+            break;
+          } catch (e) {
+            lastErr = e;
+            const msg = String(e?.message ?? e);
+            if (!/no agent factory/i.test(msg)) break;
+            await new Promise((r) => {
+              const t = setTimeout(r, 1200 * (attempt + 1));
+              if (typeof t.unref === 'function') t.unref();
+            });
+          }
+        }
+        if (lastErr) {
+          // 单个失败不能拖累其它群（典型：那个会话正被 GUI 占着）
+          failed.push({ sessionId, error: String(lastErr?.message ?? lastErr).slice(0, 120) });
+        }
+      }
+    }
+
+    const total = created.length + existed.length + failed.length;
+    if (total > 0) {
+      log(
+        `[materialize] ${reason}：共 ${total} 个会话（新建 ${created.length}，已有 ${existed.length}` +
+          `${failed.length ? `，失败 ${failed.length}` : ''}）`,
+      );
+    }
+    for (const f of failed) {
+      log(`[materialize] ⚠️ ${f.sessionId} 建会话失败：${f.error}`);
+    }
+    return { created, existed, failed };
+  }
+
   const restartBridges = async (opts = {}) => {
     // 防连点：前端也会 disable，但后端这一层是硬保证
     if (restarting) {
@@ -4252,6 +4400,14 @@ log(
     }
 
     log(`[config] 已保存：${keys.join(', ')}`);
+
+    // 配置里可能加了新群 —— 立刻把它们的会话建出来，否则配置页看不到那个群。
+    // 不 await：保存本身不该因为建会话慢而卡住（建不出来下条消息也会补建）。
+    if (patch.accounts !== undefined) {
+      void applyFreshAccountConfig(bots)
+        .then(() => materializeSessions('配置变更'))
+        .catch((e) => log(`[materialize] 配置变更后建会话失败：${String(e?.message ?? e).slice(0, 100)}`));
+    }
     // 回读新 revision，方便前端连续保存
     try {
       const mine = findSettingsEntry(settings);
