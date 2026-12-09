@@ -270,10 +270,14 @@ const SRC = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
 t('**「纯媒体才跳过」那条守卫给 notice 开了口子**', () => {
   // 2026-12-08 真 bug：poke 的 text 是空串、images 是空数组 ⇒ 被当成「纯媒体」
   //   直接 return，于是 cfg.poke=true 也永远不理人（主人报的症状）。
+  // 2026-12-09：守卫重构成 `mentionsMe` 后，notice 和 atSelf/quoteSelf 一起豁免。
+  // 这里改成检查「notice 必须被排除在丢弃条件之外」。
   assert.ok(
-    /if \(msg\.notice !== true && !msg\.text &&/.test(SRC),
+    /msg\.notice !== true &&/.test(SRC),
     '守卫里没有 notice 豁免 —— 拍一拍会在到达唤醒判定之前就被丢掉',
   );
+  // 再确认 mentionsMe 里 notice 不会被当成「被圈」而放行（它是另一条通道）
+  assert.ok(/const mentionsMe = msg\.notice !== true &&/.test(SRC));
 });
 
 t('**拍一拍不走快路径**（没有文本，复读/表情判定无从判断）', () => {

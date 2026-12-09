@@ -799,7 +799,19 @@ log(
     //   poke 的 `text` 是空串、`images` 是空数组 ⇒ 被当成「纯媒体」直接 return，
     //   于是 `cfg.poke=true` 也永远不理人（主人报的「打开开关拍一拍不理」就是这个）。
     //   notice 必须放行到唤醒判定。
-    if (msg.notice !== true && !msg.text && !(Array.isArray(msg.images) && msg.images.length)) {
+    // ⚠️ 2026-12-09 又发现第三种被误杀：**只 @ 它、不写字**。
+    //   `toInbound` 会把「@ 自己」那段吃掉（它不进正文），于是 text 变成空串、
+    //   images 也是空 ⇒ 被当成「纯媒体」直接丢掉。
+    //   真机：`[in] … from 505456846 at=true ""` 之后再无任何日志。
+    //
+    //   判据改成：**只要是被 @ 到或引用了它，就必须放行** —— 这本身就是一句话。
+    const mentionsMe = msg.notice !== true && (msg.atSelf === true || msg.quoteSelf === true);
+    if (
+      msg.notice !== true &&
+      !mentionsMe &&
+      !msg.text &&
+      !(Array.isArray(msg.images) && msg.images.length)
+    ) {
       return;
     }
     // 群里任何一次拍一拍都会作为 notice 送过来，**包括拍别人**。
@@ -1303,7 +1315,21 @@ log(
         id: `qq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         role: 'user',
         // 图片在文本**之前**：多数模型的惯例是「先看图再读要求」
-        content: [...imageBlocks, { type: 'text', text: finalText || '[发来一张图片]' }],
+        content: [
+          ...imageBlocks,
+          {
+            type: 'text',
+            // 空文本时的占位要**说准**：只 @ 不说话 ≠ 发了一张图。
+            // 2026-12-09 之前这里一律写「[发来一张图片]」，模型会以为对方发了图。
+            text:
+              finalText ||
+              (imageBlocks.length
+                ? '[发来一张图片]'
+                : msg.atSelf === true
+                  ? '（你被圈了，没说别的）'
+                  : '（引用/提到了你，但没写文字）'),
+          },
+        ],
         source: { kind: 'user' },
       };
 

@@ -145,7 +145,14 @@ export function buildVisibleMessage(msg, increment = [], maxLines = 10, extra = 
     });
 
   const history = shown.map((m) => `${m.name || m.id}(${m.id}): ${withAtNames(m.text)}`);
-  const current = `${who}(${msg.senderId})：${withAtNames(msg.text)}`;
+  // 空文本时给一句话，别渲染成「名字(号)：」后面空着（模型会当成没说完）
+  const shownText = String(msg.text ?? '').trim();
+  // 只 @ 不说话时，用「你被圈了」这种口语说明（2026-12-09 主人指定）——
+  // 比「@了你，没写别的」更像群里会发生的事，也不容易被模型当成真的说了什么。
+  const textForModel =
+    shownText ||
+    (msg.atSelf === true ? '（你被圈了，没说别的）' : '（引用了你，但没写文字）');
+  const current = `${who}(${msg.senderId})：${withAtNames(textForModel)}`;
 
   const lines = [...history];
   if (quoteLine) lines.push(quoteLine);

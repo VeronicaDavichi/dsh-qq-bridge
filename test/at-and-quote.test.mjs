@@ -295,5 +295,36 @@ await t('**连接参数不同步，而是报 needFullRestart**（不假装已生
   assert.ok(/wsUrl/.test(seg) && /httpUrl/.test(seg), '没检查连接参数是否变了');
 });
 
+console.log('\n=== 「只 @ 不说话」不能被当成空消息丢掉 ===');
+
+await t('**toInbound：只 @ 自己时 text 为空但 atSelf=true**', () => {
+  const m = toInbound(groupMsg([{ type: 'at', data: { qq: SELF } }]), SELF);
+  assert.strictEqual(m.atSelf, true);
+  assert.strictEqual(m.text, '', '这正是当初被误杀的形态');
+});
+
+await t('**守卫必须放行「被 @ 或引用」的消息**（哪怕 text 为空）', () => {
+  // 2026-12-09 真机：`[in] … at=true ""` 之后再无任何日志 —— 被纯媒体守卫吞了。
+  assert.ok(/const mentionsMe = msg\.notice !== true && \(msg\.atSelf === true \|\| msg\.quoteSelf === true\)/.test(SRC2), '没有 mentionsMe 判据');
+  const i = SRC2.indexOf('!mentionsMe &&');
+  assert.ok(i > 0, '守卫里没用上 mentionsMe');
+});
+
+await t('**空文本要给准确占位，不能写「[发来一张图片]」**', () => {
+  // 之前一律写「[发来一张图片]」，只 @ 不说话时模型会以为对方发了图
+  assert.ok(/你被圈了/.test(SRC2), 'index.js 没有「你被圈了」的占位');
+});
+
+await t('可见层空文本也有内容（不渲染成「名字(号)：」后面空着）', () => {
+  const out = buildVisibleMessage(
+    { scope: 'group', senderId: '505456846', senderName: '乌角鲨', text: '', atSelf: true },
+    [],
+    10,
+  );
+  assert.ok(out.includes('你被圈了'), `实际：${out}`);
+  // 末尾不能是「冒号 + 空白」（那就是空内容）
+  assert.ok(!/[：:]\s*$/.test(out), '末尾还是空的');
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);
