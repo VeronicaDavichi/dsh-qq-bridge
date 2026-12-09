@@ -20,6 +20,7 @@
 //
 // 跑法：node test/attention.test.mjs
 import assert from 'node:assert';
+import fs from 'node:fs';
 import {
   shouldJudgeAttention,
   parseAttentionVerdict,
@@ -225,6 +226,33 @@ console.log('\n=== 反假绿 ===');
 
 await t('阈值常量不是 0（否则上面的边界测试全是空过）', () => {
   assert.ok(DEFAULT_BATCH_MS > 0 && DEFAULT_BATCH_COUNT > 0 && DEFAULT_WINDOW_MS > 0);
+});
+
+console.log('\n=== 接线：安静时也必须能自己醒 ===');
+
+const IDX = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+
+await t('**关注期分支里有 setTimeout**（否则单条消息会永远卡在队列里）', () => {
+  // 2026-12-09 真 bug：批量触发只在「下一条消息进来」时检查。
+  // 群里说完一句就安静 ⇒ 30 秒那条永远走不到 ⇒ 消息卡住，表现成「明明在接我上一句却不理」。
+  // ⚠️ 锚在**分支**上，不要锚在声明上 —— attentionTickKeys 的声明在最前面，
+  //    从那里切 4000 字根本到不了 setTimeout（测试第一版就这么假红了）。
+  const i = IDX.indexOf('else if (!isAttentionTick) {');
+  assert.ok(i > 0, '找不到「当下不该判」那个分支');
+  const seg = IDX.slice(i, i + 1500);
+  assert.ok(/setTimeout\(/.test(seg), '关注期分支里没有 setTimeout —— 安静时不会自己醒');
+  assert.ok(/attentionTimers\.set\(/.test(seg), '定时器没存起来（无法取消/去重）');
+});
+
+await t('定时器触发时不要重复计入增量（模型会看到同一句两次）', () => {
+  assert.ok(/isAttentionTick \? \[\] : takeIncrement\(/.test(IDX), '取增量的地方没跳过 tick');
+});
+
+await t('声明在 handleInbound **之前**（否则会 TDZ ReferenceError）', () => {
+  const decl = IDX.indexOf('const attentionTimers = new Map();');
+  const fn = IDX.indexOf('async function handleInbound(');
+  assert.ok(decl > 0 && fn > 0, '找不到声明或函数');
+  assert.ok(decl < fn, '声明在函数之后 —— 消息早到时会是 ReferenceError');
 });
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);

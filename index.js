@@ -736,6 +736,26 @@ export function apply(ctx, rawConfig) {
    * @param {{account: object, transport: SnowLumaTransport}} bot
    * @param {object} msg
    */
+  /**
+   * 关注期「等安静时自己醒」用的定时器 + tick 标记（2026-12-09 修）。
+   *
+   * ## 之前为什么明明在接它上一句却不回
+   *
+   * 批量触发条件（每 30 秒 或 5 句）**只在「下一条消息进来」时才会被检查**。
+   * 群里说完一句就安静 ⇒ 30 秒那条永远走不到 ⇒ 消息卡在队列里，直到下次有人说话。
+   *
+   * 真机症状（主人报的）：发「白天给你解除禁言了」之后，日志只有
+   *
+   *     未触发唤醒（…，关注期剩 576s）
+   *
+   * 然后什么都没有。
+   *
+   * 现在：入队后若当下不该判，就按「还差多久到 30 秒」挂一个定时器，到点自己跑一次。
+   */
+  const attentionTimers = new Map();
+  /** 这次 handleInbound 是定时器触发的（不是真消息） */
+  const attentionTickKeys = new Set();
+
   async function handleInbound(bot, msg) {
     const { account, transport } = bot;
     const who = account.qq;
@@ -776,6 +796,10 @@ log(
     const key = sessionKeyOf(account, msg);
     const st = stateOf(key);
 
+    // 这次是「关注定时器」重入，还是真的收到了一条消息？
+    // ⚠️ 必须在最前面消费掉标记 —— 后面 in 增量、入队两处都要用它。
+    const isAttentionTick = attentionTickKeys.delete(key);
+
     // 同一会话串行，避免两个 turn 打架
     if (st.busy) {
       log(`[${key}] 忙，丢弃本条`);
@@ -812,14 +836,16 @@ log(
       }
       log(`[${key}] 唤醒原因：${reason}`);
     } else if (attnOn && st.engagedUntil > nowTs) {
-      // 在关注期里、但没被叫到 ⇒ 先攒着，够条件了才问一次
-      st.pendingJudge.push({
-        name: msg.senderName || msg.senderId,
-        id: msg.senderId,
-        text: msg.text,
-      });
-      if (st.pendingJudge.length > 30) {
-        st.pendingJudge.splice(0, st.pendingJudge.length - 30);
+      if (!isAttentionTick) {
+        // 在关注期里、但没被叫到 ⇒ 先攒着，够条件了才问一次
+        st.pendingJudge.push({
+          name: msg.senderName || msg.senderId,
+          id: msg.senderId,
+          text: msg.text,
+        });
+        if (st.pendingJudge.length > 30) {
+          st.pendingJudge.splice(0, st.pendingJudge.length - 30);
+        }
       }
 
       const pendingCount = st.pendingJudge.length;
@@ -854,6 +880,29 @@ log(
           st.engagedUntil = nowTs + (Number(attnCfg.windowMs) || DEFAULT_WINDOW_MS);
           log(`[${key}] 关注判断：在说我 → 接话`);
         }
+      } else if (!isAttentionTick) {
+        // 当下不该判 —— 但群里可能就此安静，**不会再有下一条消息来触发检查**。
+        // 按「还差多久到 batchMs」挂定时器，到点自己跑一次。
+        // ⚠️ 不挂的话单条消息会永远卡在队列里（2026-12-09 主人报的症状）。
+        const prev = attentionTimers.get(key);
+        if (prev) clearTimeout(prev);
+        const remain = Math.max(
+          0,
+          (Number(attnCfg.batchMs) || DEFAULT_BATCH_MS) - (Date.now() - st.lastJudgeAt),
+        );
+        const timer = setTimeout(() => {
+          attentionTimers.delete(key);
+          // 到期再确认：关注期没结束、还有待判、没在忙
+          if (!st.engagedUntil || Date.now() >= st.engagedUntil) return;
+          if (!st.pendingJudge.length) return;
+          if (st.busy) return;
+          attentionTickKeys.add(key);
+          handleInbound(bot, msg).catch((e) => {
+            log(`[${key}] 关注定时器重入失败（已忽略）：${String(e?.message ?? e).slice(0, 80)}`);
+          });
+        }, remain + 60);
+        if (typeof timer.unref === 'function') timer.unref();
+        attentionTimers.set(key, timer);
       }
     }
 
@@ -903,7 +952,8 @@ log(
       st.lastActivityAt = Date.now();
       st.lastActivityAt = Date.now();
 
-      const fresh = takeIncrement(key, msg);
+      // ⚠️ 定时器重入时这条消息已经在增量里了，重复计入会让模型看到同一句两次。
+      const fresh = isAttentionTick ? [] : takeIncrement(key, msg);
 
       // 拍一拍**不走快路径**：它没有文本，复读 / 关键词 / 表情场景检索全都无从判断，
       // 白跑一次 `quickDecide` 只会多花钱。直接进正式 turn，让模型说一句反应。
@@ -1682,6 +1732,7 @@ log(
    *   DSH 认为会话还在 ⇒ create 成功、turn 在 step=0 抛「already owned」⇒
    *   **群里一片安静，而且重发也不会好**（坏目录一直在）。
    */
+
   async function healEmptySessionDir(bot, key) {
     try {
       const sessionId = encodeSessionId(key, bot.account.sessionPrefix || 'qqb-');
