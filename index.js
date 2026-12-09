@@ -67,6 +67,16 @@ import {
   DEFAULT_MAX_ITEMS as OBSERVE_MAX_ITEMS,
 } from './src/observe.js';
 import { collectOnce } from './src/llm-once.js';
+import {
+  shouldReflect,
+  parseReflect,
+  attentionFromScore,
+  personaDiff,
+  REFLECT_SYSTEM,
+  DEFAULT_EVERY_MS as REFLECT_EVERY_MS,
+  DEFAULT_MAX_MESSAGES as REFLECT_MAX_MESSAGES,
+  DEFAULT_MAX_ITEMS as REFLECT_MAX_ITEMS,
+} from './src/affinity.js';
 import { createRedescJobs, JOB_RUNNING } from './src/redesc-job.js';
 import {
   Cursor,
@@ -581,6 +591,11 @@ export function apply(ctx, rawConfig) {
     observeBuf: [],
     /** 上次打包判断的时间（0 = 还没判过） */
     lastObserveFlushAt: 0,
+    // ── 反思（2026-12-09）──
+    /** 攒着等反思的消息 */
+    reflectBuf: [],
+    /** 上次反思时间（0 = 还没反思过） */
+    lastReflectAt: 0,
         busy: false,
         lastCompactedUsage: 0,
         // 012：最后一次**活动**（收到并处理消息）的时间。
@@ -797,6 +812,9 @@ export function apply(ctx, rawConfig) {
    * 和 attentionTimers 一样按会话 key 去重；到点把 `st.observeBuf` 打包判一次。
    */
   const observeTimers = new Map();
+
+  /** 反思的定时器（按会话 key 去重） */
+  const reflectTimers = new Map();
   /** 这次 handleInbound 是定时器触发的（不是真消息） */
   const attentionTickKeys = new Set();
 
@@ -910,6 +928,14 @@ log(
     //
     // ⚠️ 位置必须在 effectiveFor 之后（要读会话级开关）、
     //    在唤醒判定之前（否则会白跑一次快路径和一次 LLM）。
+    // ═══ 反思缓冲（2026-12-09）═══════════════════════════════════════
+    //
+    // 放在观察分支**之前**：观察模式也要能反思（那个群只看不回，但照样该记住人）。
+    // 反思是「给相关的人打喜恶分 + 可选改人设」，和观察模式的「存事实」是两条线。
+    if (effWake.values.reflectEnabled === true) {
+      reflectPush(bot, key, st, msg, effWake.values);
+    }
+
     if (effWake.values.observeOnly === true) {
       observePush(key, st, msg, effWake.values);
       return;
@@ -2860,6 +2886,25 @@ log(
   // `src/redesc-job.js` 里（那部分有单元测试，见 test/redesc-job.test.mjs）。
   const stickerJobs = createRedescJobs({ log });
 
+  /**
+   * 拿喜恶库（必要时打开）。
+   *
+   * 原始分数（-1..1）+ 理由存在本地；关注度是算出来再同步给记忆库的。
+   * 之所以不只有记忆库：`memory_attention` 只收 0..1，**存不下原始喜恶和理由**。
+   */
+  let affinityDbCache = null;
+  const getAffinityDb = async () => {
+    if (affinityDbCache) return affinityDbCache.db;
+    const dir = await needProfileDir();
+    const { openAffinityDb } = await import('./src/affinity-db.js');
+    // ⚠️ `openAffinityDb` 直接返回 DatabaseSync（不像 `openStickerDb` 返回 `{db}`）。
+    //    照抄表情库那行 `return cache.db` 会拿到 undefined，然后在 `prepare` 上炸：
+    //    `Cannot read properties of undefined (reading 'prepare')`
+    //    （2026-12-09 真机踩到，喜恶没存下来但关注度照样同步了 —— 所以只报了一行错）。
+    affinityDbCache = openAffinityDb(path.join(dir, 'qq-bridge', 'affinity.db'));
+    return affinityDbCache;
+  };
+
   /** 拿表情库（必要时打开） */
   const getStickerDb = async () => {
     if (stickerDb) return stickerDb.db;
@@ -3376,6 +3421,226 @@ log(
    * @param {object} st
    * @param {object} values  会话生效配置
    */
+  /**
+   * 反思：给相关的人打喜恶分 +（可选）改自己的人设。
+   *
+   * ## 需求（2026-12-09 主人）
+   *
+   * 「给一个 ai 能否修改自己人设卡的口子，然后给一个给 ai 对用户/事件打喜恶的口子」
+   * 拍板：后台定期反思；人设「要不要人确认」是配置项；改完通知紧急联系人并带 diff。
+   *
+   * ## 三件事
+   *
+   * ① 喜恶存本地（`affinity.db`）—— 记忆库的 attention 只收 0..1，存不下 -1..1 和理由
+   * ② 关注度 = abs(喜恶+0.25)/1.25，按配置同步给记忆库的 `memory_attention`
+   * ③ 人设：`personaAutoApply` 为真就直接写卡；为假只写 `.draft` 草稿。
+   *    两种情况都给紧急联系人发一条带 diff 的消息。
+   *
+   * ⚠️ 永不抛错：反思是旁路，失败只记日志。
+   */
+  async function flushReflect(bot, key, st, values) {
+    const buf = Array.isArray(st.reflectBuf) ? st.reflectBuf : [];
+    if (!buf.length) return;
+
+    const digest = buildObserveDigest(buf, { maxChars: 6000 });
+    const count = buf.length;
+    st.reflectBuf = [];
+    st.lastReflectAt = Date.now();
+    if (!digest.trim()) return;
+
+    const account = bot.account;
+    const qq = String(account.qq);
+
+    try {
+      const llm = ctx.get('llm');
+      if (!llm || typeof llm.stream !== 'function') {
+        log(`[${key}] 反思：llm 不可用，这批 ${count} 条丢弃`);
+        return;
+      }
+
+      // 当前人设一起给它 —— 否则它没法判断「要不要改」
+      let currentPersona = '';
+      try {
+        const { personaTextFor } = await import('./src/persona.js');
+        const { DEFAULT_PERSONA } = await import('./src/persona.js');
+        const r = await personaTextFor(account, config, DEFAULT_PERSONA, { ctx, log });
+        currentPersona = String(r?.text ?? '');
+      } catch (e) {
+        log(`[${key}] 反思：读当前人设失败（按空处理）：${String(e?.message ?? e).slice(0, 80)}`);
+      }
+
+      const userText =
+        (currentPersona ? `【当前人设】\n${currentPersona.slice(0, 2000)}\n\n` : '') +
+        `【这段时间的群聊】\n${digest}`;
+
+      const out = await collectOnce({
+        stream: (o) => llm.stream(o),
+        provider: config.llm?.provider || undefined,
+        model: config.llm?.model || undefined,
+        system: REFLECT_SYSTEM,
+        userText,
+        maxTokens: 900,
+        timeoutMs: 20000,
+      });
+
+      if (out.error) {
+        log(`[${key}] 反思失败（${count} 条丢弃）：${out.error}`);
+        return;
+      }
+
+      const parsed = parseReflect(out.text, { maxItems: REFLECT_MAX_ITEMS });
+      log(
+        `[${key}] 反思（${count} 条，${out.ms}ms）→ 喜恶 ${parsed.ratings.length} 人` +
+          `${parsed.persona ? '，建议改人设' : `，人设不动（${parsed.why}）`}`,
+      );
+
+      // ── ① 喜恶落库 + 同步关注度 ──
+      if (parsed.ratings.length) {
+        const db = await getAffinityDb();
+        const { upsertAffinity } = await import('./src/affinity-db.js');
+
+        // 关注度工具：优先真实工具名，退回按配置推导（会话可能是提前建的，没跑过 turn）
+        let attnTools = (lastKnownToolNames ?? []).filter((n) =>
+          /^mcp__[A-Za-z0-9_-]+__memory_attention$/.test(String(n)),
+        );
+        if (!attnTools.length) {
+          const servers = mcpServersOf(config.tools?.enabled ? config.tools.allow ?? [] : []);
+          attnTools = servers.map((s) => `mcp__${s}__memory_attention`);
+        }
+
+        for (const r of parsed.ratings) {
+          try {
+            upsertAffinity(db, qq, r.name, r.score, r.note);
+          } catch (e) {
+            log(`[${key}] 反思：存喜恶失败（${r.name}）：${String(e?.message ?? e).slice(0, 60)}`);
+          }
+
+          const attn = attentionFromScore(r.score);
+          log(`[${key}] 反思：${r.name} 喜恶 ${r.score} ⇒ 关注度 ${attn}` + (r.note ? `（${r.note}）` : ''));
+
+          if (values?.reflectSyncAttention === false) continue;
+          if (!attnTools.length) continue;
+          try {
+            await ctx.tools.execute({
+              name: attnTools[0],
+              arguments: {
+                name: r.name,
+                attention: attn,
+                // 记忆库要求写依据 —— 把模型给的理由带上，别编
+                note: `反思：喜恶 ${r.score}${r.note ? `，${r.note}` : ''}`,
+              },
+            });
+          } catch (e) {
+            log(`[${key}] 反思：同步关注度失败（${r.name}）：${String(e?.message ?? e).slice(0, 80)}`);
+          }
+        }
+      }
+
+      // ── ② 人设自改 ──
+      if (parsed.persona) {
+        await applyPersonaSelfEdit(bot, key, currentPersona, parsed.persona, values);
+      }
+    } catch (e) {
+      log(`[${key}] 反思异常（已忽略）：${String(e?.message ?? e).slice(0, 120)}`);
+    }
+  }
+
+  /**
+   * 人设自改：按 `personaAutoApply` 直接写卡，或只写草稿；两种情况都通知紧急联系人。
+   *
+   * ⚠️ 主人明确说过**不用备份**，但要求：改完发紧急联系人、说明 diff。
+   *    （所以这里不做 .bak，只靠 diff 留在消息里 + 日志里可追溯。）
+   */
+  async function applyPersonaSelfEdit(bot, key, before, after, values) {
+    const account = bot.account;
+    const qq = String(account.qq);
+    const auto = values?.personaAutoApply === true;
+
+    const cardName = String(
+      account.personaCard || config.persona?.defaultName || 'self',
+    ).trim();
+    const diff = personaDiff(before, after, { maxLines: 30 });
+
+    try {
+      const { resolveProfileDir, writeCard } = await import('./src/persona-cards.js');
+      const profileDir = await resolveProfileDir({ ctx });
+      const writeName = auto ? cardName : `${cardName}.draft`;
+      await writeCard(profileDir, writeName, after, { overwrite: true });
+      log(
+        `[${key}] 人设自改：${auto ? '已生效' : '只写草稿'} → personas/${writeName}.md` +
+          (account.personaCard ? '' : `（注意：账号没指定人设卡，默认用「${cardName}」）`),
+      );
+    } catch (e) {
+      log(`[${key}] 人设自改写文件失败：${String(e?.message ?? e).slice(0, 100)}`);
+      return;
+    }
+
+    // 通知紧急联系人（带 diff）
+    const contact = String(config.emergency?.contactQQ ?? '').trim();
+    if (!contact) {
+      log(`[${key}] 人设自改：没配紧急联系人，跳过通知`);
+      return;
+    }
+    const t =
+      `[${qq}] 我改了人设（${auto ? '已自动生效' : '草稿，等你确认'}）\n` +
+      `卡名：${cardName}\n\n${diff}`;
+    try {
+      const tr = bots.find((b) => String(b.account.qq) === qq)?.transport ?? null;
+      if (tr && typeof tr.sendText === 'function') {
+        await tr.sendText('private', contact, t.slice(0, 1500));
+        log(`[${key}] 人设自改：已通知紧急联系人 ${contact}`);
+      }
+    } catch (e) {
+      log(`[${key}] 人设自改：通知紧急联系人失败：${String(e?.message ?? e).slice(0, 100)}`);
+    }
+  }
+
+  /** 反思：收一条消息进缓冲，并按需挂定时器（和观察同构） */
+  function reflectPush(bot, key, st, msg, values) {
+    st.reflectBuf.push({
+      name: msg.senderName || msg.senderId,
+      id: msg.senderId,
+      text: msg.text,
+    });
+    const cap = Math.max(10, Number(values?.reflectMaxMessages) || REFLECT_MAX_MESSAGES);
+    if (st.reflectBuf.length > cap) {
+      st.reflectBuf.splice(0, st.reflectBuf.length - cap);
+    }
+
+    const everyMs = Math.max(300000, Number(values?.reflectEveryMs) || REFLECT_EVERY_MS);
+    // 起钟：否则 first push 时 now-0 极大 ⇒ 立刻反思（观察模式踩过同一个坑）
+    if (!st.lastReflectAt) st.lastReflectAt = Date.now();
+
+    // 攒的时候打一条（否则外面看起来像「开了反思但什么都没发生」）
+    const leftMs = Math.max(0, everyMs - (Date.now() - st.lastReflectAt));
+    const leftText =
+      leftMs >= 60000 ? `${Math.ceil(leftMs / 60000)} 分钟` : `${Math.ceil(leftMs / 1000)} 秒`;
+    log(`[${key}] 反思中：已攒 ${st.reflectBuf.length}/${cap} 条，约 ${leftText}后反思`);
+
+    const gate = shouldReflect({
+      now: Date.now(),
+      lastAt: st.lastReflectAt,
+      pendingCount: st.reflectBuf.length,
+      everyMs,
+      maxMessages: cap,
+    });
+
+    if (gate.flush) {
+      void flushReflect(bot, key, st, values);
+      return;
+    }
+
+    if (reflectTimers.has(key)) return;
+    const remain = Math.max(0, everyMs - (Date.now() - st.lastReflectAt));
+    const timer = setTimeout(() => {
+      reflectTimers.delete(key);
+      if (!st.reflectBuf.length) return;
+      void flushReflect(bot, key, st, values);
+    }, remain + 200);
+    if (typeof timer.unref === 'function') timer.unref();
+    reflectTimers.set(key, timer);
+  }
+
   async function flushObserve(key, st, values) {
     const buf = Array.isArray(st.observeBuf) ? st.observeBuf : [];
     if (!buf.length) return;

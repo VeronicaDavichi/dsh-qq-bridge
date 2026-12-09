@@ -15,7 +15,8 @@
 /** 当前 schema 版本。字段增删语义变化时 +1，并在 migrate 里补分支。 */
 // v2：004 加了三个 recall 开关（recallOnPrivate / recallOnAddress / recallOnInitiative）
 // v3：2026-12-09 加了「观察模式」四个字段（只看不回复 + 攒批写记忆）
-export const SCHEMA_VERSION = 3;
+// v4：2026-12-09 加了「反思」五个字段（喜恶打分 + 人设自改 + 通知）
+export const SCHEMA_VERSION = 4;
 
 /**
  * 字段定义。
@@ -212,6 +213,43 @@ export const SESSION_FIELDS = {
     '判出来值得记的，写进记忆库（关掉 = 只判不写，日志里能看到内容）',
   ),
 
+  // ── 反思（2026-12-09 主人要求）──
+  //
+  // 原话：「给一个 ai 能否修改自己人设卡的口子，然后给一个给 ai 对用户/事件打喜恶的口子」
+  // 拍板：后台定期反思；人设自改的「要不要人确认」是配置项；改完通知紧急联系人并带 diff。
+  reflectEnabled: F(
+    '反思',
+    'boolean',
+    false,
+    '定期反思：给相关的人打喜恶分，并（可选）改自己的人设',
+  ),
+  reflectEveryMs: F(
+    '反思',
+    'number',
+    1800000,
+    '多久反思一次（默认半小时）',
+    { min: 300000, max: 86400000, step: 60000, unit: 'ms' },
+  ),
+  reflectMaxMessages: F(
+    '反思',
+    'number',
+    200,
+    '攒到多少条就提前反思一次',
+    { min: 10, max: 2000, step: 10 },
+  ),
+  reflectSyncAttention: F(
+    '反思',
+    'boolean',
+    true,
+    '把喜恶换算成关注度写进记忆库（关注度 = abs(喜恶+0.25)/1.25）',
+  ),
+  personaAutoApply: F(
+    '反思',
+    'boolean',
+    false,
+    '人设自改是否直接生效（关掉 = 只写草稿并通知你，等人确认）',
+  ),
+
   // ── 上下文 ──
   // ⚠️ 2026-11-25 核实：上下文裁剪目前走全局的 context.thresholdRatio / targetRatio
   //    （按 token 比例压缩），和下面这两个字段**语义不同**，也没接过来。
@@ -302,6 +340,7 @@ export const FIELD_GROUPS = [
   '上下文',
   '调试',
   '回顾',
+  '反思',
 ];
 
 /** 默认值（扁平） */
