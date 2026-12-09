@@ -56,6 +56,17 @@ import {
   DEFAULT_CONTEXT,
 } from './src/attention.js';
 import { judgeAttention } from './src/attention-judge.js';
+import {
+  shouldFlushObserve,
+  buildObserveDigest,
+  parseObserveItems,
+  pickMemoryWriteTools,
+  OBSERVE_SYSTEM,
+  DEFAULT_EVERY_MS as OBSERVE_EVERY_MS,
+  DEFAULT_MAX_MESSAGES as OBSERVE_MAX_MESSAGES,
+  DEFAULT_MAX_ITEMS as OBSERVE_MAX_ITEMS,
+} from './src/observe.js';
+import { collectOnce } from './src/llm-once.js';
 import { createRedescJobs, JOB_RUNNING } from './src/redesc-job.js';
 import {
   Cursor,
@@ -565,6 +576,11 @@ export function apply(ctx, rawConfig) {
     lastJudgeAt: 0,
     /** 还没被判断过的新消息（判断时取尾部 N 条） */
     pendingJudge: [],
+    // ── 观察模式（2026-12-09）──
+    /** 只看不回复时攒的消息 */
+    observeBuf: [],
+    /** 上次打包判断的时间（0 = 还没判过） */
+    lastObserveFlushAt: 0,
         busy: false,
         lastCompactedUsage: 0,
         // 012：最后一次**活动**（收到并处理消息）的时间。
@@ -774,6 +790,13 @@ export function apply(ctx, rawConfig) {
    * 现在：入队后若当下不该判，就按「还差多久到 30 秒」挂一个定时器，到点自己跑一次。
    */
   const attentionTimers = new Map();
+
+  /**
+   * 观察模式的定时器（2026-12-09「只看不回复」）。
+   *
+   * 和 attentionTimers 一样按会话 key 去重；到点把 `st.observeBuf` 打包判一次。
+   */
+  const observeTimers = new Map();
   /** 这次 handleInbound 是定时器触发的（不是真消息） */
   const attentionTickKeys = new Set();
 
@@ -877,6 +900,20 @@ log(
     // 否则会话级改的 probability / keywords / mode 一点效果都没有。
     const evalSessionId = encodeSessionId(key, account.sessionPrefix || 'qqb-');
     const effWake = await effectiveFor(evalSessionId);
+
+    // ═══ 观察模式（2026-12-09 主人要求）═══════════════════════════════
+    //
+    // 「只看消息不回复，看完的消息自己决定要不要存进记忆库」
+    //
+    // 纯静默：不进快路径（复读/表情）、不建 agent、不跑 turn、不做回顾。
+    // 只往缓冲里塞一条，攒够半小时（或攒满）打包判一次「有没有值得记的」。
+    //
+    // ⚠️ 位置必须在 effectiveFor 之后（要读会话级开关）、
+    //    在唤醒判定之前（否则会白跑一次快路径和一次 LLM）。
+    if (effWake.values.observeOnly === true) {
+      observePush(key, st, msg, effWake.values);
+      return;
+    }
     let reason = evaluateWake(msg, effWake.values, st, { botName: account.nickname });
 
     // ═══ 关注期（2026-12-08 主人要求）═══════════════════════════════════
@@ -3288,6 +3325,174 @@ log(
 
     return { ok: true, applied, needFullRestart };
   };
+
+  /**
+   * 观察模式：把攒的消息打包，判一次「有没有值得记的」，需要就写记忆库。
+   *
+   * ## 需求（2026-12-09 主人）
+   *
+   * 「只看消息不回复，看完的消息自己决定要不要存进记忆库」
+   * 拍板：半小时一次、打包看、纯静默、写当前库。
+   *
+   * ## 为什么「自己决定」要交给模型
+   *
+   * 群聊里 99% 是寒暄和情绪，写进记忆库就是污染。判断「哪句是长期事实」
+   * 需要语义理解，规则写不出来 —— 所以让模型挑，代码只负责**兜住成本**
+   * （攒批）和**兜住质量**（解析时默认不记、太短的丢掉）。
+   *
+   * ⚠️ 永不抛错：观察是旁路，失败只记日志。
+   *
+   * @param {string} key
+   * @param {object} st
+   * @param {object} values  会话生效配置
+   */
+  async function flushObserve(key, st, values) {
+    const buf = Array.isArray(st.observeBuf) ? st.observeBuf : [];
+    if (!buf.length) return;
+
+    const digest = buildObserveDigest(buf, { maxChars: 6000 });
+    const count = buf.length;
+    // 先清空再判 —— 判断期间新来的消息进**新一轮**缓冲，不丢也不混
+    st.observeBuf = [];
+    st.lastObserveFlushAt = Date.now();
+
+    if (!digest.trim()) return;
+
+    try {
+      const llm = ctx.get('llm');
+      if (!llm || typeof llm.stream !== 'function') {
+        log(`[${key}] 观察：llm 服务不可用，这批 ${count} 条丢弃`);
+        return;
+      }
+
+      const out = await collectOnce({
+        stream: (o) => llm.stream(o),
+        provider: config.llm?.provider || undefined,
+        model: config.llm?.model || undefined,
+        system: OBSERVE_SYSTEM,
+        userText: digest,
+        // 最多 5 条、每条 40 字 —— 给它 400 token 足够，超了就是跑偏
+        maxTokens: 400,
+        timeoutMs: 15000,
+      });
+
+      if (out.error) {
+        log(`[${key}] 观察判断失败（${count} 条丢弃，不影响聊天）：${out.error}`);
+        return;
+      }
+
+      const items = parseObserveItems(out.text, { maxItems: OBSERVE_MAX_ITEMS });
+      if (!items.length) {
+        log(`[${key}] 观察打包（${count} 条，${out.ms}ms）→ 没有值得记的`);
+        return;
+      }
+
+      log(`[${key}] 观察打包（${count} 条，${out.ms}ms）→ 值得记 ${items.length} 条：${items.join(' / ')}`);
+
+      // 关掉「只判不写」时，到这儿就停（日志里已经能看到内容）
+      if (values?.observeStoreMemory === false) {
+        log(`[${key}] 观察：写了「只判不写」，不落库`);
+        return;
+      }
+
+      // 找写记忆的工具：优先用 agent 报过的真实名字，退回按 server 名推
+      // ⚠️ 观察模式**从不创建 agent**，所以 `lastKnownToolNames` 可能一直是空的。
+      //    这时按配置里声明的 MCP server 名推导：`amarantine` ⇒
+      //    `mcp__amarantine__memory_remember`。
+      //    推错了也无妨 —— execute 会报「unknown tool」，日志里看得见，不会假装成功。
+      let writeTools = pickMemoryWriteTools(lastKnownToolNames);
+      if (!writeTools.length) {
+        const servers = mcpServersOf(config.tools?.enabled ? config.tools.allow ?? [] : []);
+        writeTools = servers.map((s) => `mcp__${s}__memory_remember`);
+        if (writeTools.length) {
+          log(`[${key}] 观察：按配置推导记忆写入工具 ${writeTools.join(', ')}`);
+        }
+      }
+      if (!writeTools.length) {
+        log(
+          `[${key}] 观察：没有任何记忆写入工具（tools.enabled 关了？），` +
+            `这批 ${items.length} 条只记日志、不落库`,
+        );
+        return;
+      }
+
+      const tool = writeTools[0];
+      let okCount = 0;
+      for (const summary of items) {
+        try {
+          await ctx.tools.execute({
+            name: tool,
+            arguments: { summary, context: 'QQ 群聊观察' },
+          });
+          okCount += 1;
+        } catch (e) {
+          log(`[${key}] 观察：写记忆失败（「${summary.slice(0, 20)}」）：${String(e?.message ?? e).slice(0, 80)}`);
+        }
+      }
+      log(`[${key}] 观察：写入记忆库 ${okCount}/${items.length} 条`);
+    } catch (e) {
+      // 观察是旁路，绝不能影响聊天
+      log(`[${key}] 观察打包异常（已忽略）：${String(e?.message ?? e).slice(0, 100)}`);
+    }
+  }
+
+  /**
+   * 观察模式：收一条消息进缓冲，并按需挂定时器。
+   *
+   * 定时器是必须的：批量条件只在「下一条消息进来」时才检查，
+   * 群里安静下来就永远到不了半小时那个点（和关注期同一个坑）。
+   */
+  function observePush(key, st, msg, values) {
+    st.observeBuf.push({
+      name: msg.senderName || msg.senderId,
+      id: msg.senderId,
+      text: msg.text,
+    });
+    // 缓冲上限：只留最近 N 条，别让半小时的群聊撑爆内存/输入
+    const cap = Math.max(10, Number(values?.observeMaxMessages) || OBSERVE_MAX_MESSAGES);
+    if (st.observeBuf.length > cap) {
+      st.observeBuf.splice(0, st.observeBuf.length - cap);
+    }
+
+    const everyMs = Math.max(60000, Number(values?.observeEveryMs) || OBSERVE_EVERY_MS);
+
+    // ⚠️ 2026-12-09 真 bug：`lastObserveFlushAt` 初值是 0，于是 `now - 0` 极大，
+    //    **第一条消息就立刻触发打包**（本该等半小时）—— 实测 1649ms 就判了一次。
+    //    先起钟：第一条消息只是开始计时，不是立刻判。
+    // ⚠️ 必须放在下面那条日志**之前** —— 否则第一条消息会算出「约 0 分钟」。
+    if (!st.lastObserveFlushAt) st.lastObserveFlushAt = Date.now();
+
+    // 攒的时候打一条（否则「观察模式」在外面看起来像「收到消息但什么都没做」）
+    const n = st.observeBuf.length;
+    const leftMs = Math.max(0, everyMs - (Date.now() - st.lastObserveFlushAt));
+    const leftText =
+      leftMs >= 60000 ? `${Math.ceil(leftMs / 60000)} 分钟` : `${Math.ceil(leftMs / 1000)} 秒`;
+    log(`[${key}] 观察中（只看不回）：已攒 ${n}/${cap} 条，约 ${leftText}后打包判断`);
+
+    const gate = shouldFlushObserve({
+      now: Date.now(),
+      lastFlushAt: st.lastObserveFlushAt,
+      pendingCount: st.observeBuf.length,
+      everyMs,
+      maxMessages: cap,
+    });
+
+    if (gate.flush) {
+      void flushObserve(key, st, values);
+      return;
+    }
+
+    // 没到点 ⇒ 挂个定时器，到点自己醒（不依赖下一条消息）
+    if (observeTimers.has(key)) return;
+    const remain = Math.max(0, everyMs - (Date.now() - st.lastObserveFlushAt));
+    const timer = setTimeout(() => {
+      observeTimers.delete(key);
+      if (!st.observeBuf.length) return;
+      void flushObserve(key, st, values);
+    }, remain + 200);
+    if (typeof timer.unref === 'function') timer.unref();
+    observeTimers.set(key, timer);
+  }
 
   const restartBridges = async (opts = {}) => {
     // 防连点：前端也会 disable，但后端这一层是硬保证

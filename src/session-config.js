@@ -14,7 +14,8 @@
 
 /** 当前 schema 版本。字段增删语义变化时 +1，并在 migrate 里补分支。 */
 // v2：004 加了三个 recall 开关（recallOnPrivate / recallOnAddress / recallOnInitiative）
-export const SCHEMA_VERSION = 2;
+// v3：2026-12-09 加了「观察模式」四个字段（只看不回复 + 攒批写记忆）
+export const SCHEMA_VERSION = 3;
 
 /**
  * 字段定义。
@@ -171,6 +172,46 @@ export const SESSION_FIELDS = {
   // 空串 = 明确不要这句（不回落内置默认）；没这个键 = 用内置默认。
   mcpSkills: F('工具', 'skillMap', {}, '每个 MCP 一句话：在这个群该拿它做什么（留空=用内置默认）'),
 
+  // ── 观察（2026-12-09 主人要求）──
+  //
+  // 原话：「加一个群级配置，只看消息不回复，看完的消息自己决定要不要存进记忆库」
+  // 追问后拍板：半小时一次、打包看消息、纯静默、用当前记忆库。
+  observeOnly: F(
+    '观察',
+    'boolean',
+    false,
+    '只看消息不回复（纯静默：不回话 / 不发表情 / 不复读 / 不回顾）',
+  ),
+  observeEveryMs: F(
+    '观察',
+    'number',
+    1800000,
+    '多久把攒的消息打包判一次「有没有值得记的」（默认半小时）',
+    {
+      min: 60000,
+      max: 86400000,
+      step: 60000,
+      unit: 'ms',
+    },
+  ),
+  observeMaxMessages: F(
+    '观察',
+    'number',
+    200,
+    '攒到多少条就提前判一次（防止一小时内堆几千条撑爆输入）',
+    {
+      min: 10,
+      max: 2000,
+      step: 10,
+    },
+  ),
+  observeStoreMemory: F(
+    '观察',
+    'boolean',
+    true,
+    '判出来值得记的，写进记忆库（关掉 = 只判不写，日志里能看到内容）',
+  ),
+
   // ── 上下文 ──
   // ⚠️ 2026-11-25 核实：上下文裁剪目前走全局的 context.thresholdRatio / targetRatio
   //    （按 token 比例压缩），和下面这两个字段**语义不同**，也没接过来。
@@ -247,7 +288,21 @@ export const SESSION_FIELDS = {
 };
 
 /** UI 分组顺序（保持与 design.md 的 Section 一致） */
-export const FIELD_GROUPS = ['触发', '关键词', '概率', '成员', '节奏', '潜水', '响应', '工具', '记忆', '上下文', '调试', '回顾'];
+export const FIELD_GROUPS = [
+  '触发',
+  '关键词',
+  '概率',
+  '成员',
+  '节奏',
+  '潜水',
+  '响应',
+  '工具',
+  '记忆',
+  '观察',
+  '上下文',
+  '调试',
+  '回顾',
+];
 
 /** 默认值（扁平） */
 export const DEFAULTS = Object.freeze(
