@@ -24,3 +24,4 @@ logs/
 # 临时的当前日志路径记录
 .curlog.txt
 *.curlog.txt
+*.bak
