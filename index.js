@@ -4183,6 +4183,25 @@ async function runTurn(ctx, agent, session, message, log) {
   let stable = 0;
   while (Date.now() < deadline) {
     await sleep(150);
+
+    // ⚠️ 2026-12-09 真 bug：这里原来**只**等「最后一条是 assistant」。
+    //    一旦 turn 以错误结束（比如 provider 拒绝参数），永远不会有 assistant ⇒
+    //    白等整整 90 秒，日志只写「turn 超时」，把真正原因埋掉。
+    //
+    //    真机：配置 reasoningEffort=max，而 deepseek-flash 不支持 ——
+    //    每轮都在 step=0 就 error，但日志看起来像「模型不说话」。
+    const ended = findTurnEndAfter(session, startSeq);
+    if (ended) {
+      const kind = String(ended?.reason?.kind ?? '');
+      if (kind === 'error') {
+        throw new Error(humanizeTurnError(ended.reason.error ?? {}));
+      }
+      if (kind === 'aborted' || kind === 'interrupted') {
+        throw new Error(`本轮被中断（${kind}）`);
+      }
+      // completed / max-tokens：继续走下面的收敛判定（等 assistant 落地）
+    }
+
     const seq = Number(session.seq);
     const msgs = safeMessages(session);
 
@@ -4204,6 +4223,40 @@ async function runTurn(ctx, agent, session, message, log) {
     lastSeq = seq;
   }
   throw new Error('turn 超时（90s 内没等到本轮 assistant 消息）');
+}
+
+/** 找 startSeq **之后**的最后一个 `turn/end` 事件（拿不到返回 null） */
+function findTurnEndAfter(session, afterSeq) {
+  try {
+    const evs = session.snapshotEvents?.() ?? [];
+    for (let i = evs.length - 1; i >= 0; i--) {
+      const e = evs[i];
+      if (e?.type === 'turn/end' && Number(e.seq) > Number(afterSeq)) return e;
+    }
+  } catch {
+    /* 拿不到就当没结束 */
+  }
+  return null;
+}
+
+/**
+ * 把 turn 错误翻成**能照着做**的话。
+ *
+ * 2026-12-09 真事：`reasoningEffort=max` 而 `deepseek-flash` 不支持，
+ * 只回一句 `UNSUPPORTED_REASONING_EFFORT`，用户完全不知道要改哪里。
+ */
+function humanizeTurnError(e) {
+  const msg = String(e?.message ?? '模型调用失败');
+  const code = String(e?.code ?? '');
+  if (code === 'UNSUPPORTED_REASONING_EFFORT' || /reasoning effort/i.test(msg)) {
+    return (
+      `${msg} ⇒ 把「推理强度」改成 off（群里聊天本来也不需要），或换成支持该档位的模型`
+    );
+  }
+  if (/NO_ADAPTER|not found|unknown provider/i.test(`${code} ${msg}`)) {
+    return `${msg} ⇒ 检查「模型选择」里的提供商 / 模型名是否可用`;
+  }
+  return code ? `${msg}（${code}）` : msg;
 }
 
 function safeMessages(session) {

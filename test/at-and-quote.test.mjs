@@ -326,5 +326,31 @@ await t('可见层空文本也有内容（不渲染成「名字(号)：」后面
   assert.ok(!/[：:]\s*$/.test(out), '末尾还是空的');
 });
 
+console.log('\n=== turn 以错误结束时要立刻失败，不能白等 90 秒 ===');
+
+await t('**runTurn 会检查 turn/end 的 reason=error**', () => {
+  // 2026-12-09 真事：reasoningEffort=max 不被 deepseek-flash 支持，
+  // 每轮都在 step=0 就 error。而 runTurn 只等「最后一条是 assistant」，
+  // 于是白等 90 秒，日志写「turn 超时」，把真正原因整个埋掉。
+  assert.ok(/findTurnEndAfter\(session, startSeq\)/.test(SRC2), 'runTurn 没有检查 turn/end');
+  const i = SRC2.indexOf('const ended = findTurnEndAfter(session, startSeq);');
+  const seg = SRC2.slice(i, i + 500);
+  assert.ok(/kind === 'error'/.test(seg), '没判 error 分支');
+  assert.ok(/throw new Error\(humanizeTurnError/.test(seg), 'error 分支没抛');
+});
+
+await t('**错误要翻成人话**（UNSUPPORTED_REASONING_EFFORT 指明改哪）', () => {
+  const i = SRC2.indexOf('function humanizeTurnError');
+  assert.ok(i > 0, '没有 humanizeTurnError');
+  const seg = SRC2.slice(i, i + 900);
+  assert.ok(/UNSUPPORTED_REASONING_EFFORT/.test(seg), '没针对推理强度档位的提示');
+  assert.ok(/推理强度/.test(seg), '没告诉用户去改「推理强度」');
+});
+
+await t('findTurnEndAfter 拿不到事件时返回 null（不崩）', () => {
+  assert.ok(/return null;/.test(SRC2.slice(SRC2.indexOf('function findTurnEndAfter'), SRC2.indexOf('function humanizeTurnError'))));
+  assert.ok(/catch \{/.test(SRC2.slice(SRC2.indexOf('function findTurnEndAfter'), SRC2.indexOf('function humanizeTurnError'))));
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);
