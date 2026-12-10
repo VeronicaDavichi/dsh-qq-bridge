@@ -117,11 +117,26 @@ export async function startSnowLuma(opts) {
   try {
     const child = spawn(opts.nodeBin || 'node', [REQUIRED_FILE], {
       cwd: dir,
-      // detached：不跟着插件进程退出（插件重启时不该把 QQ 连接一起带走）
-      detached: true,
+      // ⚠️⚠️ **绝对不能用 `detached: true`**（2026-12-10 真机踩到）。
+      //
+      //    Windows 上 `detached` 会创建**新的控制台组**，而 `windowsHide`
+      //    对它无效 —— 结果就是点一下「启动」，屏幕上弹出两个空白的
+      //    `node.exe` 控制台窗口，带着闪烁的光标，看起来像程序卡住了。
+      //
+      //    实测对照（用 conhost 数量做判据，因为控制台窗口属于 conhost、
+      //    不属于进程，`MainWindowHandle` 测不出来）：
+      //      detached:true  + windowsHide  → conhost +1  ❌ 弹窗
+      //      detached:false + windowsHide  → conhost +0  ✅ 干净
+      //      cmd /c start /b               → conhost +1  ❌ 弹窗
+      //      PowerShell Start-Process      → 超时，不可用
+      //
+      //    代价：不再是独立进程组。但 Windows 上父进程退出**不会**自动杀掉
+      //    子进程，SnowLuma 照样活着（只是从「独立」变成「孤儿」）。
+      detached: false,
       // 把输出接进日志文件，而不是 pipe —— pipe 会随父进程消失而断，
       // 而且没人读 pipe 时子进程写满缓冲会被阻塞
       stdio: ['ignore', out, out],
+      // 这一条**必须留着**：没有它 node.exe 会自己开一个控制台
       windowsHide: true,
     });
 

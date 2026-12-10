@@ -238,6 +238,32 @@ await t('弹窗里也只在 configured 时显示', () => {
   assert.ok(/slState\?\.configured/.test(CLIENT), '没判断配置');
 });
 
+await t('**启动时绝不能 detached**（Windows 上会弹控制台窗口）', () => {
+  // 2026-12-10 真机：点一下「启动」，屏幕上弹出两个空白 node.exe 控制台窗口。
+  // 根因：Windows 上 `detached: true` 会创建**新的控制台组**，windowsHide 管不了它。
+  // 实测对照（conhost 增量做判据）：
+  //   detached:true  → +1 ❌；detached:false → +0 ✅；cmd start /b → +1 ❌
+  const L = fs.readFileSync(new URL('../src/snowluma-launcher.js', import.meta.url), 'utf8');
+  // ⚠️ 只看**非注释行** —— 我在注释里写了「detached:true ❌」的实测对照，
+  //    第一版全文件搜 `detached: true` 被自己的注释误伤（假红）。
+  const codeLines = L.split(/\r?\n/).filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l));
+  const code = codeLines.join('\n');
+  assert.ok(/detached: false/.test(code), 'detached 又变成 true 了 —— 会弹控制台窗口');
+  assert.ok(!/detached: true/.test(code), `代码里还有 detached: true：${codeLines.filter((l) => /detached: true/.test(l)).join(' / ')}`);
+});
+
+await t('**windowsHide 必须留着**（否则 node.exe 自己开控制台）', () => {
+  const L = fs.readFileSync(new URL('../src/snowluma-launcher.js', import.meta.url), 'utf8');
+  assert.ok(/windowsHide: true/.test(L));
+});
+
+await t('代码里记下了「为什么不能用 detached」的实测数据', () => {
+  // 不留记录的话，以后会有人（包括我）觉得「独立进程组更好」再改回去
+  const L = fs.readFileSync(new URL('../src/snowluma-launcher.js', import.meta.url), 'utf8');
+  assert.ok(/conhost/.test(L), '没记下判据');
+  assert.ok(/新的控制台组/.test(L), '没记下根因');
+});
+
 console.log('\n=== 反假绿 ===');
 
 await t('启动器模块真的被 import 并使用', () => {
