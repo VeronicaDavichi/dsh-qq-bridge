@@ -3840,6 +3840,16 @@ log(
     const wsUp = await isPortListening(3001);
     const ours = launchedSnowLuma.pid > 0 && isAlive(launchedSnowLuma.pid);
 
+    // WebUI 端口：默认 5099，被占就顺延（实测会退到 5100）。
+    // 前端拿它拼「打开控制台」的地址 —— 写死 5099 在被占时打不开。
+    let webuiPort = 0;
+    for (const p of [5099, 5100, 5101, 5102, 5103]) {
+      if (await isPortListening(p)) {
+        webuiPort = p;
+        break;
+      }
+    }
+
     // ⚠️ 「在跑」不能只看端口：端口没开（QQ 还没登录）时，
     //    进程其实已经在跑。只看端口会让「再点一次启动」反复拉起新进程、抢端口。
     //    （2026-12-10 实测踩到：连点两次 → 两个 SnowLuma 抢 5099。）
@@ -3857,6 +3867,8 @@ log(
         // 三个端口分开报 —— 拿来排障最直观（HTTP 起了 WS 没起 ≠ 同一个毛病）
         httpUp,
         wsUp,
+        // WebUI 端口（0 = 没探测到）。前端拼「打开控制台」用。
+        webuiPort,
         // 是不是我们拉起的（决定「停止」按钮能不能用）
         launchedByUs: ours,
         pid: ours ? launchedSnowLuma.pid : 0,
@@ -3907,12 +3919,22 @@ log(
         if (upHttp || upWs) break;
       }
 
+      // 启动后再探一次 WebUI 端口（它比 OneBot 端口先起来）
+      let upWebui = 0;
+      for (const p of [5099, 5100, 5101, 5102, 5103]) {
+        if (await isPortListening(p)) {
+          upWebui = p;
+          break;
+        }
+      }
+
       return {
         ok: true,
         pid: launchedSnowLuma.pid,
         logFile,
         httpUp: upHttp,
         wsUp: upWs,
+        webuiPort: upWebui,
         // 端口通了不代表账号登录了 —— 这点必须说清楚，
         // 否则用户会以为「启动成功」就该能收到消息
         note:

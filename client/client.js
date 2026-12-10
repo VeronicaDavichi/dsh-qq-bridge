@@ -2916,6 +2916,38 @@ window.__ModuleLoader__.load({
                     : '启动 SnowLuma',
               )
             : null,
+          // ── 打开 SnowLuma 控制台（2026-12-10）──
+          //
+          // ⚠️ **不能内嵌 iframe**：SnowLuma 的 WebUI 主动发了
+          //    `X-Frame-Options: DENY` + `CSP: frame-ancestors 'none'`，
+          //    这是它的反点击劫持设计，浏览器层面就拒绝嵌入，任何前端都绕不过。
+          //
+          // 所以退一步用**独立窗口**（窄窗口，可以贴到屏幕右边当侧栏用）。
+          // 用 window.open 而不是 location.href：不打断当前 DSH 页面。
+          snowlumaState?.webuiPort
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': 'btn-snowluma-console',
+                  style: S.ghost,
+                  title: `在新窗口打开 SnowLuma 控制台（127.0.0.1:${snowlumaState.webuiPort}）—— 扫码登录 QQ 在这里做，启动器替不了`,
+                  onClick: () => {
+                    const url = `http://127.0.0.1:${snowlumaState.webuiPort}/`;
+                    try {
+                      // 窄窗口：1100×860，用户可拖到屏幕右侧当侧栏
+                      const w = window.open(url, 'snowluma-console', 'width=1100,height=860,noopener');
+                      if (!w) {
+                        setStatus(`弹窗被拦截了。手动打开：${url}`);
+                      }
+                    } catch (e) {
+                      setStatus(`打不开：${e?.message ?? e}\n手动打开：${url}`);
+                    }
+                  },
+                },
+                '打开控制台',
+              )
+            : null,
           h(
             'button',
             {

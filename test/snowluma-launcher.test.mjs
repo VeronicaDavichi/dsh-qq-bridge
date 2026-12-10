@@ -159,9 +159,9 @@ await t('**读实时配置而不是启动快照**', () => {
 
 await t('**`running` 把「我们自己启的还活着」也算进去**', () => {
   // 端口没开（QQ 没登录）时进程其实在跑，只看端口会让重复启动抢端口
-  const i = SRC.indexOf('const snowlumaAction = async');
-  const seg = SRC.slice(i, i + 1200);
-  assert.ok(/const running = httpUp \|\| wsUp \|\| ours/.test(seg), '只看端口 ⇒ 会重复启动');
+  // ⚠️ 不要再切固定长度的窗口 —— 2026-12-10 加 webuiPort 探测后窗口被撑爆，
+  //    断言假红过。直接全文搜（这行代码在文件里唯一）。
+  assert.ok(/const running = httpUp \|\| wsUp \|\| ours/.test(SRC), '只看端口 ⇒ 会重复启动');
 });
 
 await t('**start 时有 `already` 短路**（不重复拉进程）', () => {
@@ -181,6 +181,41 @@ await t('**按钮只在配置了目录时才画**（不然点了必报错）', (
 await t('前端文案说明了「端口通 ≠ 登录了」', () => {
   const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
   assert.ok(/进程起来了但端口没开/.test(CLIENT), '没说清端口和登录的区别');
+});
+
+console.log('\n=== 「打开控制台」的接线与限制 ===');
+
+await t('**SnowLuma WebUI 禁止被 iframe 嵌入**（这是它的安全设计）', () => {
+  // 实测响应头：`X-Frame-Options: DENY` + `CSP: frame-ancestors 'none'`
+  // ⇒ 任何前端都绕不过，所以只能开独立窗口。这条注释必须留在代码里，
+  //    否则以后有人（包括我）会想「为什么不用 iframe」再试一遍。
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(/X-Frame-Options/.test(CLIENT), '代码里没记下 iframe 为什么不可行');
+  assert.ok(/frame-ancestors/.test(CLIENT), '没记下 CSP 那一半');
+});
+
+await t('**用 window.open 而不是 iframe / location.href**', () => {
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  const i = CLIENT.indexOf("btn-snowluma-console");
+  const seg = CLIENT.slice(i, i + 1500);
+  assert.ok(/window\.open\(/.test(seg), '没用 window.open');
+  assert.ok(!/<iframe/i.test(seg), '用了 iframe（会被 XFO 挡）');
+});
+
+await t('**WebUI 端口是探测出来的，不是写死 5099**', () => {
+  // 实测 5099 被占时会退到 5100 —— 写死就打不开
+  assert.ok(/webuiPort/.test(SRC), 'status 没返回 webuiPort');
+  assert.ok(/for \(const p of \[5099, 5100, 5101, 5102, 5103\]\)/.test(SRC), '没探测顺延端口');
+});
+
+await t('按钮只在探测到端口时才画', () => {
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(/snowlumaState\?\.webuiPort/.test(CLIENT), '没判断 webuiPort');
+});
+
+await t('弹窗被拦截时给出可手抄的地址', () => {
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(/弹窗被拦截/.test(CLIENT), '没处理弹窗拦截');
 });
 
 console.log('\n=== 反假绿 ===');
