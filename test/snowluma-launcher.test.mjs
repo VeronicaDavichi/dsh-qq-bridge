@@ -264,6 +264,37 @@ await t('代码里记下了「为什么不能用 detached」的实测数据', ()
   assert.ok(/新的控制台组/.test(L), '没记下根因');
 });
 
+await t('**状态卡片会自己轮询刷新**（不是只在打开时拉一次）', () => {
+  // 2026-12-10 主人：「这个框不会自动刷新，关了重开数据才变」。
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(/function startPolling/.test(CLIENT), '没有轮询 helper');
+  assert.ok(/startPolling\(load,/.test(CLIENT), 'status/health 没轮询');
+  assert.ok(/startPolling\(loadSnowluma,/.test(CLIENT), 'snowluma 没轮询');
+});
+
+await t('轮询的三个设计点都在（不堆积 / 隐藏时跳过 / 可清理）', () => {
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  const i = CLIENT.indexOf('function startPolling');
+  const seg = CLIENT.slice(i, i + 1400);
+  assert.ok(/setTimeout\(tick/.test(seg), '没用 setTimeout 递归（setInterval 会堆积）');
+  assert.ok(/document\.hidden/.test(seg), '隐藏时没跳过请求');
+  assert.ok(/clearTimeout/.test(seg), '没有清理');
+  assert.ok(/visibilitychange/.test(seg), '回到前台没立刻补一次');
+});
+
+await t('**数据没变时不重渲染**（去重）', () => {
+  // 每 3 秒重建一次 DOM 会浪费，还可能打断滚动/选中
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(/setState\(\(prev\) =>/.test(CLIENT), 'status/health 没用函数式 setState 去重');
+  assert.ok(/setSlState\(\(prev\) =>/.test(CLIENT), 'snowluma 没去重');
+});
+
+await t('弹窗关闭时停掉轮询', () => {
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(/stopPoll\(\)/.test(CLIENT), 'cleanup 没停轮询');
+  assert.ok(/return startPolling\(loadSnowluma/.test(CLIENT), 'snowluma 的 effect 没返回清理函数');
+});
+
 console.log('\n=== 反假绿 ===');
 
 await t('启动器模块真的被 import 并使用', () => {

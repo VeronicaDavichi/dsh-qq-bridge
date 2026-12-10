@@ -3065,6 +3065,59 @@ window.__ModuleLoader__.load({
      *
      * 打开时拉 `/qq-bridge/status` 与 `/qq-bridge/health`，展示账号连接与故障历史。
      */
+    /**
+     * 自管节奏的轮询（2026-12-10）。
+     *
+     * ## 为什么需要
+     *
+     * 主人：「这个框不会自动刷新，关了重开数据才变」。
+     * 状态卡片原来只在打开时拉一次 —— QQ 登录成功、连接恢复，都得关掉重开才看得到。
+     *
+     * ## 三个设计点
+     *
+     * ① **用 setTimeout 递归而不是 setInterval**：
+     *    请求慢的时候 setInterval 会堆积，setTimeout 至少不会重叠。
+     * ② **页面隐藏时跳过请求**：切到别的标签页还每秒打接口是浪费。
+     *    但节奏照排（只是不真发），回到前台立刻补一次。
+     * ③ **返回清理函数**：弹窗关掉就停，不留后台定时器。
+     *
+     * @param {() => void} fn     每轮要做的事（自带 try/catch，别抛）
+     * @param {number} ms         间隔
+     * @returns {() => void}      清理
+     */
+    function startPolling(fn, ms) {
+      let timer = null;
+      let stopped = false;
+      const tick = () => {
+        if (stopped) return;
+        // 隐藏时跳过请求，但节奏不变（回来时不用等一整个周期）
+        if (!document.hidden) {
+          try {
+            fn();
+          } catch (e) {
+            console.warn('[qq-bridge] 轮询任务失败', e);
+          }
+        }
+        timer = setTimeout(tick, ms);
+      };
+      timer = setTimeout(tick, ms);
+      // 从后台切回来时立刻补一次（体验上「一抬头就是新的」）
+      const onVisible = () => {
+        if (document.hidden || stopped) return;
+        try {
+          fn();
+        } catch (e) {
+          console.warn('[qq-bridge] 可见性回调失败', e);
+        }
+      };
+      document.addEventListener('visibilitychange', onVisible);
+      return () => {
+        stopped = true;
+        if (timer) clearTimeout(timer);
+        document.removeEventListener('visibilitychange', onVisible);
+      };
+    }
+
     function QQBridgeDialog(props) {
       const onClose = props?.onClose;
       const stateTuple = react.useState({ loading: true, status: null, health: null, error: null });
@@ -3090,7 +3143,9 @@ window.__ModuleLoader__.load({
         fetch('/qq-bridge/snowluma', { headers: { accept: 'application/json' } })
           .then((r) => r.json())
           .then((j) => {
-            if (j && j.ok) setSlState(j);
+            if (!j || !j.ok) return;
+            // 同样去重（轮询每 3 秒一次，内容没变不该重渲染）
+            setSlState((prev) => (JSON.stringify(prev) === JSON.stringify(j) ? prev : j));
           })
           .catch(() => {
             /* 辅助功能，查不到就不显示 */
@@ -3099,6 +3154,9 @@ window.__ModuleLoader__.load({
 
       react.useEffect(() => {
         loadSnowluma();
+        // 同样轮询：启动 SnowLuma 要十几秒，端口是逐步起来的，
+        // 只拉一次会一直显示「未连接」直到用户手动关掉重开。
+        return startPolling(loadSnowluma, 3000);
       }, []);
 
       const doSnowluma = (op) => {
@@ -3139,7 +3197,19 @@ window.__ModuleLoader__.load({
               fetch('/qq-bridge/status').then((r) => r.json()),
               fetch('/qq-bridge/health').then((r) => r.json()),
             ]);
-            if (!cancelled) setState({ loading: false, status: s, health: hh, error: null });
+            // ⚠️ 去重：数据没变就返回**同一个引用**，React 不重渲染。
+            //    轮询每 3 秒跑一次，不去重的话整个卡片每 3 秒重建一次 DOM ——
+            //    浪费不说，滚动/选中状态也可能被打断。
+            if (!cancelled) {
+              setState((prev) => {
+                const same =
+                  JSON.stringify(prev.status) === JSON.stringify(s) &&
+                  JSON.stringify(prev.health) === JSON.stringify(hh) &&
+                  prev.loading === false &&
+                  prev.error === null;
+                return same ? prev : { loading: false, status: s, health: hh, error: null };
+              });
+            }
           } catch (e) {
             if (!cancelled) {
               setState({ loading: false, status: null, health: null, error: e?.message ?? String(e) });
@@ -3147,6 +3217,8 @@ window.__ModuleLoader__.load({
           }
         };
         load();
+        // 轮询（2026-12-10）：原来只拉一次，QQ 登录后得关掉重开才看到「已连接」。
+        const stopPoll = startPolling(load, 3000);
         // Esc 关闭
         const onKey = (ev) => {
           if (ev?.key === 'Escape') onClose?.();
@@ -3154,6 +3226,7 @@ window.__ModuleLoader__.load({
         document.addEventListener('keydown', onKey);
         return () => {
           cancelled = true;
+          stopPoll();
           document.removeEventListener('keydown', onKey);
         };
       }, []);
