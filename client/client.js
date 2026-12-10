@@ -2612,6 +2612,29 @@ window.__ModuleLoader__.load({
       const restarting = restartingState[0];
       const setRestarting = restartingState[1];
 
+      // SnowLuma 启停状态（2026-12-10）。
+      // 全部来自 `/qq-bridge/snowluma` 的 status —— 不自算「在不在跑」，
+      // 因为用户可能在插件之外也开了一个实例。
+      const snowlumaStateObj = react.useState(null);
+      const snowlumaState = snowlumaStateObj[0];
+      const setSnowlumaState = snowlumaStateObj[1];
+      const snowlumaBusyObj = react.useState(false);
+      const snowlumaBusy = snowlumaBusyObj[0];
+      const setSnowlumaBusy = snowlumaBusyObj[1];
+      const refreshSnowluma = () => {
+        fetch('/qq-bridge/snowluma', { headers: { accept: 'application/json' } })
+          .then((r) => r.json())
+          .then((j) => {
+            if (j && j.ok) setSnowlumaState(j);
+          })
+          .catch(() => {
+            /* 静默：这是辅助功能，查不到就不显示按钮 */
+          });
+      };
+      react.useEffect(() => {
+        refreshSnowluma();
+      }, []);
+
       if (loading) return h('div', { style: S.hint }, '读取配置中…');
       if (error) {
         return h(
@@ -2836,6 +2859,63 @@ window.__ModuleLoader__.load({
             },
             '健康页',
           ),
+          // ── SnowLuma 启停（2026-12-10 主人要求）──
+          //
+          // 「我有点难受能不能直接在插件里面拉起 snowluma，不用主动开 terminal」
+          //
+          // 只显示在**配置了安装目录**时。没配就别画一个点了会报错的按钮。
+          snowlumaState?.configured
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': 'btn-snowluma',
+                  style: snowlumaBusy ? { ...S.ghost, opacity: 0.5, cursor: 'not-allowed' } : S.ghost,
+                  disabled: snowlumaBusy,
+                  title: snowlumaState.running
+                    ? '停掉由本插件启动的 SnowLuma（你另外开的实例不会被停）'
+                    : `启动 SnowLuma：${snowlumaState.dir}`,
+                  onClick: () => {
+                    const op = snowlumaState.running ? 'stop' : 'start';
+                    setSnowlumaBusy(true);
+                    setStatus(op === 'start' ? '正在启动 SnowLuma…（首次可能十几秒）' : '正在停止…');
+                    fetch('/qq-bridge/snowluma', {
+                      method: 'POST',
+                      headers: { 'content-type': 'application/json', accept: 'application/json' },
+                      body: JSON.stringify({ op }),
+                    })
+                      .then((r) => r.json())
+                      .then((j) => {
+                        setSnowlumaBusy(false);
+                        if (!j.ok) {
+                          setStatus(`${op === 'start' ? '启动' : '停止'}失败：${j.error || '未知错误'}`);
+                          return;
+                        }
+                        if (j.already) {
+                          setStatus('SnowLuma 本来就在跑，没重复启动');
+                        } else if (op === 'start') {
+                          setStatus(
+                            (j.httpUp || j.wsUp ? '✅ SnowLuma 已启动' : '⚠️ 进程起来了但端口没开') +
+                              `（pid ${j.pid}）\n${j.note || ''}`,
+                          );
+                        } else {
+                          setStatus('SnowLuma 已停止');
+                        }
+                        refreshSnowluma();
+                      })
+                      .catch((e) => {
+                        setSnowlumaBusy(false);
+                        setStatus(`操作失败：${e?.message ?? e}`);
+                      });
+                  },
+                },
+                snowlumaBusy
+                  ? '处理中…'
+                  : snowlumaState.running
+                    ? '停止 SnowLuma'
+                    : '启动 SnowLuma',
+              )
+            : null,
           h(
             'button',
             {

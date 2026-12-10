@@ -250,6 +250,44 @@ export function mountRoutes(webServer, deps) {
     });
   }
 
+  // SnowLuma 启停（2026-12-10）。
+  //
+  // GET  /qq-bridge/snowluma       → 状态（配置对不对 / 在不在跑 / 是不是我们拉起的）
+  // POST /qq-bridge/snowluma {op}  → start / stop / status
+  //
+  // 为什么放在宿主侧而不是给模型一个工具：启动 QQ 连接层是**宿主行为**，
+  // 让 LLM 决定「要不要拉起一个后台进程」是错的。
+  if (typeof deps.snowlumaAction === 'function') {
+    routes.push({
+      path: '/qq-bridge/snowluma',
+      handle: async (req) => {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        if (method === 'GET' || method === 'HEAD') {
+          return await deps.snowlumaAction({ op: 'status' });
+        }
+        if (method !== 'POST') {
+          return { ok: false, error: '只支持 GET（看状态）和 POST（start / stop）' };
+        }
+        let op = 'status';
+        const ctype = String(req.headers?.['content-type'] ?? '');
+        if (ctype.includes('application/json')) {
+          try {
+            const body = await readJsonBody(req);
+            op = String(body?.op ?? 'status').trim() || 'status';
+          } catch {
+            /* 空 body 当 status */
+          }
+        }
+        try {
+          return await deps.snowlumaAction({ op });
+        } catch (e) {
+          // 启动失败不该是 500 —— 它是「操作失败」，用 ok:false 表达
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
+
   // 会话级配置（002 REQ-1/2/4/5）。
   //
   // GET  /qq-bridge/session-config?sessionId=…  → 读 effective（三层合并后的值 + 来源）

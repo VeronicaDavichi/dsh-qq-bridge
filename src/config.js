@@ -321,6 +321,50 @@ const Send = z.object({
  * 一次 maxTokens=1 的极短 LLM 调用，决定这一轮走哪条路：
  * 复读 / 表情分类 / 正常回。比完整 turn 快一个数量级。
  */
+/**
+ * SnowLuma 启动器（2026-12-10）。
+ *
+ * 为什么路径要用户自己填：SnowLuma 装哪儿是**环境事实**，代码猜不到。
+ * 硬编码某个盘符在别人机器上必然错，用户换版本目录也会错。
+ *
+ * 为什么默认不自动启动：启动 SnowLuma 会拉起 QQ 客户端 hook，
+ * 那是重操作。默认让人手动点，知道自己在做什么。
+ */
+const SnowLuma = z.object({
+  path: z
+    .string()
+    .default('')
+    .description(
+      say(
+        'SnowLuma 的安装目录（里面有 index.mjs 那个文件夹）。',
+        '留空 —— 那就不能从插件里启动，得自己开终端跑。',
+        '填了之后配置页上会出现「启动 / 停止」按钮。例如 D:\\Programs\\SnowLuma-2.4.2',
+      ),
+    ),
+
+  autoStart: z
+    .boolean()
+    .default(false)
+    .description(
+      say(
+        '插件启动时顺便把 SnowLuma 也拉起来。',
+        '关闭 —— 想自己控制什么时候连 QQ。',
+        '开启 = 开机跟着 DSH 一起起；但如果 SnowLuma 本来就在跑，会跳过（不重复启动）。',
+      ),
+    ),
+
+  nodeBin: z
+    .string()
+    .default('')
+    .description(
+      say(
+        '用哪个 node 启动（可执行文件路径）。',
+        '留空 —— 用 PATH 里的 `node`。',
+        '装了好几个 Node 版本、或者 PATH 里没有 node 时才需要填。',
+      ),
+    ),
+}).description('SnowLuma（QQ 连接层）的启动配置').extra('volatile', true);
+
 const Quick = z.object({
   enabled: z.boolean()
     .default(true)
@@ -676,6 +720,8 @@ export const Config = z.object({
         ),
       ),
   }).description('人设卡').extra('volatile', true),
+
+  snowluma: SnowLuma,
 
   quick: Quick.description('快问快答（1 token 决定 复读/表情分类/回复）').extra('volatile', true),
 

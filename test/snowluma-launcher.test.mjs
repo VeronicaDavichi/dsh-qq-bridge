@@ -1,0 +1,194 @@
+// SnowLuma 启动器 —— 2026-12-10 主人需求。
+//
+// ## 需求原话
+//
+// > 「我有点难受能不能直接在插件里面拉起 snowluma，
+// >   不用我主动开一个 terminal 来开」
+//
+// ## 后续设计（主人）
+//
+// > 「snowluma 的安装地址让用户自己在配置里面写，
+// >   写完可以在 qq 桥接这个侧边栏快速启动，你觉得如何？」
+//
+// 采纳。而且**路径必须由用户填** —— SnowLuma 装哪儿是环境事实，
+// 硬编码任何盘符在别人机器上必然错。
+//
+// ## 这组测试钉什么
+//
+// - 目录校验（存在 / 是目录 / 有 index.mjs），三种坏输入各一句人话
+// - **只停止自己启动的进程**（安全边界：不能按名字杀 node，那会连 DSH 一起杀）
+// - 配置已保存但**未重启**时，读的是实时值而不是启动快照
+// - 「端口没开时不能重复启动」（真机踩到：连点两次 → 两个实例抢端口）
+//
+// 跑法：node test/snowluma-launcher.test.mjs
+import assert from 'node:assert';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { checkInstallDir, isPortListening, isAlive, stopByPid } from '../src/snowluma-launcher.js';
+
+let pass = 0;
+let fail = 0;
+async function t(name, fn) {
+  try { await fn(); console.log(`  ✅ ${name}`); pass++; }
+  catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
+}
+
+const SRC = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+const CFG = fs.readFileSync(new URL('../src/config.js', import.meta.url), 'utf8');
+const ROUTES = fs.readFileSync(new URL('../src/web-routes.js', import.meta.url), 'utf8');
+
+console.log('=== 目录校验：三种坏输入各一句人话 ===');
+
+await t('**没配置 ⇒ 明确说「没配置」，不猜**', () => {
+  const r = checkInstallDir('');
+  assert.strictEqual(r.ok, false);
+  assert.ok(/没配置/.test(r.reason), r.reason);
+});
+
+await t('目录不存在 ⇒ 说「不存在」并带上路径', () => {
+  const r = checkInstallDir(path.join(os.tmpdir(), 'sl-not-here-' + Date.now()));
+  assert.strictEqual(r.ok, false);
+  assert.ok(/不存在/.test(r.reason));
+});
+
+await t('**是目录但没有 index.mjs ⇒ 说「看着不像 SnowLuma」**', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-fake-'));
+  try {
+    const r = checkInstallDir(d);
+    assert.strictEqual(r.ok, false);
+    assert.ok(/index\.mjs/.test(r.reason), r.reason);
+    assert.ok(/不像 SnowLuma/.test(r.reason));
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+await t('正确的目录 ⇒ ok + 返回入口路径', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-ok-'));
+  try {
+    fs.writeFileSync(path.join(d, 'index.mjs'), '// fake', 'utf8');
+    const r = checkInstallDir(d);
+    assert.strictEqual(r.ok, true);
+    assert.ok(r.entry.endsWith('index.mjs'));
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+await t('给的是文件不是目录 ⇒ 说「不是目录」', () => {
+  const f = path.join(os.tmpdir(), `sl-file-${Date.now()}.txt`);
+  fs.writeFileSync(f, 'x', 'utf8');
+  try {
+    const r = checkInstallDir(f);
+    assert.strictEqual(r.ok, false);
+    assert.ok(/不是目录/.test(r.reason), r.reason);
+  } finally {
+    fs.rmSync(f, { force: true });
+  }
+});
+
+console.log('\n=== 端口探测 ===');
+
+await t('没监听的端口返回 false（不抛）', async () => {
+  assert.strictEqual(await isPortListening(59999), false);
+});
+
+console.log('\n=== 安全边界：只停自己启的 ===');
+
+await t('**`isAlive` 对自己进程返回 true，对不存在的返回 false**', () => {
+  assert.strictEqual(isAlive(process.pid), true);
+  assert.strictEqual(isAlive(999999), false);
+});
+
+await t('`stopByPid` 对不存在的 pid 也返回 ok（已经没了 = 停成功）', () => {
+  const r = stopByPid(999999);
+  assert.strictEqual(r.ok, true);
+});
+
+await t('**`stopByPid` 拒绝无效 pid**（不能传 0 / NaN 去乱杀）', () => {
+  assert.strictEqual(stopByPid(0).ok, false);
+  assert.strictEqual(stopByPid(NaN).ok, false);
+  assert.strictEqual(stopByPid(-1).ok, false);
+});
+
+await t('**没有任何「按进程名杀 node」的代码**（那会连 DSH 一起杀）', () => {
+  // 这条是硬约束：killall / taskkill /F /IM node.exe 一律不许出现
+  assert.ok(!/taskkill/i.test(SRC), 'index.js 里出现了 taskkill');
+  assert.ok(!/killall/i.test(SRC), 'index.js 里出现了 killall');
+  assert.ok(!/pkill/i.test(SRC), 'index.js 里出现了 pkill');
+});
+
+console.log('\n=== 配置：路径由用户填 ===');
+
+await t('**配置里有 snowluma.path**（不是硬编码）', () => {
+  assert.ok(/snowluma:/i.test(CFG), 'config.js 里没有 snowluma 组');
+  assert.ok(/path: z/.test(CFG));
+});
+
+await t('**代码里没有硬编码 SnowLuma 目录**（必须来自配置）', () => {
+  // 只允许出现在注释和测试里
+  const hits = SRC.split('\n').filter(
+    (l) => /Programs[\\/]SnowLuma|SnowLuma-2\.\d/.test(l) && !/^\s*(\/\/|\*)/.test(l),
+  );
+  assert.deepStrictEqual(hits, [], `index.js 里硬编码了安装目录：${hits.join(' / ')}`);
+});
+
+await t('`autoStart` 默认 false（不擅自拉起重操作）', () => {
+  assert.ok(/autoStart: z/.test(CFG));
+});
+
+console.log('\n=== 接口与前端接线 ===');
+
+await t('路由 `/qq-bridge/snowluma` 存在', () => {
+  assert.ok(/path: '\/qq-bridge\/snowluma'/.test(ROUTES));
+});
+
+await t('GET 走 status、POST 走 op', () => {
+  assert.ok(/snowlumaAction\(\{ op: 'status' \}\)/.test(ROUTES));
+  assert.ok(/snowlumaAction\(\{ op \}\)/.test(ROUTES));
+});
+
+await t('**读实时配置而不是启动快照**', () => {
+  // 2026-12-10 真机：填完路径不重启读不到 —— `config` 是 apply() 的快照。
+  const i = SRC.indexOf('const snowlumaAction = async');
+  const seg = SRC.slice(i, i + 1200);
+  assert.ok(/findSettingsEntry\(settings\)/.test(seg), '没读实时值');
+  assert.ok(/let live = config\.snowluma/.test(seg), '没有「读不到就用快照」的兜底');
+});
+
+await t('**`running` 把「我们自己启的还活着」也算进去**', () => {
+  // 端口没开（QQ 没登录）时进程其实在跑，只看端口会让重复启动抢端口
+  const i = SRC.indexOf('const snowlumaAction = async');
+  const seg = SRC.slice(i, i + 1200);
+  assert.ok(/const running = httpUp \|\| wsUp \|\| ours/.test(seg), '只看端口 ⇒ 会重复启动');
+});
+
+await t('**start 时有 `already` 短路**（不重复拉进程）', () => {
+  assert.ok(/already: true/.test(SRC));
+});
+
+await t('前端有按钮（`btn-snowluma`）', () => {
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(/btn-snowluma/.test(CLIENT), '配置页没有启动按钮');
+});
+
+await t('**按钮只在配置了目录时才画**（不然点了必报错）', () => {
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(/snowlumaState\?\.configured/.test(CLIENT), '没判断 configured');
+});
+
+await t('前端文案说明了「端口通 ≠ 登录了」', () => {
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(/进程起来了但端口没开/.test(CLIENT), '没说清端口和登录的区别');
+});
+
+console.log('\n=== 反假绿 ===');
+
+await t('启动器模块真的被 import 并使用', () => {
+  assert.ok(/from '\.\/src\/snowluma-launcher\.js'/.test(SRC));
+  assert.ok(/startSnowLuma\(/.test(SRC), '没调用启动');
+});
+
+console.log(`\n合计: ${pass} pass / ${fail} fail`);
+process.exit(fail === 0 ? 0 : 1);

@@ -68,6 +68,13 @@ import {
 } from './src/observe.js';
 import { collectOnce } from './src/llm-once.js';
 import {
+  checkInstallDir,
+  isPortListening,
+  startSnowLuma,
+  stopByPid,
+  isAlive,
+} from './src/snowluma-launcher.js';
+import {
   shouldReflect,
   parseReflect,
   attentionFromScore,
@@ -3789,6 +3796,152 @@ log(
     observeTimers.set(key, timer);
   }
 
+  /** 我们自己启动的 SnowLuma 进程（跨调用记住，供「停止」用） */
+  const launchedSnowLuma = { pid: 0, at: 0, logFile: '' };
+
+  /**
+   * SnowLuma 的启停动作（2026-12-10 主人要求）。
+   *
+   * ## 需求
+   *
+   * 「我有点难受能不能直接在插件里面拉起 snowluma，
+   *   不用我主动开一个 terminal 来开」
+   *
+   * ## 三条硬规矩
+   *
+   * ① **只启动配置里指定的那个目录**，不接受任意命令（这是注入面）
+   * ② **只停止自己启动的那个 PID**。用户在别处开的实例不碰 ——
+   *    那可能是他用 WebUI 精细调过的，杀了会丢状态
+   * ③ 端口已经在监听 ⇒ 直接说「已在运行」，不重复启动（会抢端口）
+   *
+   * @param {{op?: string}} body
+   */
+  const snowlumaAction = async (body = {}) => {
+    const op = String(body?.op ?? 'status').trim();
+
+    // ⚠️ `config` 是 `apply(ctx, rawConfig)` 传进来的**启动快照** ——
+    //    刚在配置页填完路径、不重启就读不到。所以这里优先读**实时值**。
+    const settings = ctx.get('settings');
+    let live = config.snowluma ?? {};
+    try {
+      const v = settings ? findSettingsEntry(settings)?.value : null;
+      if (v && typeof v === 'object' && v.snowluma && typeof v.snowluma === 'object') {
+        live = v.snowluma;
+      }
+    } catch {
+      /* 读不到就用快照 */
+    }
+    const cfg = live;
+    const dir = String(cfg.path ?? '').trim();
+
+    // 端口是「有没有在跑」的客观依据（比我们自己的 PID 记录更可靠 ——
+    // 用户可能在我们启动之外也开了一个）
+    const httpUp = await isPortListening(3000);
+    const wsUp = await isPortListening(3001);
+    const ours = launchedSnowLuma.pid > 0 && isAlive(launchedSnowLuma.pid);
+
+    // ⚠️ 「在跑」不能只看端口：端口没开（QQ 还没登录）时，
+    //    进程其实已经在跑。只看端口会让「再点一次启动」反复拉起新进程、抢端口。
+    //    （2026-12-10 实测踩到：连点两次 → 两个 SnowLuma 抢 5099。）
+    const running = httpUp || wsUp || ours;
+
+    const checked = checkInstallDir(dir);
+
+    if (op === 'status') {
+      return {
+        ok: true,
+        configured: checked.ok,
+        dir,
+        reason: checked.ok ? '' : checked.reason,
+        running,
+        // 三个端口分开报 —— 拿来排障最直观（HTTP 起了 WS 没起 ≠ 同一个毛病）
+        httpUp,
+        wsUp,
+        // 是不是我们拉起的（决定「停止」按钮能不能用）
+        launchedByUs: ours,
+        pid: ours ? launchedSnowLuma.pid : 0,
+        logFile: launchedSnowLuma.logFile,
+      };
+    }
+
+    if (op === 'start') {
+      if (!checked.ok) return { ok: false, error: checked.reason };
+      if (running) {
+        return {
+          ok: true,
+          already: true,
+          pid: ours ? launchedSnowLuma.pid : 0,
+          note: ours
+            ? httpUp || wsUp
+              ? 'SnowLuma 已经在本插件启动下跑着了，没重复启动'
+              : '进程已经在跑（本插件启动的），但端口没开 —— 去 WebUI 确认 QQ 是否登录'
+            : 'SnowLuma 已经在这个端口上跑着了（不是本插件启动的），没重复启动',
+          httpUp,
+          wsUp,
+        };
+      }
+
+      const logFile = path.join(await needProfileDir(), 'qq-bridge', 'snowluma.log');
+      const r = await startSnowLuma({
+        dir,
+        nodeBin: String(cfg.nodeBin ?? '').trim() || undefined,
+        logFile,
+        log,
+      });
+      if (!r.ok) return { ok: false, error: r.error };
+
+      launchedSnowLuma.pid = Number(r.pid) || 0;
+      launchedSnowLuma.at = Date.now();
+      launchedSnowLuma.logFile = logFile;
+
+      // 等它把端口起来（最多 20 秒）—— 不 await 的话前端会看到「启动成功但没连上」
+      let upHttp = false;
+      let upWs = false;
+      for (let i = 0; i < 20; i += 1) {
+        await new Promise((res) => {
+          const t = setTimeout(res, 1000);
+          if (typeof t.unref === 'function') t.unref();
+        });
+        upHttp = await isPortListening(3000);
+        upWs = await isPortListening(3001);
+        if (upHttp || upWs) break;
+      }
+
+      return {
+        ok: true,
+        pid: launchedSnowLuma.pid,
+        logFile,
+        httpUp: upHttp,
+        wsUp: upWs,
+        // 端口通了不代表账号登录了 —— 这点必须说清楚，
+        // 否则用户会以为「启动成功」就该能收到消息
+        note:
+          upHttp || upWs
+            ? '已启动，端口已通。如果还是收不到消息，去 SnowLuma 的 WebUI 确认 QQ 已登录。'
+            : '进程起来了但端口没开 —— 多半是 QQ 没登录。打开 SnowLuma 的 WebUI 登录一下。',
+      };
+    }
+
+    if (op === 'stop') {
+      if (!ours) {
+        return {
+          ok: false,
+          error: running
+            ? '这个 SnowLuma 不是本插件启动的，不去动它（怕杀掉你用 WebUI 调好的实例）'
+            : '本插件没有记录到在跑的 SnowLuma',
+        };
+      }
+      const r = stopByPid(launchedSnowLuma.pid);
+      if (r.ok) {
+        log(`[snowluma] 已停止 pid=${launchedSnowLuma.pid}`);
+        launchedSnowLuma.pid = 0;
+      }
+      return r.ok ? { ok: true } : { ok: false, error: r.error };
+    }
+
+    return { ok: false, error: `未知操作「${op}」（支持 status / start / stop）` };
+  };
+
   /**
    * 给「已配置但还没有会话」的群 / 私聊**立刻建出会话**。
    *
@@ -4700,6 +4853,8 @@ log(
         stickerAction,
         // 重启桥接（007 REQ-8）：只重建 WS，不重启 DSH
         restartBridges,
+        // SnowLuma 启停（2026-12-10）：status / start / stop
+        snowlumaAction,
         // 会话级配置（002）：get / save / reset / schema
         sessionConfigAction,
         // 调试记录（002 Phase 7）：list / detail / clear
