@@ -3071,6 +3071,66 @@ window.__ModuleLoader__.load({
       const state = stateTuple[0];
       const setState = stateTuple[1];
 
+      // SnowLuma 启停（2026-12-10 主人要求：要在**这个弹窗**里就能点）。
+      //
+      // ⚠️ 这套按钮原来只加在插件详情页的配置区（QQBridgeConfigPanel），
+      //    但主人日常点的是侧边栏这个状态卡片 —— 那是另一个组件（QQBridgeDialog），
+      //    所以「没看到按钮」。这里补上。
+      const slTuple = react.useState(null);
+      const slState = slTuple[0];
+      const setSlState = slTuple[1];
+      const slBusyTuple = react.useState(false);
+      const slBusy = slBusyTuple[0];
+      const setSlBusy = slBusyTuple[1];
+      const slMsgTuple = react.useState('');
+      const slMsg = slMsgTuple[0];
+      const setSlMsg = slMsgTuple[1];
+
+      const loadSnowluma = () => {
+        fetch('/qq-bridge/snowluma', { headers: { accept: 'application/json' } })
+          .then((r) => r.json())
+          .then((j) => {
+            if (j && j.ok) setSlState(j);
+          })
+          .catch(() => {
+            /* 辅助功能，查不到就不显示 */
+          });
+      };
+
+      react.useEffect(() => {
+        loadSnowluma();
+      }, []);
+
+      const doSnowluma = (op) => {
+        setSlBusy(true);
+        setSlMsg(op === 'start' ? '正在启动…' : '正在停止…');
+        fetch('/qq-bridge/snowluma', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ op }),
+        })
+          .then((r) => r.json())
+          .then((j) => {
+            setSlBusy(false);
+            if (!j.ok) {
+              setSlMsg(`${op === 'start' ? '启动' : '停止'}失败：${j.error || '未知错误'}`);
+              return;
+            }
+            if (j.already) {
+              setSlMsg('本来就在跑');
+            } else if (op === 'start') {
+              setSlMsg(j.httpUp || j.wsUp ? '已启动' : '进程起来了，端口没开（QQ 未登录）');
+            } else {
+              setSlMsg('已停止');
+            }
+            loadSnowluma();
+          })
+          .catch((e) => {
+            setSlBusy(false);
+            setSlMsg(`失败：${e?.message ?? e}`);
+          });
+      };
+
       react.useEffect(() => {
         let cancelled = false;
         const load = async () => {
@@ -3293,6 +3353,65 @@ window.__ModuleLoader__.load({
                       )
                     : null,
                 ),
+
+          // SnowLuma 操作（2026-12-10）
+          //
+          // 只在配置了安装目录时出现 —— 没配就别画一个点了会报错的按钮。
+          // 卡片窄，文案取短，细节放 title。
+          slState?.configured
+            ? h(
+                'div',
+                { style: { ...groupStyle, gap: '6px' } },
+                h('div', { style: groupTitleStyle }, 'SnowLuma'),
+                h(
+                  'div',
+                  { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      'data-testid': 'btn-dialog-snowluma',
+                      style: slBusy ? { ...S.ghost, opacity: 0.5, cursor: 'not-allowed' } : S.ghost,
+                      disabled: slBusy,
+                      title: slState.running
+                        ? '停掉由本插件启动的 SnowLuma（你另外开的实例不会被停）'
+                        : `启动 SnowLuma：${slState.dir}`,
+                      onClick: () => doSnowluma(slState.running ? 'stop' : 'start'),
+                    },
+                    slBusy ? '…' : slState.running ? '停止' : '启动',
+                  ),
+                  slState.webuiPort
+                    ? h(
+                        'button',
+                        {
+                          type: 'button',
+                          'data-testid': 'btn-dialog-snowluma-console',
+                          style: S.ghost,
+                          title: `在新窗口打开 SnowLuma 控制台（127.0.0.1:${slState.webuiPort}）—— 扫码登录 QQ 在这里做`,
+                          onClick: () => {
+                            const url = `http://127.0.0.1:${slState.webuiPort}/`;
+                            try {
+                              const w = window.open(url, 'snowluma-console', 'width=1100,height=860,noopener');
+                              if (!w) setSlMsg(`弹窗被拦截，手动打开：${url}`);
+                            } catch (e) {
+                              setSlMsg(`打不开：${e?.message ?? e}`);
+                            }
+                          },
+                        },
+                        '控制台',
+                      )
+                    : null,
+                  h(
+                    'span',
+                    { style: { ...S.hint, flex: '1 1 100%' } },
+                    slMsg ||
+                      (slState.httpUp || slState.wsUp
+                        ? 'QQ 已连接'
+                        : `未连接（WebUI 端口 ${slState.webuiPort || '—'}）`),
+                  ),
+                ),
+              )
+            : null,
 
           // 底部动作
           h(

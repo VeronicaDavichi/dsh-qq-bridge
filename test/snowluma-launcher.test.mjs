@@ -218,6 +218,26 @@ await t('弹窗被拦截时给出可手抄的地址', () => {
   assert.ok(/弹窗被拦截/.test(CLIENT), '没处理弹窗拦截');
 });
 
+await t('**侧边栏弹窗里也要有按钮**（主人日常点的是那个，不是配置页）', () => {
+  // 2026-12-10 真事：按钮只加在插件详情页的配置区（QQBridgeConfigPanel），
+  // 而主人点的是侧边栏状态卡片（QQBridgeDialog）—— 两个不同组件，于是「没看到按钮」。
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(/btn-dialog-snowluma'/.test(CLIENT), '侧边栏弹窗里没有「启动」按钮');
+  assert.ok(/btn-dialog-snowluma-console'/.test(CLIENT), '侧边栏弹窗里没有「控制台」按钮');
+});
+
+await t('弹窗里的操作走同一套接口（不重复实现）', () => {
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  const i = CLIENT.indexOf('const doSnowluma =');
+  const seg = CLIENT.slice(i, i + 900);
+  assert.ok(/fetch\('\/qq-bridge\/snowluma'/.test(seg), '没调接口');
+});
+
+await t('弹窗里也只在 configured 时显示', () => {
+  const CLIENT = fs.readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(/slState\?\.configured/.test(CLIENT), '没判断配置');
+});
+
 console.log('\n=== 反假绿 ===');
 
 await t('启动器模块真的被 import 并使用', () => {
