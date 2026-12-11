@@ -1519,10 +1519,34 @@ log(
       faults.recover('llm'); // 能发出回复 ⇒ LLM 通路正常
       // 009：只摘掉 llm 这一种；这个会话如果还有 db/memory 故障，⚠️ 要留着
       markSessionFaultUp(session, 'llm');
+      // ⚠️ 2026-12-11：这里原来只记「几条 / 多少字」，**不记内容**。
+      //
+      //    结果主人看到 QQ 里是「画中是一位棕发蓝眼的女子，侧身回望。…」，
+      //    想核对「到底发了什么」在 DSH 里看不到 —— 因为 GUI 显示的是会话里的
+      //    assistant 消息（**模型原文、几百字**），而实际发到 QQ 的是经 `splitReply`
+      //    截断 + 加省略号后的版本。两者不是一回事，这个缺口很难受。
+      //
+      //    现在把**真正发出去的每一条**都记进日志，health 页能直接看到。
       log(
         `[${key}] 已回复 ${parts.length} 条 / ${parts.reduce((n, p) => n + p.length, 0)} 字` +
-          `${usedFallback ? '（兜底）' : ''}`,
+          `${usedFallback ? '（兜底）' : ''}：` +
+          parts.map((p) => `「${p}」`).join('｜'),
       );
+      // 截断时多说一句 —— 否则末尾的「…」看起来像模型自己写了省略号
+      try {
+        const { splitReply } = await import('./src/output.js');
+        const uncut = splitReply(reply, { burstMax: 999, maxChars: config?.send?.maxChars });
+        if (uncut.length > parts.length) {
+          const cap = effWake.values.burstMax ?? config?.send?.burstMax ?? 2;
+          log(
+            `[${key}] ⚠️ 内容被截断：完整版 ${uncut.length} 条 / ` +
+              `${uncut.reduce((n, p) => n + p.length, 0)} 字，按 burstMax=${cap} ` +
+              `只发了前 ${parts.length} 条（末尾的「…」是截断标记，不是模型写的）`,
+          );
+        }
+      } catch {
+        /* 只是诊断日志，失败无所谓 */
+      }
 
       // 每轮结束后检查是否需要压缩（001 机制 4）
       // 放在发送之后：压缩失败也不能影响这一轮的回复
