@@ -159,7 +159,7 @@ export function preflight(config) {
         'warn',
         `${at}.memoryToolName`,
         `账号 ${qq} 的长期记忆工具配置无效：${mem.reason}`,
-        '类型填 mcp 或 skill、名字只填一个（必须已加载），或者两项都留空',
+        '类型填 mcp 或 skill、名字只填一个，或者两项都留空（未加载的名字也可以先配着，加载后生效）',
       );
     }
   });

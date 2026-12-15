@@ -203,8 +203,8 @@ const Account = z.object({
     .description(
       say(
         '长期记忆工具类型（mcp 或 skill，只能配一个；和下面的名字成对填写）',
-        '留空 —— 保持零工具；要配就选一个已加载的 MCP 或 DSH skill。',
-        'mcp = 放行该 MCP 的全部工具；skill = 放行 skill 工具（已有会话的 preset 已固定，可能需要重置/新建会话）。填错/未加载会被忽略并记日志；旧的 tools.* 字段仍作为扩展叠加。',
+        '留空 —— 保持零工具；要配就填一个 MCP 或 DSH skill（还没加载也可以先配着）。',
+        'mcp = 放行该 MCP 的全部工具；skill = 放行 skill 工具（已有会话的 preset 已固定，可能需要重置/新建会话）。未加载的名字会先记日志、加载后生效；旧的 tools.* 字段仍作为扩展叠加。',
       ),
     ),
 
@@ -213,8 +213,8 @@ const Account = z.object({
     .description(
       say(
         '长期记忆工具名字（只填一个：MCP server 名或 DSH skill 名）',
-        '和上面的类型成对填写；mcp 如 amarantine，skill 如某个已加载 skill 名。',
-        '留空或只填一半 = 不生效；填多个（逗号/空格分隔）会被忽略；不会自动加载，必须已加载。',
+        '和上面的类型成对填写；mcp 如 amarantine，skill 如某个 DSH skill 名。',
+        '留空或只填一半 = 不生效；填多个（逗号/空格分隔）会被忽略；不会自动加载，但未加载也可以先配着。',
       ),
     ),
 

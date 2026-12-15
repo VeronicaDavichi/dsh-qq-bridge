@@ -473,7 +473,7 @@ await t('**skill 模式：skill 已加载 → 放行 skill 工具**', async () =
   }
 });
 
-await t('**skill 模式：skill 未加载 → 忽略并收紧为零工具**', async () => {
+await t('**skill 模式：skill 尚未加载但 skill 工具在 → 仍放行 skill 工具（配置保留）**', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-mem-skill-miss-'));
   const oldProfileDir = process.env.DSH_PROFILE_DIR;
   process.env.DSH_PROFILE_DIR = tmp;
@@ -505,7 +505,7 @@ await t('**skill 模式：skill 未加载 → 忽略并收紧为零工具**', as
     await new Promise((r) => setTimeout(r, 10));
     const handlers = ctx.listeners.get('agent/created') ?? [];
     await handlers[0]({ agent });
-    assert.deepStrictEqual(restrictCalls[0].allow, []);
+    assert.deepStrictEqual(restrictCalls[0].allow, ['skill'], '配置保留，skill 加载后即可用');
   } finally {
     if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
     else process.env.DSH_PROFILE_DIR = oldProfileDir;

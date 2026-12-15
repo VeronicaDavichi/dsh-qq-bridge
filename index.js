@@ -862,7 +862,7 @@ export function apply(ctx, rawConfig) {
         if (memSpec.kind === 'mcp') {
           memAllow = memoryToolAllow(memSpec, registeredTools);
           if (!memAllow.length) {
-            log(`[agent] ${id} ⚠️ 长期记忆工具 mcp:${memSpec.name} 未加载，已忽略`);
+            log(`[agent] ${id} ℹ 长期记忆工具 mcp:${memSpec.name} 尚未加载（配置保留；加载后生效）`);
           }
         } else if (memSpec.kind === 'skill') {
           const skillsSvc = agent.ctx.get?.('skills') ?? ctx.get('skills') ?? null;
@@ -876,8 +876,9 @@ export function apply(ctx, rawConfig) {
             log(`[agent] ${id} 读 skill 清单失败：${String(e?.message ?? e).slice(0, 80)}`);
           }
           if (!isSkillAvailable(skills, memSpec.name)) {
-            log(`[agent] ${id} ⚠️ 长期记忆工具 skill:${memSpec.name} 未加载（或不可被模型调用），已忽略`);
-          } else if (!registeredTools.includes('skill')) {
+            log(`[agent] ${id} ℹ 长期记忆工具 skill:${memSpec.name} 尚未加载（配置保留；加载后即可用）`);
+          }
+          if (!registeredTools.includes('skill')) {
             log(
               `[agent] ${id} ⚠️ 长期记忆工具 skill:${memSpec.name} 需要 skill 工具，` +
                 `但当前会话没加载它（已有会话的 preset 已固定，重置/新建会话后才会生效）`,
