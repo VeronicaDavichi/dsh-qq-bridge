@@ -15,6 +15,8 @@
 // 所以在 `agent/created` 里对 **agent.ctx** 调它 —— 只影响这一个 QQ 会话，
 // 不动 desktop profile，也不和其它 agent 打架。
 
+import { systemRulesBlock } from './system-rules.js';
+
 /** 人设 section 的名字（固定的，用于 shadow 全局同名的） */
 /** 兜底人设（config 和账号都没配人设时用）。 */
 export const DEFAULT_PERSONA = `You are a member of a QQ group chat. You are NOT a coding assistant.
@@ -236,7 +238,10 @@ export async function installPersona(agentCtx, account, config, fallbackPersona,
   // 「你自己是谁」追加在**所有来源**之后（卡片 / 全局前缀 / 内置兜底都一样要）——
   // 少这一段，模型就分不清记录里哪一行是自己（见 selfIdentityBlock 的注释）。
   const selfBlock = selfIdentityBlock(account);
-  const text = selfBlock ? `${baseText}${selfBlock}` : baseText;
+  // 硬性聊天约束追加在所有来源之后（包括人设卡），由代码固定、不经过人设配置。
+  // 放在 complete section 的 text 里，是因为别的独立 section 会被静默丢掉（003 教训）。
+  const rulesBlock = systemRulesBlock();
+  const text = `${baseText}${selfBlock}${rulesBlock}`;
 
   const disposers = [];
 

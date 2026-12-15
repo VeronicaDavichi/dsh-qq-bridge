@@ -16,6 +16,10 @@ import {
   PERSONA_SECTION,
 } from '../src/persona.js';
 import { writeCard, personasDir } from '../src/persona-cards.js';
+import { SYSTEM_RULES, systemRulesBlock } from '../src/system-rules.js';
+
+/** 期望的 section 文本 = 人设来源 + 身份块 + 硬约束（代码固定追加） */
+const withRules = (base) => `${base}${systemRulesBlock()}`;
 
 let pass = 0;
 let fail = 0;
@@ -171,21 +175,21 @@ await t('complete=true（成为唯一 section，顶掉全局编程助手提示�
   assert.strictEqual(calls.sections[0].complete, true);
 });
 
-await t('section.text 求值后就是人设正文', async () => {
+await t('section.text 求值后就是人设正文 + 硬约束', async () => {
   // ⚠️ 2026-11-30（003）：text 从字符串改成了**函数**（要拼工具指引）。
-  // 契约变成「调用后返回人设正文」，不再是「等于」。
+  // 2026-12-15：末尾还会固定追加系统级硬约束（`src/system-rules.js`）。
   const { ctx, calls } = mockAgentCtx();
   await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, () => {});
   const sec = calls.sections[0];
   assert.strictEqual(typeof sec.text, 'function', 'text 应该是函数');
-  assert.strictEqual(sec.text(), '我是鱼');
+  assert.strictEqual(sec.text(), withRules('我是鱼'));
 });
 
-await t('**没有工具指引时，输出与人设原文逐字节相同**', async () => {
-  // 这条是「不破坏现网」的护栏：没配 skill 的会话，行为必须和以前一模一样。
+await t('**没有工具指引时，输出 = 人设原文 + 硬约束**', async () => {
+  // 这条是「不破坏现网」的护栏：没配 skill 的会话，行为必须和以前一样，只多一段固定约束。
   const { ctx, calls } = mockAgentCtx();
   await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, () => {});
-  assert.strictEqual(calls.sections[0].text(), '我是鱼', '尾部不该多出换行或空段');
+  assert.strictEqual(calls.sections[0].text(), `我是鱼\n\n${SYSTEM_RULES}`, '尾部不该多出换行或空段');
 });
 
 await t('配了工具指引时追加在末尾', async () => {
@@ -194,7 +198,7 @@ await t('配了工具指引时追加在末尾', async () => {
   await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, () => {}, {
     getSkillGuide: () => guide,
   });
-  assert.strictEqual(calls.sections[0].text(), `我是鱼\n\n${guide}`);
+  assert.strictEqual(calls.sections[0].text(), `${withRules('我是鱼')}\n\n${guide}`);
 });
 
 await t('**取指引抛异常时不影响人设**（人设是地基）', async () => {
@@ -203,7 +207,7 @@ await t('**取指引抛异常时不影响人设**（人设是地基）', async (
   await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, (m) => logs.push(m), {
     getSkillGuide: () => { throw new Error('boom'); },
   });
-  assert.strictEqual(calls.sections[0].text(), '我是鱼', '异常时应该退化为纯人设');
+  assert.strictEqual(calls.sections[0].text(), withRules('我是鱼'), '异常时应该退化为纯人设 + 硬约束');
   assert.ok(logs.some((l) => l.includes('取工具指引失败')), '应该有日志');
 });
 
@@ -213,7 +217,7 @@ await t('指引返回空串/空白时不追加', async () => {
     await installPersona(ctx, {}, { llm: { personaPrefix: '我是鱼' } }, DEFAULT_PERSONA, () => {}, {
       getSkillGuide: () => g,
     });
-    assert.strictEqual(calls.sections[0].text(), '我是鱼', `返回 ${JSON.stringify(g)} 时不该追加`);
+    assert.strictEqual(calls.sections[0].text(), withRules('我是鱼'), `返回 ${JSON.stringify(g)} 时不该追加`);
   }
 });
 
@@ -275,7 +279,7 @@ await t('**用账号的人设卡（走完整链路）**', () => withProfile(asyn
     { profileDir: dir },
   );
   assert.strictEqual(r.installed, true);
-  assert.strictEqual(calls.sections[0].text(), '你是一条毒舌的鱼');
+  assert.strictEqual(calls.sections[0].text(), withRules('你是一条毒舌的鱼'));
 }));
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
