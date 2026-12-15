@@ -253,6 +253,42 @@ export function apply(ctx, rawConfig) {
     return titles;
   };
 
+  /**
+   * 清理「已经正常但仍残留 ⚠️」的标题（2026-12-15 主人报）。
+   *
+   * `⚠️ ` 是持久化的 `session/title` 事件：上一进程挂的告警前缀，在重启后的
+   * 新进程里 faultKinds 是空的，没人会再去改它 —— 于是侧栏一直挂着 ⚠️。
+   * 启动 / 配置变更建会话之后，主动按真实标题摘一次。
+   *
+   * sessionTitle 服务可能比建会话晚就绪，所以最多重试约 10 秒。
+   * @param {string[]} sessionIds
+   */
+  const clearStaleTitleWarnings = (sessionIds) => {
+    const ids = [...new Set((sessionIds ?? []).map(String).filter(Boolean))];
+    if (!ids.length) return;
+    let tries = 0;
+    const tick = () => {
+      const tm = getTitles();
+      if (!tm) {
+        if (++tries < 20) {
+          const timer = setTimeout(tick, 500);
+          if (typeof timer.unref === 'function') timer.unref();
+        }
+        return;
+      }
+      const sessions = ctx.get('sessions') ?? ctx.sessions;
+      for (const sid of ids) {
+        try {
+          const sess = typeof sessions?.get === 'function' ? sessions.get(sid) : undefined;
+          if (sess) tm.clearStaleWarn(sess);
+        } catch {
+          /* 单个会话失败不影响其它 */
+        }
+      }
+    };
+    tick();
+  };
+
   /** 群名缓存：避免每次都调 get_group_info */
   const groupNames = new Map();
 
@@ -804,6 +840,20 @@ export function apply(ctx, rawConfig) {
       });
     } catch (e) {
       log(`[agent] ${id} 注册 agent/error 失败：${e?.message ?? e}`);
+    }
+
+    // 2026-12-15：成功的轮次（哪怕是在 GUI 里直接跑的、不经过桥接）也要把
+    // 该会话的 llm 告警摘掉，并清掉标题上残留的 `⚠️ ` —— 否则会话已经
+    // 恢复正常，侧栏还一直挂着警告。
+    try {
+      agent.ctx.on('session/event', (sess, ev) => {
+        if (ev?.type !== 'turn/end') return;
+        if (ev?.data?.reason?.kind !== 'completed') return;
+        if (String(sess?.id ?? '') !== id) return;
+        markSessionFaultUp(sess, 'llm');
+      });
+    } catch (e) {
+      log(`[agent] ${id} 注册 turn 完成清理失败：${e?.message ?? e}`);
     }
   });
 
@@ -4101,6 +4151,8 @@ log(
     for (const f of failed) {
       log(`[materialize] ⚠️ ${f.sessionId} 建会话失败：${f.error}`);
     }
+    // 上一进程残留的 ⚠️ 前缀顺手摘掉（当前进程里没登记过故障）
+    clearStaleTitleWarnings([...created, ...existed]);
     return { created, existed, failed };
   }
 

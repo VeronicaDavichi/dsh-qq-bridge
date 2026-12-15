@@ -112,14 +112,66 @@ export class TitleManager {
   markFaultUp(session, kind) {
     const id = String(session.id);
     const set = this.faultKinds.get(id);
-    if (!set) return 0;
+    if (!set) {
+      // 本进程没记录过这个故障（刚重启 / 会话在 GUI 里恢复）——
+      // 标题上可能还挂着上一进程写的 ⚠️，仍要清一次。
+      this.clearStaleWarn(session);
+      return 0;
+    }
     set.delete(String(kind ?? '').trim() || 'unknown');
     if (set.size === 0) {
       this.faultKinds.delete(id);
       this.setWarn(session, false);
+      // setWarn 在「内存里 warn 已经 false」时会直接 return（重启后正是这样），
+      // 但 DSH 的 session/title 上可能还留着旧前缀 —— 按真实标题再对一次。
+      this.clearStaleWarn(session);
       return 0;
     }
     return set.size;
+  }
+
+  /**
+   * 清掉遗留在 DSH 标题上的 `⚠️ ` 前缀（2026-12-15 主人报）。
+   *
+   * 为什么会残留：`⚠️ ` 是持久化的 `session/title` 事件。进程重启后内存里的
+   * faultKinds 已清空，但标题上的前缀还在；如果会话是在 GUI 里恢复的
+   * （不经过桥接），markFaultUp 也不会被调用。这里直接读 DSH 当前标题，
+   * 把不属于当前故障的 `⚠️ ` 摘掉。
+   *
+   * 只有当前确实没挂任何已登记故障时才清。
+   *
+   * @param {object} session  live Session（必须是 sessions 服务里那个对象）
+   * @returns {boolean} 是否真的改过名
+   */
+  clearStaleWarn(session) {
+    const id = String(session?.id ?? '');
+    if (!id) return false;
+    if (this.faultKinds.get(id)?.size) return false;
+    let snapshot;
+    try {
+      snapshot = this.service.get?.(session);
+    } catch (e) {
+      this.log(`[title] ${id} 读标题失败：${e?.message ?? e}`);
+      return false;
+    }
+    const current = String(typeof snapshot === 'string' ? snapshot : snapshot?.title ?? '').trim();
+    if (!current.startsWith(WARN_PREFIX)) return false;
+    const base = current.slice(WARN_PREFIX.length).trim();
+    if (!base) return false;
+
+    // 把真实标题记成基础标题 —— 之后 setBase/expected 都以它为准
+    this.base.set(id, base);
+    const st = this._stateOf(id);
+    st.warn = false;
+    st.lastAt = Date.now();
+    try {
+      this.service.rename(session, base);
+      this.log(`[title] ${id} 清理残留告警 → ${base}`);
+      return true;
+    } catch (e) {
+      this.log(`[title] ${id} 改名失败：${e?.message ?? e}`);
+      return false;
+    }
   }
 
   /** 读某会话当前挂着哪些故障种类（给测试和排查用） */

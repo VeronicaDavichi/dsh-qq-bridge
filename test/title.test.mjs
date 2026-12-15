@@ -1,6 +1,7 @@
 // 会话标题管理（001 机制 6 + 009）的单测。
 // 跑法：node test/title.test.mjs
 import assert from 'node:assert';
+import fs from 'node:fs';
 import { TitleManager, groupTitle, privateTitle } from '../src/title.js';
 
 let pass = 0;
@@ -100,6 +101,84 @@ t('先 warn 再 setBase → 保留 ⚠️', () => {
   mgr.setBase(sess('s1'), '测试群（123）');
   assert.strictEqual(renamed.length, 1);
   assert.strictEqual(renamed[0].title, '⚠️ 测试群（123）', '有告警时设置基础标题应带前缀');
+});
+
+console.log('\n=== 残留 ⚠️ 清理（2026-12-15 主人报）===');
+
+/** 带「真实标题」的假 sessionTitle 服务：可以验证 clearStaleWarn 读到的标题 */
+function makeWithTitle(initial) {
+  let current = initial;
+  const renamed = [];
+  const mgr = new TitleManager({
+    sessionTitle: {
+      get: () => (current == null ? undefined : { title: current }),
+      rename: (session, title) => {
+        current = title;
+        renamed.push({ id: String(session.id), title });
+        return { title };
+      },
+    },
+    log: () => {},
+    throttleMs: 0,
+  });
+  return {
+    mgr,
+    renamed,
+    title: () => current,
+  };
+}
+
+t('**重启后残留的 ⚠️ 会被清掉**（无登记故障 + 真实标题带前缀）', () => {
+  const h = makeWithTitle('⚠️ 大肥鱼乐园（485490399）');
+  const ok = h.mgr.clearStaleWarn(sess('s1'));
+  assert.strictEqual(ok, true);
+  assert.strictEqual(h.renamed.at(-1).title, '大肥鱼乐园（485490399）');
+  assert.strictEqual(h.title(), '大肥鱼乐园（485490399）');
+  assert.strictEqual(h.mgr.expected('s1'), '大肥鱼乐园（485490399）');
+});
+
+t('有登记故障时**不能**清 ⚠️（真故障还在）', () => {
+  const h = makeWithTitle('⚠️ 群A（1）');
+  h.mgr.markFaultDown(sess('s1'), 'llm');
+  const before = h.renamed.length;
+  assert.strictEqual(h.mgr.clearStaleWarn(sess('s1')), false);
+  assert.strictEqual(h.renamed.length, before, '有故障不该改名');
+  assert.strictEqual(h.title(), '⚠️ 群A（1）');
+});
+
+t('真实标题没有 ⚠️ → 不改名', () => {
+  const h = makeWithTitle('群A（1）');
+  assert.strictEqual(h.mgr.clearStaleWarn(sess('s1')), false);
+  assert.strictEqual(h.renamed.length, 0);
+});
+
+t('**markFaultUp 没登记过故障时也清残留**（重启/GUI 恢复路径）', () => {
+  const h = makeWithTitle('⚠️ 群A（1）');
+  assert.strictEqual(h.mgr.markFaultUp(sess('s1'), 'llm'), 0);
+  assert.strictEqual(h.title(), '群A（1）');
+  assert.strictEqual(h.renamed.at(-1).title, '群A（1）');
+});
+
+t('markFaultUp 后真实标题不带 ⚠️（没设过 base 也能清）', () => {
+  const h = makeWithTitle('⚠️ 群A（1）');
+  h.mgr.markFaultDown(sess('s1'), 'llm'); // faultKinds 有 llm，但 base 没设 → 不改名
+  h.mgr.markFaultUp(sess('s1'), 'llm');
+  assert.strictEqual(h.title().startsWith('⚠️'), false, `实际: ${h.title()}`);
+});
+
+const IDX = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+
+t('**index.js 启动/配置变更建会话后会清残留标题**', () => {
+  assert.ok(
+    /clearStaleTitleWarnings\(\[\.\.\.created, \.\.\.existed\]\)/.test(IDX),
+    'materialize 后没调用清理',
+  );
+  assert.ok(/tm\.clearStaleWarn\(sess\)/.test(IDX), '没绑定 TitleManager.clearStaleWarn');
+});
+
+t('**成功 turn/end 会清会话告警**（GUI 里直接跑完也算恢复）', () => {
+  assert.ok(/agent\.ctx\.on\('session\/event'/.test(IDX), '没监听 session/event');
+  assert.ok(/markSessionFaultUp\(sess, 'llm'\)/.test(IDX), 'completed 后没清 llm 告警');
 });
 
 console.log('\n=== 节流 ===');
