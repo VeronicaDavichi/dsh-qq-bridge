@@ -1,11 +1,12 @@
-// 输出超出 burstMax 时的「均分」回归保护（2026-12-15）。
+// 输出超出 burstMax 时的切分回归保护（2026-12-15）。
 //
-// ## 语义
+// ## 语义（主人两次反馈后的最终版）
 //
-// - 句子/片段多于 burstMax 时：按字数**尽量均分**到 burstMax 条里；
-// - **不丢后文**、不追加「…」；
-// - maxChars 只用来先把超长句硬切成片段（原子），均分后的单条可能超过 maxChars；
-// - `splitReplyInfo` 的 `truncated` 恒为 false、`droppedChars` 恒为 0（保内容优先）。
+// - **只有回车太多**（非空行数 > burstMax）才按行**均分**到 burstMax 条；
+// - 普通多句话（同一行/行数不超过 burstMax）**不逐句均分**：
+//   前 burstMax-1 条照常，剩余句子全部并入最后一条；
+// - 两种都**不丢后文**、不追加「…」；单条可能超过 maxChars（保内容优先）；
+// - `splitReplyInfo` 的 `truncated` 恒为 false、`droppedChars` 恒为 0。
 //
 // 跑法：node test/output-truncation.test.mjs
 import assert from 'node:assert';
@@ -38,9 +39,9 @@ const MENTION_REPLY = [
 
 const allChars = (parts) => parts.join('').replace(/\s+/g, '');
 
-console.log('=== 超出 burstMax：均分，不丢后文 ===');
+console.log('=== 回车太多（非空行数 > burstMax）：按行均分，不丢后文 ===');
 
-t('**burstMax=2：长回复仍是 2 条、内容完整、末尾没有 `…`**', () => {
+t('**burstMax=2：长回复 4 行 → 2 条、内容完整、末尾没有 `…`**', () => {
   const cut = splitReply(LONG, { burstMax: 2, maxChars: 300 });
   assert.strictEqual(cut.length, 2);
   assert.ok(!cut[cut.length - 1].endsWith('…'), '不该再加假省略号');
@@ -50,7 +51,7 @@ t('**burstMax=2：长回复仍是 2 条、内容完整、末尾没有 `…`**', 
   }
 });
 
-t('**真机那条 89 字：分 2 条且一条不丢**', () => {
+t('**真机那条 89 字 6 行：分 2 条且一条不丢**', () => {
   const cut = splitReply(MENTION_REPLY, { burstMax: 2, maxChars: 300 });
   assert.strictEqual(cut.length, 2);
   const all = allChars(cut);
@@ -60,19 +61,49 @@ t('**真机那条 89 字：分 2 条且一条不丢**', () => {
   assert.ok(!cut.some((p) => p.endsWith('…')), '不该出现截断省略号');
 });
 
-t('**四句 burstMax=2 → 均分成两句**', () => {
-  assert.deepStrictEqual(splitReply('甲。乙。丙。丁。', { burstMax: 2, maxChars: 300 }), ['甲。乙。', '丙。丁。']);
-});
-
-t('**六句 burstMax=3 → 每两条一句**', () => {
+t('**四行 burstMax=2 → 每两条一组**', () => {
   assert.deepStrictEqual(
-    splitReply('甲。乙。丙。丁。戊。己。', { burstMax: 3, maxChars: 300 }),
-    ['甲。乙。', '丙。丁。', '戊。己。'],
+    splitReply('第一行\n第二行\n第三行\n第四行', { burstMax: 2, maxChars: 300 }),
+    ['第一行\n第二行', '第三行\n第四行'],
   );
 });
 
+t('**带句号的行也按行保留换行边界**', () => {
+  assert.deepStrictEqual(
+    splitReply('甲。\n乙。\n丙。\n丁。', { burstMax: 2, maxChars: 300 }),
+    ['甲。\n乙。', '丙。\n丁。'],
+  );
+});
+
+t('三行 burstMax=2 → 一行 + 两行（不丢行）', () => {
+  assert.deepStrictEqual(
+    splitReply('第一行\n第二行\n第三行', { burstMax: 2, maxChars: 300 }),
+    ['第一行', '第二行\n第三行'],
+  );
+});
+
+console.log('\n=== 回车不多：不逐句均分，前几条照常、剩余并入最后一条 ===');
+
+t('**四句同一行 burstMax=2 → 不是 2+2 均分，而是 1 句 + 3 句**', () => {
+  assert.deepStrictEqual(
+    splitReply('甲。乙。丙。丁。', { burstMax: 2, maxChars: 300 }),
+    ['甲。', '乙。丙。丁。'],
+  );
+});
+
+t('**六句同一行 burstMax=3 → 1+1+4，不逐句均分**', () => {
+  assert.deepStrictEqual(
+    splitReply('甲。乙。丙。丁。戊。己。', { burstMax: 3, maxChars: 300 }),
+    ['甲。', '乙。', '丙。丁。戊。己。'],
+  );
+});
+
+t('三句 burstMax=2 → 1 句 + 2 句（同上）', () => {
+  assert.deepStrictEqual(splitReply('甲。乙。丙。', { burstMax: 2, maxChars: 300 }), ['甲。', '乙。丙。']);
+});
+
 t('splitReplyInfo 标记 merged=true、truncated=false、droppedChars=0', () => {
-  const info = splitReplyInfo(MENTION_REPLY, { burstMax: 2, maxChars: 300 });
+  const info = splitReplyInfo('甲。乙。丙。丁。', { burstMax: 2, maxChars: 300 });
   assert.strictEqual(info.merged, true);
   assert.strictEqual(info.truncated, false);
   assert.strictEqual(info.droppedChars, 0);
@@ -89,27 +120,33 @@ t('burstMax=1：合成一条完整内容', () => {
   assert.deepStrictEqual(cut, ['甲。乙。丙。']);
 });
 
-console.log('\n=== 超 maxChars 也不丢：均分优先而单条可超过 maxChars ===');
+console.log('\n=== 超 maxChars 也不丢，但不逐句均分 ===');
 
-t('**100 句 / 600 字、maxChars=30、burstMax=2 → 均分成 2 条完整的，不 truncated**', () => {
+t('**单行 100 句 / 600 字、maxChars=30、burstMax=2 → 仍有 2 条且一句不丢**', () => {
   const long = '这是一句话。'.repeat(100);
   const info = splitReplyInfo(long, { burstMax: 2, maxChars: 30 });
   assert.strictEqual(info.parts.length, 2);
-  assert.strictEqual(info.truncated, false, '不能再标记 truncated');
+  assert.strictEqual(info.truncated, false, '不能标记 truncated');
   assert.strictEqual(info.droppedChars, 0);
   const all = allChars(info.parts);
   assert.strictEqual((all.match(/这是一句话/g) || []).length, 100, '必须一句不丢');
   assert.ok(!info.parts.some((p) => p.endsWith('…')), '不加省略号');
-  // 均分后两条长度应接近（各约 300 字）
-  assert.ok(Math.abs(info.parts[0].length - info.parts[1].length) <= 6, `不均分：${info.parts.map((p) => p.length)}`);
 });
 
-t('buildOutgoing 透传：长内容不再截断、不丢字', () => {
+t('**单行 100 句:不是均分（第一条 1 句，后面 99 句全并进最后一条）**', () => {
+  const long = '这是一句话。'.repeat(100);
+  const info = splitReplyInfo(long, { burstMax: 2, maxChars: 30 });
+  assert.strictEqual(info.parts[0].length, 6, `第一条应只有第一句，实际 ${info.parts[0].length}`);
+  assert.strictEqual(info.parts[1].length, 594, `剩余应全部并入最后一条，实际 ${info.parts[1].length}`);
+});
+
+t('buildOutgoing 透传：长内容不截断、不丢字、不逐句均分', () => {
   const r = buildOutgoing('这是一句话。'.repeat(100), { send: { burstMax: 2, maxChars: 30, fallback: '嗯' } });
   assert.strictEqual(r.truncated, false);
   assert.strictEqual(r.droppedChars, 0);
   assert.strictEqual(r.parts.length, 2);
   assert.strictEqual(allChars(r.parts).length, 600);
+  assert.ok(r.parts[0].length < r.parts[1].length, '普通句子不该被均分');
 });
 
 t('内容本来就不多时不该有任何标记', () => {
@@ -126,15 +163,17 @@ t('**日志要打出实际发出去的每一条**', () => {
   );
 });
 
-t('**不再有「丢弃末尾」的截断逻辑/日志**（均分不丢后文）', () => {
+t('**不再有「丢弃末尾」的截断逻辑/日志**（保内容优先）', () => {
   assert.ok(!/丢弃末尾/.test(SRC), 'index.js 里还留着丢弃末尾的日志');
   assert.ok(!/内容被截断/.test(SRC), 'index.js 里还留着截断日志');
 });
 
-t('splitReplyInfo 使用均分平衡函数（不是 slice 截断）', () => {
+t('splitReplyInfo 只用「行数 > burstMax」触发均分，且有自然并入分支', () => {
   const out = fs.readFileSync(new URL('../src/output.js', import.meta.url), 'utf8');
   assert.ok(/function balanceInto/.test(out));
-  assert.ok(/const parts = balanceInto\(wrapped, burstMax\)/.test(out));
+  assert.ok(/if \(lines\.length > burstMax\)/.test(out), '缺少回车太多的判断');
+  assert.ok(/balanceInto\(lines, burstMax/.test(out), '应按行均分');
+  assert.ok(/const head = wrapped\.slice\(0, burstMax - 1\)/.test(out), '缺少自然并入分支');
   assert.ok(/droppedChars: 0/.test(out), 'droppedChars 应该恒为 0');
 });
 

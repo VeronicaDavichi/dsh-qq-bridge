@@ -187,15 +187,16 @@ function joinParts(parts) {
  *
  * @param {string[]} pieces
  * @param {number} count
+ * @param {(parts: string[]) => string} [joinFn]
  * @returns {string[]}
  */
-function balanceInto(pieces, count) {
+function balanceInto(pieces, count, joinFn = joinParts) {
   const out = [];
   let idx = 0;
   for (let g = 0; g < count; g += 1) {
     const groupsLeft = count - g;
     if (groupsLeft === 1) {
-      out.push(joinParts(pieces.slice(idx)));
+      out.push(joinFn(pieces.slice(idx)));
       break;
     }
     let remain = 0;
@@ -205,7 +206,7 @@ function balanceInto(pieces, count) {
     // 必须给后面每组至少留 1 个片段
     const limit = pieces.length - (groupsLeft - 1);
     while (idx < limit) {
-      const next = cur ? joinParts([cur, pieces[idx]]) : pieces[idx];
+      const next = cur ? joinFn([cur, pieces[idx]]) : pieces[idx];
       // 「加入后并不更接近目标」就停（平手时不加，尽量少把两句拼一起）
       if (cur && Math.abs(next.length - target) >= Math.abs(cur.length - target)) break;
       cur = next;
@@ -223,11 +224,11 @@ function balanceInto(pieces, count) {
  * 顺序很重要：**先硬切再套 burstMax**。
  * 反过来会超限——实测「700 字」先合并成 2 条，再硬切成 4 条，违反了 burstMax。
  *
- * 套 burstMax 时**不再截断丢弃后文**（2026-12-15 主人反馈）：
- *   - 片段多于 burstMax 时，按字数尽量均分到 burstMax 条里；
- *   - 内容一条不丢，不追加「…」；
- *   - maxChars 只用于先把超长句硬切成片段（作为均分的原子），
- *     均分后的单条可能超过 maxChars —— 保内容优先。
+ * 套 burstMax 时**不再截断丢弃后文**（2026-12-15 主人反馈），但**均分只给回车太多的场景**：
+ *   - 非空行数 > burstMax（回车太多）→ 按行尽量均分到 burstMax 条；
+ *   - 否则（只是同一行里的句子多）→ 前 burstMax-1 条照常，剩余句子并入最后一条，
+ *     **不逐句均分**；
+ *   - 两种都不丢后文、不追加「…」；单条可能超过 maxChars（保内容优先）。
  *
  * @param {string} raw                 LLM 原始输出
  * @param {object} [opts]
@@ -246,6 +247,12 @@ export function splitReplyInfo(raw, opts = {}) {
   if (SILENT_MARKS.test(cleaned)) return empty;
   if (isBlankReply(cleaned)) return empty;
 
+  // 非空行数（「回车」的判据）
+  const lines = cleaned
+    .split('\n')
+    .map((x) => x.trim())
+    .filter(Boolean);
+
   // ① 切句 → ② 并短片段 → ③ 硬切超长
   const merged = mergeShort(sliceBySentence(cleaned), minChars);
   if (merged.length === 0) return empty;
@@ -257,8 +264,15 @@ export function splitReplyInfo(raw, opts = {}) {
     return { parts: wrapped, truncated: false, merged: false, droppedChars: 0 };
   }
 
-  // ④ 最后才套 burstMax：按字数均分到 burstMax 条，不丢后文。
-  const parts = balanceInto(wrapped, burstMax);
+  // ④ 只有「回车太多」（非空行数 > burstMax）才按行均分；否则不逐句均分，
+  //    前 burstMax-1 条照常，剩余句子全部并入最后一条（不丢后文）。
+  if (lines.length > burstMax) {
+    const parts = balanceInto(lines, burstMax, (ps) => ps.join('\n'));
+    return { parts, truncated: false, merged: true, droppedChars: 0 };
+  }
+  const head = wrapped.slice(0, burstMax - 1);
+  const last = joinParts(wrapped.slice(burstMax - 1));
+  const parts = [...head, last].filter((x) => x && !isBlankReply(x));
   return { parts, truncated: false, merged: true, droppedChars: 0 };
 }
 
