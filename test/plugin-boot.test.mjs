@@ -634,6 +634,90 @@ await t('**递归扫依赖 MCP → 并入 allow**', async () => {
   }
 });
 
+console.log('\n=== 紧急联系人会话：跳过工具收紧，拿全量工具 ===');
+
+await t('**配置拼出的紧急联系人私聊会话不调用 tools.restrict**', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-emg-'));
+  const oldProfileDir = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = tmp;
+  try {
+    const ctx = mockCtx();
+    const restrictCalls = [];
+    const tools = {
+      getAll: () => [{ name: 'skill' }, { name: 'pwsh' }, { name: 'web_fetch' }],
+      restrict: (arg) => {
+        restrictCalls.push(arg);
+        return () => {};
+      },
+    };
+    const sys = { section: () => () => {}, suppressRuntimeContext: () => () => {} };
+    // 账号 qq=2751722562、sessionPrefix=test-、emergency.contactQQ=505456846
+    // → 紧急联系人私聊会话 id = test-2751722562-p-505456846
+    const agent = {
+      id: 'test-2751722562-p-505456846',
+      ctx: {
+        get: (k) => (k === 'systemPrompt' ? sys : k === 'tools' ? tools : undefined),
+        systemPrompt: sys,
+        tools,
+        on: () => () => {},
+      },
+    };
+    apply(ctx, baseConfig());
+    await new Promise((r) => setTimeout(r, 10));
+    const handlers = ctx.listeners.get('agent/created') ?? [];
+    await handlers[0]({ agent });
+    assert.strictEqual(restrictCalls.length, 0, '紧急联系人会话不该被 tools.restrict 收紧');
+  } finally {
+    if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = oldProfileDir;
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* Windows 上 SQLite 文件可能还开着 */
+    }
+  }
+});
+
+await t('**同一账号的群聊/其他私聊仍然走收紧（零工具）**', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-emg2-'));
+  const oldProfileDir = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = tmp;
+  try {
+    const ctx = mockCtx();
+    const restrictCalls = [];
+    const tools = {
+      getAll: () => [{ name: 'skill' }, { name: 'pwsh' }, { name: 'web_fetch' }],
+      restrict: (arg) => {
+        restrictCalls.push(arg);
+        return () => {};
+      },
+    };
+    const sys = { section: () => () => {}, suppressRuntimeContext: () => () => {} };
+    const agent = {
+      id: 'test-2751722562-g-914841492',
+      ctx: {
+        get: (k) => (k === 'systemPrompt' ? sys : k === 'tools' ? tools : undefined),
+        systemPrompt: sys,
+        tools,
+        on: () => () => {},
+      },
+    };
+    apply(ctx, baseConfig());
+    await new Promise((r) => setTimeout(r, 10));
+    const handlers = ctx.listeners.get('agent/created') ?? [];
+    await handlers[0]({ agent });
+    assert.deepStrictEqual(restrictCalls[0].allow, [], '群聊仍是零工具');
+  } finally {
+    if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = oldProfileDir;
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* Windows 上 SQLite 文件可能还开着 */
+    }
+  }
+});
+
 console.log('\n=== 连接层配置正确传入 ===');
 
 await t('transport 用的是 credentials 解析器（不是明文）', async () => {

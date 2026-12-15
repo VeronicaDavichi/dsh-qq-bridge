@@ -108,34 +108,33 @@ await t('collectKnownSecrets 只收密钥类环境变量、≥8 字符', () => {
   assert.ok(!list.includes('abc123'));
 });
 
-console.log('\n=== guardOutgoingText：只有私聊紧急联系人放行 ===');
+console.log('\n=== guardOutgoingText：只有紧急联系人会话放行（按 sessionId，不看 QQ 号）===');
 
-const EMERGENCY = '505456846';
 const DSML = '<｜｜DSML｜｜ calls>';
 
-await t('**私聊紧急联系人 → 放行**', () => {
-  const r = guardOutgoingText({ scope: 'private', targetId: EMERGENCY, text: DSML, emergencyQQ: EMERGENCY });
+await t('**紧急联系人会话（isEmergencySession=true）→ 放行**', () => {
+  const r = guardOutgoingText({ text: DSML, isEmergencySession: true });
   assert.strictEqual(r.blocked, false);
 });
 
-await t('**群里（哪怕含紧急联系人号）→ 拦截**', () => {
-  const r = guardOutgoingText({ scope: 'group', targetId: EMERGENCY, text: DSML, emergencyQQ: EMERGENCY });
+await t('**非紧急会话 → 拦截（不再按目标 QQ 号判断）**', () => {
+  const r = guardOutgoingText({ text: DSML, isEmergencySession: false });
   assert.strictEqual(r.blocked, true);
 });
 
-await t('**私聊非紧急联系人 → 拦截**', () => {
-  const r = guardOutgoingText({ scope: 'private', targetId: '12345', text: 'key sk-abcdefghijklmnop1234', emergencyQQ: EMERGENCY });
+await t('非紧急会话里的 API key → 拦截', () => {
+  const r = guardOutgoingText({ text: 'key sk-abcdefghijklmnop1234', isEmergencySession: false });
   assert.strictEqual(r.blocked, true);
   assert.ok(/API key/.test(r.reason));
 });
 
-await t('没配紧急联系人 → 谁都不放行敏感内容', () => {
-  const r = guardOutgoingText({ scope: 'private', targetId: '1', text: DSML, emergencyQQ: '' });
+await t('没标成紧急会话（没配紧急联系人）→ 拦截敏感内容', () => {
+  const r = guardOutgoingText({ text: DSML });
   assert.strictEqual(r.blocked, true);
 });
 
 await t('普通内容发谁都放行', () => {
-  const r = guardOutgoingText({ scope: 'group', targetId: '999', text: '今晚吃啥', emergencyQQ: EMERGENCY });
+  const r = guardOutgoingText({ text: '今晚吃啥', isEmergencySession: false });
   assert.strictEqual(r.blocked, false);
 });
 
@@ -193,7 +192,7 @@ console.log('\n=== 接线（反假绿）===');
 const IDX = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
 await t('index.js 导入了敏感守卫并在 makeTextSender 上启用', () => {
   assert.ok(/guardOutgoingText/.test(IDX));
-  assert.ok(/makeOutgoingGuard\(key, bot\.secrets\)/.test(IDX));
+  assert.ok(/makeOutgoingGuard\(bot, key\)/.test(IDX));
   assert.ok(/正常回复/.test(IDX));
   assert.ok(/敏感内容整条拦截/.test(IDX));
 });

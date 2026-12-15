@@ -13,6 +13,7 @@ import {
   isAllowedFor,
   privateAllowList,
   groupAllowList,
+  emergencySessionId,
 } from '../src/accounts.js';
 
 let pass = 0;
@@ -68,6 +69,28 @@ t('能换前缀', () => {
 t('坏 key 不崩，返回 invalid', () => {
   assert.strictEqual(encodeSessionId('坏掉', 'qqb-'), 'qqb-invalid');
   assert.strictEqual(encodeSessionId(null, 'qqb-'), 'qqb-invalid');
+});
+
+console.log('\n=== emergencySessionId（由配置拼出紧急联系人私聊会话 id）===');
+
+t('qq + sessionPrefix + emergency.contactQQ → 私聊 sessionId', () => {
+  const a = acc('2751722562', { sessionPrefix: 'qq2-' });
+  assert.strictEqual(emergencySessionId(a, '505456846'), 'qq2-2751722562-p-505456846');
+});
+
+t('没配 sessionPrefix 用默认 qqb-', () => {
+  assert.strictEqual(emergencySessionId(acc('2751722562'), '505456846'), 'qqb-2751722562-p-505456846');
+});
+
+t('没配紧急联系人 / 没 qq → 空串（= 没有紧急会话）', () => {
+  assert.strictEqual(emergencySessionId(acc('2751722562'), ''), '');
+  assert.strictEqual(emergencySessionId({ sessionPrefix: 'qq2-' }, '505456846'), '');
+  assert.strictEqual(emergencySessionId(null, '505456846'), '');
+});
+
+t('改配置里的 contactQQ 会拼出不同会话（不写死 qq2-...-p-505456846）', () => {
+  const a = acc('2751722562', { sessionPrefix: 'qq2-' });
+  assert.notStrictEqual(emergencySessionId(a, '111111'), emergencySessionId(a, '505456846'));
 });
 
 console.log('\n=== 群白名单（账号级）===');

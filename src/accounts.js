@@ -86,3 +86,21 @@ export function isAllowedFor(account, msg, _config) {
   if (allow.length === 0) return false;
   return allow.includes(String(msg.targetId));
 }
+
+/**
+ * 紧急联系人私聊会话的 sessionId（2026-12-15）。
+ *
+ * 由配置拼出来：`encodeSessionId(账号qq + ':private:' + emergency.contactQQ, 账号的 sessionPrefix)`。
+ * 工具的「紧急联系人全量工具」、敏感输出的「紧急联系人放行」都按这个 sessionId 判断，
+ * 不按发送目标的 QQ 号临时判断（目标号相同但不在这个会话里，也不放行）。
+ *
+ * @param {{qq?: string, sessionPrefix?: string}} account
+ * @param {string} contactQQ  config.emergency.contactQQ
+ * @returns {string} 拼不出来时返回空串（= 没有紧急联系人会话）
+ */
+export function emergencySessionId(account, contactQQ) {
+  const qq = String(account?.qq ?? '').trim();
+  const contact = String(contactQQ ?? '').trim();
+  if (!qq || !contact) return '';
+  return encodeSessionId(`${qq}:private:${contact}`, account?.sessionPrefix || 'qqb-');
+}

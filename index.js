@@ -19,7 +19,7 @@ import {
 import { buildRecap } from './src/recap-runner.js';
 import { shouldRecall, recallAll, pickMemoryTools, REASON_SWITCH } from './src/recall.js';
 import { shouldRecap, RECAP_MODULE_VERSION } from './src/recap.js';
-import { sessionKeyOf, encodeSessionId, isAllowedFor } from './src/accounts.js';
+import { sessionKeyOf, encodeSessionId, isAllowedFor, emergencySessionId } from './src/accounts.js';
 import { FaultReporter, faultsForUi } from './src/faults.js';
 import { TitleManager, groupTitle, privateTitle } from './src/title.js';
 import { ensureAccountWorkspace } from './src/workspace.js';
@@ -247,9 +247,9 @@ export function apply(ctx, rawConfig) {
     bots.push({ account, transport, secrets });
   }
 
-  // 发送前敏感守卫（2026-12-15）：非紧急联系人一律不许看到 LLM 模板 / API key / 已知密钥。
-  // 紧急联系人 = config.emergency.contactQQ（只认私聊；群里就算有他也算公开场合）。
-  const emergencyQQ = String(config.emergency?.contactQQ ?? '').trim();
+  // 发送前敏感守卫（2026-12-15）：非紧急联系人会话一律不许看到 LLM 模板 / API key / 已知密钥。
+  // 紧急联系人会话 = 用配置拼出来的 sessionId（不是按目标 QQ 号判断）。
+  const emergencySessionIdOf = (account) => emergencySessionId(account, config.emergency?.contactQQ);
   const knownSecrets = collectKnownSecrets(process.env);
   for (const b of bots) {
     for (const field of ['httpToken', 'wsToken']) {
@@ -261,9 +261,16 @@ export function apply(ctx, rawConfig) {
    * 生成某账号的发送前守卫；异步补齐 SnowLuma 两个 token（从 credentials/环境变量解析）
    * 也加入「已知密钥」列表，避免原始长 token 被模型背出来。
    */
-  const makeOutgoingGuard = (key, secrets) => {
+  const makeOutgoingGuard = (bot, key) => {
+    const account = bot?.account ?? {};
+    const prefix = account.sessionPrefix || 'qqb-';
+    const mySessionId = key ? encodeSessionId(key, prefix) : '';
+    const isEmergencySession =
+      Boolean(mySessionId) && mySessionId === emergencySessionIdOf(account);
+    const secrets = bot?.secrets;
     let extraSecrets = null;
     return async ({ scope, targetId, text, why }) => {
+      if (isEmergencySession) return { blocked: false, reason: '' };
       if (extraSecrets === null) {
         extraSecrets = [];
         try {
@@ -280,10 +287,8 @@ export function apply(ctx, rawConfig) {
         }
       }
       const verdict = guardOutgoingText({
-        scope,
-        targetId,
         text,
-        emergencyQQ,
+        isEmergencySession,
         secrets: [...knownSecrets, ...extraSecrets],
       });
       if (verdict.blocked) {
@@ -924,6 +929,23 @@ export function apply(ctx, rawConfig) {
     }
 
     try {
+      const emergencySession =
+        Boolean(bot) && id === emergencySessionIdOf(bot.account);
+      if (emergencySession) {
+        // 2026-12-15：紧急联系人私聊会话（sessionId 由配置拼出）跳过 tools.restrict，
+        // 给全量已加载工具（curl/网页/文件等）；其他会话（含群聊）仍走下面的收紧逻辑。
+        try {
+          const tsvc = agent.ctx.get?.('tools') ?? agent.ctx.tools ?? null;
+          const allTools = toolNamesOf(tsvc, agent);
+          lastKnownToolNames = allTools;
+          mcpVisibleBySession.set(String(id), mcpServersOf(allTools));
+        } catch {
+          /* 只是诊断缓存，失败无妨 */
+        }
+        log(
+          `[agent] ${id} 紧急联系人会话：跳过工具收紧（全量 ${lastKnownToolNames.length} 个已加载工具）`,
+        );
+      } else {
       // 工具可见性 = 账号/全局的上限 ∩ 会话级的收窄（002 Task 4.2）。
       //
       // ⚠️ 会话级**只能收窄不能放宽**：`baseAllow` 是空数组（零工具）时，
@@ -1075,6 +1097,7 @@ export function apply(ctx, rawConfig) {
           `[agent] ${id} ⚠️ 会话级想用 ${filtered.notLoadedServers.join(', ')}，` +
             `但账号没加载这些 MCP —— 请先在账号配置里加载`,
         );
+      }
       }
     } catch (e) {
       log(`[agent] ${id} restrict 失败：${e?.message ?? e}`);
@@ -1396,7 +1419,7 @@ log(
       dryRun: account.dryRun,
       key,
       log,
-      guard: makeOutgoingGuard(key, bot.secrets),
+      guard: makeOutgoingGuard(bot, key),
     });
 
     /** @type {any} */
@@ -1833,7 +1856,7 @@ log(
 
       // 敏感内容整条拦截（2026-12-15）：先合并所有分条一起检查，避免前几条已发出、
       // 后一条才发现含 LLM 模板 / API key。只有私聊紧急联系人可以收到这类内容。
-      const sensitiveCheck = await makeOutgoingGuard(key, bot.secrets)({
+      const sensitiveCheck = await makeOutgoingGuard(bot, key)({
         scope: msg.scope,
         targetId: msg.targetId,
         text: parts.join(''),
@@ -1956,7 +1979,7 @@ log(
       dryRun: account.dryRun,
       key,
       log,
-      guard: makeOutgoingGuard(key, bot.secrets),
+      guard: makeOutgoingGuard(bot, key),
     });
 
     if (config.repeat?.enabled && config.repeat?.followEcho !== false) {

@@ -96,17 +96,13 @@ export function detectSensitiveOutput(text, opts = {}) {
 }
 
 /**
- * 发送前守卫：只有「私聊紧急联系人」允许含敏感内容；其他目标命中就拦截。
- * @param {{scope: string, targetId: string|number, text: string, emergencyQQ?: string, secrets?: string[]}} opts
+ * 发送前守卫：只有「紧急联系人私聊会话」（由调用方按 sessionId 判定）允许含敏感内容；
+ * 其他会话命中就拦截。**不再按目标 QQ 号判断**（2026-12-15 主人要求：只有这个会话可以）。
+ * @param {{text: string, isEmergencySession?: boolean, secrets?: string[]}} opts
  * @returns {{blocked: boolean, reason: string}}
  */
 export function guardOutgoingText(opts = {}) {
-  const scope = String(opts.scope ?? '');
-  const targetId = String(opts.targetId ?? '');
-  const emergencyQQ = String(opts.emergencyQQ ?? '').trim();
-  if (scope === 'private' && emergencyQQ && targetId === emergencyQQ) {
-    return { blocked: false, reason: '' };
-  }
+  if (opts.isEmergencySession === true) return { blocked: false, reason: '' };
   const hit = detectSensitiveOutput(opts.text, { secrets: opts.secrets });
   if (hit.sensitive) return { blocked: true, reason: hit.reason };
   return { blocked: false, reason: '' };
