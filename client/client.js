@@ -2611,6 +2611,206 @@ window.__ModuleLoader__.load({
     }
 
 
+    /**
+     * 长期记忆工具面板（2026-12-15）：
+     * - 「加载」→ 重载该账号的 agent（保留会话记录），让工具/依赖放行生效；
+     * - 「扫描依赖」→ 扫 skill 的依赖 MCP / skill（显式 depends-on + 正文启发式，递归防环）。
+     */
+    function MemoryToolPanel(props) {
+      const accounts = Array.isArray(props?.accounts) ? props.accounts : [];
+      const depsState = react.useState({ loading: true, error: '', list: [] });
+      const deps = depsState[0];
+      const setDeps = depsState[1];
+      const msgState = react.useState('');
+      const msg = msgState[0];
+      const setMsg = msgState[1];
+      const busyState = react.useState({});
+      const busy = busyState[0];
+      const setBusy = busyState[1];
+
+      const scan = () => {
+        setDeps((prev) => ({ ...prev, loading: true, error: '' }));
+        fetch('/qq-bridge/skill-deps', { headers: { accept: 'application/json' } })
+          .then((r) => r.json())
+          .then((j) => {
+            if (j && j.ok) setDeps({ loading: false, error: '', list: j.accounts ?? [] });
+            else setDeps({ loading: false, error: (j && j.error) || '扫描失败', list: [] });
+          })
+          .catch((e) => setDeps({ loading: false, error: String((e && e.message) || e), list: [] }));
+      };
+      react.useEffect(() => {
+        scan();
+      }, []);
+
+      const load = (qq) => {
+        setBusy((b) => ({ ...b, [qq]: true }));
+        setMsg('');
+        fetch('/qq-bridge/reload-agents', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ account: qq }),
+        })
+          .then((r) => r.json())
+          .then((j) => {
+            setBusy((b) => ({ ...b, [qq]: false }));
+            if (!j || !j.ok) {
+              setMsg('加载失败（' + qq + '）：' + ((j && j.error) || '未知错误'));
+              return;
+            }
+            const rows = Array.isArray(j.results) ? j.results : [];
+            const okN = rows.filter((x) => x.ok).length;
+            const skipped = rows.filter((x) => x.skipped).length;
+            const failed = rows.filter((x) => !x.ok && !x.skipped);
+            setMsg(
+              '已加载 ' + qq + '：重载 ' + okN + '/' + rows.length + ' 个会话（保留会话记录）' +
+                (skipped ? '，' + skipped + ' 个正在回复已跳过' : '') +
+                (failed.length ? '，失败 ' + failed.length + ' 个：' + failed[0].error : ''),
+            );
+            scan();
+          })
+          .catch((e) => {
+            setBusy((b) => ({ ...b, [qq]: false }));
+            setMsg('加载失败（' + qq + '）：' + String((e && e.message) || e));
+          });
+      };
+
+      if (!accounts.length) return null;
+      const depOf = (qq) => deps.list.find((x) => String(x.account) === String(qq));
+      const rowStyle = {
+        border: '1px solid var(--dsw-alias-border-l3)',
+        borderRadius: 'var(--dsw-radius-sm, 8px)',
+        padding: '8px 10px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '5px',
+        fontSize: '12px',
+      };
+      const btnStyle = { ...S.ghost, padding: '2px 8px', fontSize: '11px' };
+
+      return h(
+        'div',
+        {
+          'data-testid': 'memory-tool-panel',
+          style: {
+            border: '1px solid var(--dsw-alias-border-l3)',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            padding: '10px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+          },
+        },
+        h(
+          'div',
+          { style: { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary)' } },
+          '长期记忆工具（加载 / 依赖扫描）',
+        ),
+        h(
+          'div',
+          { style: { ...S.hint, fontSize: '11px' } },
+          '先保存配置，再点「加载」重载该账号 agent（保留会话）。「扫描依赖」会扫 skill 的 depends-on 声明与正文里的 MCP / skill 名（递归、防环）。',
+        ),
+        deps.loading
+          ? h('div', { style: S.hint }, '扫描中…')
+          : deps.error
+            ? h('div', { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } }, '扫描失败：' + deps.error)
+            : null,
+        msg ? h('div', { style: { ...S.hint, fontSize: '11px', whiteSpace: 'pre-wrap' } }, msg) : null,
+        accounts.map((acc) => {
+          const qq = String(acc?.qq ?? '');
+          const kind = String(acc?.memoryToolKind ?? '').trim().toLowerCase();
+          const name = String(acc?.memoryToolName ?? '').trim();
+          const summary = kind && name ? kind + ':' + name : '未配置';
+          const entry = depOf(qq);
+          const loading = busy[qq] === true;
+          return h(
+            'div',
+            { key: qq, style: rowStyle, 'data-testid': 'memory-tool-account-' + qq },
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+              h('strong', null, 'QQ ' + qq),
+              h('span', { style: S.hint }, '长期记忆工具：' + summary),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': 'btn-memory-load-' + qq,
+                  style: loading ? { ...btnStyle, opacity: 0.5 } : btnStyle,
+                  disabled: loading,
+                  title: '重载该账号的 agent（保留会话记录），让长期记忆工具/依赖放行生效',
+                  onClick: () => load(qq),
+                },
+                loading ? '加载中…' : '加载',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  'data-testid': 'btn-memory-scan-' + qq,
+                  style: btnStyle,
+                  title: '扫描长期记忆 skill 的依赖 MCP / skill',
+                  onClick: scan,
+                },
+                '扫描依赖',
+              ),
+            ),
+            entry
+              ? entry.ok
+                ? h(
+                    'div',
+                    { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+                    h(
+                      'div',
+                      null,
+                      'MCP：' +
+                        (entry.mcp && entry.mcp.length
+                          ? entry.mcp
+                              .map(
+                                (m) =>
+                                  m.name + '（' + (m.tools || []).length + ' 工具，来源 ' +
+                                  (m.from || []).join(' → ') + '，' + (m.via || '?') + '）',
+                              )
+                              .join('；')
+                          : '无'),
+                    ),
+                    h(
+                      'div',
+                      null,
+                      'skill：' +
+                        (entry.skills && entry.skills.length
+                          ? entry.skills
+                              .map((s) => s.name + '（来源 ' + (s.from || []).join(' → ') + '，' + (s.via || '?') + '）')
+                              .join('；')
+                          : '无'),
+                    ),
+                    entry.unresolved && entry.unresolved.length
+                      ? h(
+                          'div',
+                          { style: { color: 'var(--dsw-alias-state-warn-primary)' } },
+                          '未解析：' +
+                            entry.unresolved
+                              .map((u) => (u.kind || '?') + ':' + u.name + '（' + (u.reason || '未加载') + '）')
+                              .join('；'),
+                        )
+                      : null,
+                    entry.cycles && entry.cycles.length
+                      ? h('div', { style: S.hint }, '检测到循环依赖：' + entry.cycles.map((c) => c.at).join('、'))
+                      : null,
+                  )
+                : h(
+                    'div',
+                    { style: { ...S.hint, fontSize: '11px' } },
+                    entry.configured
+                      ? '未扫描：' + (entry.reason || '未知原因')
+                      : '未配置 skill（长期记忆工具类型=skill 且填了名字后才会扫描）',
+                  )
+              : null,
+          );
+        }),
+      );
+    }
+
     function QQBridgeConfigForm() {
       const { loading, data, error } = useConfigData();
       const draftState = react.useState({});
@@ -2811,6 +3011,18 @@ window.__ModuleLoader__.load({
             g.fields.map((f) => renderField(f, valueOf(f), (v) => setValue(f.path, v))),
           ),
         ),
+
+        // 长期记忆工具：加载（重载 agent 保留会话）+ skill 依赖扫描
+        h(MemoryToolPanel, {
+          accounts: (() => {
+            try {
+              const accGroup = groups.find((x) => x.id === 'accounts');
+              return accGroup?.fields?.[0]?.value ?? [];
+            } catch {
+              return [];
+            }
+          })(),
+        }),
 
         // 人设卡管理 —— **独立大栏**，只在「显示全部」时出现（2026-11-25 主人要求）
         //

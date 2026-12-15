@@ -566,6 +566,74 @@ await t('**旧 tools.allow 作为扩展叠加在长期记忆工具上**', async 
   }
 });
 
+console.log('\n=== skill 依赖扫描：MCP 全部工具 + skill 工具一起放行 ===');
+
+await t('**递归扫依赖 MCP → 并入 allow**', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-skill-deps-'));
+  const oldProfileDir = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = tmp;
+  try {
+    const ctx = mockCtx();
+    const skillDefs = {
+      'root-skill': {
+        name: 'root-skill',
+        // 显式 skill 依赖 + 正文 heuristic（apifox MCP）
+        content: '---\ndepends-on:\n  - skill:helper-skill\n---\n需要 apifox MCP',
+      },
+      'helper-skill': {
+        name: 'helper-skill',
+        content: '---\ndepends-on:\n  - mcp:depserver\n---\n',
+      },
+    };
+    ctx.set('skills', {
+      list: async () => Object.values(skillDefs).map((d) => ({ name: d.name, invocation: { modelInvocable: true } })),
+      get: async (name) => skillDefs[name],
+    });
+    const restrictCalls = [];
+    const tools = {
+      getAll: () => [
+        { name: 'skill' },
+        { name: 'mcp__apifox__getHttpEndpoint' },
+        { name: 'mcp__depserver__do_thing' },
+        { name: 'mcp__other__x' },
+      ],
+      restrict: (arg) => {
+        restrictCalls.push(arg);
+        return () => {};
+      },
+    };
+    const sys = { section: () => () => {}, suppressRuntimeContext: () => () => {} };
+    const agent = {
+      id: 'test-2751722562-g-914841492',
+      ctx: {
+        get: (k) => (k === 'systemPrompt' ? sys : k === 'tools' ? tools : undefined),
+        systemPrompt: sys,
+        tools,
+        on: () => () => {},
+      },
+    };
+    const cfg = baseConfig();
+    cfg.accounts[0].memoryToolKind = 'skill';
+    cfg.accounts[0].memoryToolName = 'root-skill';
+    apply(ctx, cfg);
+    await new Promise((r) => setTimeout(r, 10));
+    const handlers = ctx.listeners.get('agent/created') ?? [];
+    await handlers[0]({ agent });
+    assert.deepStrictEqual(
+      [...restrictCalls[0].allow].sort(),
+      ['mcp__apifox__getHttpEndpoint', 'mcp__depserver__do_thing', 'skill'],
+    );
+  } finally {
+    if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = oldProfileDir;
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* Windows 上 SQLite 文件可能还开着 */
+    }
+  }
+});
+
 console.log('\n=== 连接层配置正确传入 ===');
 
 await t('transport 用的是 credentials 解析器（不是明文）', async () => {

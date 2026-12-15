@@ -32,6 +32,7 @@ import {
   memoryToolAllow,
   isSkillAvailable,
 } from './src/memory-tool.js';
+import { resolveSkillDependencies } from './src/skill-deps.js';
 import { registerAccountPresets, accountPresetId } from './src/preset.js';
 import { installPersona, DEFAULT_PERSONA } from './src/persona.js';
 import {
@@ -333,6 +334,60 @@ export function apply(ctx, rawConfig) {
     return defs
       .map((x) => (typeof x === 'string' ? x : String(x?.name ?? '')))
       .filter(Boolean);
+  };
+
+  /**
+   * 扫一个 skill 的依赖 MCP / skill（需要活 agent 的 skills / tools 作用域）。
+   *
+   * - 显式 frontmatter `depends-on` 优先，正文启发式兜底；
+   * - 依赖的 skill 递归扫（防环）；
+   * - 读不到原始文件（虚拟 skill）就退回 description + content 扫描。
+   *
+   * @param {object} agent
+   * @param {string[]} tools  该 agent 的真实已加载工具名
+   * @param {string} rootName
+   */
+  const scanSkillDepsForAgent = async (agent, tools, rootName) => {
+    const skillsSvc = agent?.ctx?.get?.('skills') ?? ctx.get('skills') ?? null;
+    let list = [];
+    try {
+      list =
+        typeof skillsSvc?.list === 'function'
+          ? (await skillsSvc.list({ scope: agent })) ?? []
+          : [];
+    } catch {
+      list = [];
+    }
+    const skillNames = (Array.isArray(list) ? list : [])
+      .map((s) => (typeof s === 'string' ? s : String(s?.name ?? '')))
+      .filter(Boolean);
+    const cache = new Map();
+    const loadSkill = async (name) => {
+      if (cache.has(name)) return cache.get(name);
+      let def;
+      try {
+        def = await skillsSvc?.get?.(name, { scope: agent });
+      } catch {
+        def = undefined;
+      }
+      let text;
+      if (def) {
+        if (def.path) {
+          try {
+            const fsp = await import('node:fs/promises');
+            text = await fsp.readFile(def.path, 'utf8');
+          } catch {
+            text = undefined;
+          }
+        }
+        if (!text) {
+          text = [def.description, def.whenToUse, def.content].filter(Boolean).join('\n') || undefined;
+        }
+      }
+      cache.set(name, text);
+      return text;
+    };
+    return resolveSkillDependencies(rootName, { loadSkill, skillNames, tools });
   };
 
   /** 群名缓存：避免每次都调 get_group_info */
@@ -875,15 +930,42 @@ export function apply(ctx, rawConfig) {
           } catch (e) {
             log(`[agent] ${id} 读 skill 清单失败：${String(e?.message ?? e).slice(0, 80)}`);
           }
-          if (!isSkillAvailable(skills, memSpec.name)) {
+          const listed = isSkillAvailable(skills, memSpec.name);
+          if (!listed) {
             log(`[agent] ${id} ℹ 长期记忆工具 skill:${memSpec.name} 尚未加载（配置保留；加载后即可用）`);
           }
-          if (!registeredTools.includes('skill')) {
+          const hasSkillTool = registeredTools.includes('skill');
+          if (!hasSkillTool) {
             log(
               `[agent] ${id} ⚠️ 长期记忆工具 skill:${memSpec.name} 需要 skill 工具，` +
                 `但当前会话没加载它（已有会话的 preset 已固定，重置/新建会话后才会生效）`,
             );
-          } else {
+          }
+          if (listed) {
+            // 通过 skill 扫它的依赖 MCP / skill：MCP 依赖放行该 server 的全部已加载工具，
+            // skill 依赖靠同一个 `skill` 工具加载（递归扫描，防环）。
+            const deps = await scanSkillDepsForAgent(agent, registeredTools, memSpec.name);
+            if (deps?.ok) {
+              log(
+                `[agent] ${id} 长期记忆工具 skill:${memSpec.name} 依赖扫描：` +
+                  `MCP=[${deps.mcp.map((m) => m.name).join(', ')}] ` +
+                  `skill=[${deps.skills.map((s) => s.name).join(', ')}]` +
+                  (deps.unresolved.length
+                    ? ` 未解析=[${deps.unresolved.map((u) => `${u.kind}:${u.name}`).join(', ')}]`
+                    : ''),
+              );
+              if (hasSkillTool) {
+                const depTools = deps.mcp.flatMap((m) => m.tools ?? []);
+                memAllow = [...new Set(['skill', ...depTools])];
+              }
+            } else {
+              if (hasSkillTool) memAllow = ['skill'];
+              log(
+                `[agent] ${id} ⚠️ 长期记忆工具 skill:${memSpec.name} 依赖扫描失败：` +
+                  `${deps?.reason ?? '未知原因'}`,
+              );
+            }
+          } else if (hasSkillTool) {
             memAllow = ['skill'];
           }
         }
@@ -3559,6 +3641,13 @@ log(
       if (Array.isArray(src.personaCards)) {
         bot.account.personaCards = src.personaCards.map(String);
       }
+      // 长期记忆工具（2026-12-15）：账号级两栏，也要跟着最新配置走
+      if (src.memoryToolKind !== undefined) {
+        bot.account.memoryToolKind = String(src.memoryToolKind || '');
+      }
+      if (src.memoryToolName !== undefined) {
+        bot.account.memoryToolName = String(src.memoryToolName || '');
+      }
 
       // ⚠️ transport 的演练闸门是**构造时固化**的（`this.dryRun`），
       //    光改 account.dryRun 会让「界面显示真发、实际还被挡」。必须一起同步。
@@ -4352,6 +4441,145 @@ log(
     };
   };
 
+  /** 找一个该账号当前活着的 agent（用于 skill 依赖扫描 / 状态展示） */
+  const liveAgentForAccount = (bot) => {
+    const qq = String(bot?.account?.qq ?? '');
+    if (!qq) return null;
+    const prefix = String(bot?.account?.sessionPrefix || 'qqb-');
+    const keys = [
+      ...(Array.isArray(bot?.account?.groups) ? bot.account.groups : []).map((g) => `${qq}:group:${g}`),
+      ...(Array.isArray(bot?.account?.privateAllow) ? bot.account.privateAllow : []).map((p) => `${qq}:private:${p}`),
+    ];
+    for (const key of keys) {
+      try {
+        const sessionId = encodeSessionId(key, prefix);
+        const agent = ctx.agents?.get?.(sessionId);
+        if (agent) return { agent, sessionId };
+      } catch {
+        /* 换下一个 */
+      }
+    }
+    return null;
+  };
+
+  /**
+   * 重载某账号的 agent（**保留会话记录**）：dispose 活 agent → 再 getOrCreateAgent（走 resume）。
+   * 作用：重新跑 agent/created（人设注入、工具放行、长期记忆工具依赖扫描），不用重启 DSH。
+   * 正在回复中的会话跳过，避免打断这一轮。
+   */
+  const reloadAgentsForAccount = async (opts = {}) => {
+    const qq = String(opts.account ?? '').trim();
+    const targets = qq ? bots.filter((b) => String(b.account.qq) === qq) : bots;
+    if (targets.length === 0) {
+      return { ok: false, error: qq ? `没找到账号 ${qq}` : '还没有配置账号', results: [] };
+    }
+    try {
+      const sync = await applyFreshAccountConfig(targets);
+      if (sync?.ok === false) log(`[reload-agents] ⚠️ 同步配置失败（继续重载）：${sync.reason}`);
+    } catch {
+      /* 同步失败不挡重载 */
+    }
+
+    const t0 = Date.now();
+    const results = [];
+    for (const bot of targets) {
+      const acc = bot.account;
+      const q = String(acc.qq);
+      const prefix = acc.sessionPrefix || 'qqb-';
+      const keys = [
+        ...(Array.isArray(acc.groups) ? acc.groups : []).map((g) => `${q}:group:${g}`),
+        ...(Array.isArray(acc.privateAllow) ? acc.privateAllow : []).map((p) => `${q}:private:${p}`),
+      ];
+      for (const key of keys) {
+        const sessionId = encodeSessionId(key, prefix);
+        const busy = state.get(sessionIdKeyOfAgent(sessionId))?.busy;
+        if (busy) {
+          results.push({ sessionId, ok: false, skipped: true, error: '正在回复中，等它说完再加载' });
+          continue;
+        }
+        try {
+          const handle = agentHandles.get(sessionId);
+          if (handle && typeof handle.dispose === 'function') {
+            try {
+              await handle.dispose();
+            } catch (e) {
+              log(`[reload-agents] dispose ${sessionId} 失败（继续重建）：${String(e?.message ?? e).slice(0, 100)}`);
+            }
+          }
+          agentHandles.delete(sessionId);
+          // 保留会话记录：getOrCreateAgent 会先 create → 已存在则 resume
+          await getOrCreateAgent(bot, key);
+          results.push({ sessionId, ok: true });
+        } catch (e) {
+          results.push({ sessionId, ok: false, error: String(e?.message ?? e).slice(0, 160) });
+        }
+      }
+    }
+    const ms = Date.now() - t0;
+    const okCount = results.filter((r) => r.ok).length;
+    log(`[reload-agents] ${qq || '全部账号'}：重载 ${okCount}/${results.length} 个会话（保留会话记录，${ms}ms）`);
+    return { ok: results.every((r) => r.ok || r.skipped), results, ms };
+  };
+
+  /**
+   * GET/POST /qq-bridge/skill-deps
+   * 扫描账号长期记忆 skill 的依赖 MCP / skill（显式 depends-on + 正文启发式，递归防环）。
+   * @param {object} query
+   * @param {object} body
+   */
+  const skillDepsAction = async (query, body) => {
+    const account = String(body?.account ?? query?.account ?? '').trim();
+    const nameOverride = String(body?.name ?? query?.name ?? '').trim();
+    const targets = account ? bots.filter((b) => String(b.account.qq) === account) : bots;
+    const results = [];
+    for (const bot of targets) {
+      const qq = String(bot.account.qq);
+      const mem = parseMemoryTool(bot.account);
+      const rootName = nameOverride || (mem.configured && mem.kind === 'skill' ? mem.name : '');
+      if (!rootName) {
+        results.push({ account: qq, configured: false, ok: false, reason: '未配置长期记忆 skill（类型=skill + 名字）' });
+        continue;
+      }
+      const live = liveAgentForAccount(bot);
+      if (!live) {
+        results.push({
+          account: qq,
+          configured: true,
+          kind: 'skill',
+          name: rootName,
+          ok: false,
+          reason: '该账号还没有活动会话（agent 未创建）',
+        });
+        continue;
+      }
+      const tools = toolNamesOf(live.agent.ctx?.get?.('tools') ?? live.agent.ctx?.tools ?? null, live.agent);
+      let scan;
+      try {
+        scan = await scanSkillDepsForAgent(live.agent, tools, rootName);
+      } catch (e) {
+        scan = {
+          ok: false,
+          root: rootName,
+          reason: String(e?.message ?? e),
+          mcp: [],
+          skills: [],
+          unresolved: [],
+          scanned: [],
+          cycles: [],
+        };
+      }
+      results.push({
+        account: qq,
+        configured: true,
+        kind: 'skill',
+        name: rootName,
+        sessionId: live.sessionId,
+        ...scan,
+      });
+    }
+    return { ok: true, accounts: results };
+  };
+
   /** 统一入口：GET/POST /qq-bridge/sticker */
   const stickerAction = async (body) => {
     const op = String(body?.op ?? '').trim();
@@ -5066,6 +5294,10 @@ log(
         stickerAction,
         // 重启桥接（007 REQ-8）：只重建 WS，不重启 DSH
         restartBridges,
+        // 重载 agent（保留会话）：点了「加载」后重新走 agent/created 让工具生效
+        reloadAgents: reloadAgentsForAccount,
+        // 长期记忆 skill 依赖扫描（MCP / skill）
+        skillDepsAction,
         // SnowLuma 启停（2026-12-10）：status / start / stop
         snowlumaAction,
         // 会话级配置（002）：get / save / reset / schema

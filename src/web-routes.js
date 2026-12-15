@@ -250,6 +250,78 @@ export function mountRoutes(webServer, deps) {
     });
   }
 
+  // 重载 agent（保留会话记录）：会重新走一遍 agent/created，
+  // 让改完的长期记忆工具 / skill 依赖放行立即生效（不用重启 DSH、不删会话）。
+  if (typeof deps.reloadAgents === 'function') {
+    routes.push({
+      path: '/qq-bridge/reload-agents',
+      handle: async (req) => {
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        if (method === 'GET' || method === 'HEAD') {
+          return { ok: true, reloadable: true };
+        }
+        if (method !== 'POST') {
+          return { ok: false, error: '只支持 GET（看状态）和 POST（重载）' };
+        }
+        let account = '';
+        const ctype = String(req.headers?.['content-type'] ?? '');
+        if (ctype.includes('application/json')) {
+          try {
+            const body = await readJsonBody(req);
+            account = String(body?.account ?? '');
+          } catch {
+            /* 空 body 当「重载全部账号」 */
+          }
+        }
+        try {
+          return await deps.reloadAgents({ account });
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
+
+  // 长期记忆 skill 依赖扫描（显式 depends-on + 正文启发式，递归防环）。
+  if (typeof deps.skillDepsAction === 'function') {
+    routes.push({
+      path: '/qq-bridge/skill-deps',
+      handle: async (req) => {
+        const query = (() => {
+          try {
+            const u = new URL(String(req?.url ?? '/'), 'http://localhost');
+            const o = {};
+            for (const [k, v] of u.searchParams) o[k] = v;
+            return o;
+          } catch {
+            return {};
+          }
+        })();
+        const method = String(req?.method ?? 'GET').toUpperCase();
+        if (method === 'GET' || method === 'HEAD') {
+          return await deps.skillDepsAction(query, {});
+        }
+        if (method !== 'POST') {
+          return { ok: false, error: '只支持 GET 和 POST' };
+        }
+        let body = {};
+        const ctype = String(req.headers?.['content-type'] ?? '');
+        if (ctype.includes('application/json')) {
+          try {
+            body = await readJsonBody(req);
+          } catch (e) {
+            return { ok: false, error: String(e?.message ?? e) };
+          }
+        }
+        try {
+          return await deps.skillDepsAction(query, body);
+        } catch (e) {
+          return { ok: false, error: String(e?.message ?? e) };
+        }
+      },
+    });
+  }
+
   // SnowLuma 启停（2026-12-10）。
   //
   // GET  /qq-bridge/snowluma       → 状态（配置对不对 / 在不在跑 / 是不是我们拉起的）
