@@ -2977,6 +2977,14 @@ window.__ModuleLoader__.load({
                 { style: { ...S.hint, fontFamily: 'monospace', wordBreak: 'break-all', marginTop: '2px' } },
                 String(data.patchPath),
               ),
+              h(
+                'div',
+                {
+                  'data-testid': 'config-memory-tool-advice',
+                  style: { ...S.hint, marginTop: '4px', color: 'var(--dsw-alias-label-secondary)' },
+                },
+                '建议安装 MCP / Skill 管理工具来处理长期记忆：配置好后，在下方「长期记忆工具」里选用即可。',
+              ),
             )
           : null,
 
