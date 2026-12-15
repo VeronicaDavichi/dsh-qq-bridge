@@ -25,6 +25,11 @@ function readReply(msgs) {
   return (last.content ?? []).filter((b) => b?.type === 'text').map((b) => b.text).join('').trim();
 }
 
+/** 2026-12-15：多步工具调用收敛还必须已看到 turn/end */
+function isConvergedWithTurnEnd(msgs, ended) {
+  return Boolean(ended) && isConverged(msgs);
+}
+
 const user = (text) => ({ role: 'user', content: [{ type: 'text', text }] });
 const asst = (text) => ({ role: 'assistant', content: [{ type: 'text', text }] });
 const sys = () => ({ role: 'system', content: [] });
@@ -47,6 +52,29 @@ t('空消息列表 → 不收敛', () => {
 
 t('只有 system → 不收敛', () => {
   assert.strictEqual(isConverged([sys()]), false);
+});
+
+console.log('\n=== 多步工具调用：没看到 turn/end 前绝不算收敛 ===');
+
+const toolCallAsst = () => ({
+  role: 'assistant',
+  content: [{ type: 'tool-call', name: 'pwsh', id: 'c1', input: '{}' }],
+});
+
+t('**第 1 步 assistant(tool-call) 落地、seq 稳定，但 turn/end 还没来 → 不收敛**', () => {
+  const msgs = [sys(), user('curl 一下'), toolCallAsst()];
+  assert.strictEqual(isConvergedWithTurnEnd(msgs, null), false);
+  assert.strictEqual(isConverged(msgs), true, '旧判据只看末条会误判（这个测试锁的就是它）');
+});
+
+t('**看到 turn/end 且末条 assistant 文本 → 收敛**', () => {
+  const msgs = [sys(), user('curl 一下'), toolCallAsst(), { role: 'tool', content: [] }, asst('curl 通了')];
+  assert.strictEqual(isConvergedWithTurnEnd(msgs, { type: 'turn/end', reason: { kind: 'completed' } }), true);
+});
+
+t('看到 turn/end 但末条不是 assistant（如 tool 结果）→ 仍等 assistant 落地', () => {
+  const msgs = [sys(), user('x'), toolCallAsst(), { role: 'tool', content: [] }];
+  assert.strictEqual(isConvergedWithTurnEnd(msgs, { type: 'turn/end' }), false);
 });
 
 console.log('\n=== 读取回复：末条不是 assistant 就放弃 ===');

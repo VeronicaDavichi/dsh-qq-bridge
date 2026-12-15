@@ -339,6 +339,17 @@ await t('**runTurn 会检查 turn/end 的 reason=error**', () => {
   assert.ok(/throw new Error\(humanizeTurnError/.test(seg), 'error 分支没抛');
 });
 
+await t('**多步工具调用：runTurn 必须等 turn/end 才允许收敛（不能只看 seq 稳定）**', () => {
+  // 2026-12-15 真 bug：第 1 步 assistant(tool-call) 后 seq 稳定 300ms+，
+  // 旧条件 `replied && seq === lastSeq` 误判完成 → readLastAssistant 读到无 text 的
+  // tool-call 消息 → 兜底「嗯」；真正最终回复在 11 秒后的 step 4 才来。
+  assert.ok(
+    /if \(ended && replied && seq === lastSeq\)/.test(SRC2),
+    'runTurn 收敛条件没有要求 ended（turn/end 已出现）',
+  );
+  assert.ok(!/if \(replied && seq === lastSeq\)/.test(SRC2), '还留着旧的「只看末条+seq稳定」条件');
+});
+
 await t('**错误要翻成人话**（UNSUPPORTED_REASONING_EFFORT 指明改哪）', () => {
   const i = SRC2.indexOf('function humanizeTurnError');
   assert.ok(i > 0, '没有 humanizeTurnError');

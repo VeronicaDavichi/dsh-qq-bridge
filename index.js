@@ -5630,13 +5630,20 @@ async function runTurn(ctx, agent, session, message, log) {
     // ⚠️ 收敛条件必须是「**最后一条消息**是 assistant」，不能是「历史上出现过 assistant」。
     // 早期写成 some(role==='assistant') ⇒ 上一轮有 assistant 就立刻判定完成，
     // 于是读到的是**上一轮的回复**，QQ 里显示的回复和 DSH 错位（差一轮）。
+    //
+    // ⚠️ 2026-12-15 真 bug（多步工具调用整轮回复丢失、QQ 只收到兜底「嗯」）：
+    //    只判断「末条是 assistant + seq 连续两次不变」还不够 ——
+    //    第 1 步 assistant(tool-call) 落地后工具要执行，seq 会稳定 300ms+，
+    //    旧逻辑据此误判 turn 结束，readLastAssistant 读到没有 text 的 tool-call 消息 ⇒ 空 ⇒ 兜底。
+    //    真正的最终 assistant 文本在后续 step（实测 11 秒后才到）。
+    //    修复：必须以「startSeq 之后出现 turn/end」为收敛前提；ended=null 时绝不算完成。
     const last = msgs[msgs.length - 1];
     const replied = last?.role === 'assistant';
 
-    if (replied && seq === lastSeq) {
+    if (ended && replied && seq === lastSeq) {
       stable += 1;
       if (stable >= 2) {
-        log?.(`[turn] 收敛：seq=${seq} 消息=${msgs.length} 末条=${last.role}`);
+        log?.(`[turn] 收敛：seq=${seq} 消息=${msgs.length} 末条=${last.role}（已见 turn/end）`);
         return { kind: 'completed' };
       }
     } else {
