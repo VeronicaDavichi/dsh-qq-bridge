@@ -642,9 +642,32 @@ export function apply(ctx, rawConfig) {
     }
   };
 
+  /** 各账号自定义的会话前缀（给 isQqSession 用，避免写死 qqb-） */
+  const sessionPrefixes = () => {
+    const out = [];
+    for (const b of bots) {
+      const p = String(b.account.sessionPrefix ?? '').trim();
+      if (p) out.push(p);
+    }
+    return out;
+  };
+
+  /** 同步版前缀判断（避免每次 await 动态 import） */
+  const isQqSessionSync = (sid) => {
+    const id = String(sid ?? '').trim();
+    if (!id) return false;
+    const list = new Set(['qqb-', 'qqtest-', ...sessionPrefixes()]);
+    for (const p of list) if (id.startsWith(p)) return true;
+    return false;
+  };
+
   ctx.on('agent/created', async ({ agent }) => {
     const id = String(agent.id ?? '');
-    if (!id.startsWith('qqb-') && !id.startsWith('qqtest-')) return; // 只看 QQ 会话
+    // ⚠️ 2026-12-15：这里原来写死只认 qqb- / qqtest-，账号把 sessionPrefix
+    //    改成 qq2- 之后，新建的 QQ agent 全被跳过 —— 人设、硬约束、工具收紧
+    //    **全都没生效**，模型退回 DSH 默认的「编程助手」人设，开始写小作文。
+    //    必须和会话级配置/诊断链路一样用「账号前缀 + 默认前缀」判断。
+    if (!isQqSessionSync(id)) return; // 只看 QQ 会话
 
     // ① 注入 QQ 人设（2026-11-24 重做：走 systemPrompt.section + complete=true）
     //    必须在 restrict 之前/之后都行，但必须在第一个 turn 之前 ——
@@ -1461,7 +1484,7 @@ log(
       // 输出包装（Task 2.5）：清洗 → 分条 → 空输出兜底。
       // 唤醒即必说：就算模型没吐有效内容，也要发兜底话术，不能装死。
       // 会话级 burstMax / 兜底话术优先（002 Task 4.1 + 4.3）
-      const { parts, usedFallback } = buildOutgoing(reply, config, effWake.values);
+      const { parts, usedFallback, truncated, droppedChars } = buildOutgoing(reply, config, effWake.values);
       if (usedFallback) log(`[${key}] 输出为空/无效，改用兜底话术`);
 
       // 「绝不复读自己」（2026-11-24 姐姐定的规矩）：
@@ -1524,7 +1547,7 @@ log(
       //    结果主人看到 QQ 里是「画中是一位棕发蓝眼的女子，侧身回望。…」，
       //    想核对「到底发了什么」在 DSH 里看不到 —— 因为 GUI 显示的是会话里的
       //    assistant 消息（**模型原文、几百字**），而实际发到 QQ 的是经 `splitReply`
-      //    截断 + 加省略号后的版本。两者不是一回事，这个缺口很难受。
+      //    重新分条 / 合并后的版本。两者不是一回事，这个缺口很难受。
       //
       //    现在把**真正发出去的每一条**都记进日志，health 页能直接看到。
       log(
@@ -1532,20 +1555,14 @@ log(
           `${usedFallback ? '（兜底）' : ''}：` +
           parts.map((p) => `「${p}」`).join('｜'),
       );
-      // 截断时多说一句 —— 否则末尾的「…」看起来像模型自己写了省略号
-      try {
-        const { splitReply } = await import('./src/output.js');
-        const uncut = splitReply(reply, { burstMax: 999, maxChars: config?.send?.maxChars });
-        if (uncut.length > parts.length) {
-          const cap = effWake.values.burstMax ?? config?.send?.burstMax ?? 2;
-          log(
-            `[${key}] ⚠️ 内容被截断：完整版 ${uncut.length} 条 / ` +
-              `${uncut.reduce((n, p) => n + p.length, 0)} 字，按 burstMax=${cap} ` +
-              `只发了前 ${parts.length} 条（末尾的「…」是截断标记，不是模型写的）`,
-          );
-        }
-      } catch {
-        /* 只是诊断日志，失败无所谓 */
+      // 多出来的句子已并入最后一条（内容不丢）；只有放进最后一条仍超
+      // maxChars 时才会丢弃末尾 —— 这时单独记一条，别再让人猜。
+      if (truncated) {
+        const cap = effWake.values.burstMax ?? config?.send?.burstMax ?? 2;
+        log(
+          `[${key}] ⚠️ 内容被截断：按 burstMax=${cap} 把超出的句子并入最后一条后，` +
+            `仍超过单条 ${config?.send?.maxChars ?? 300} 字上限，丢弃末尾 ${droppedChars} 字`,
+        );
       }
 
       // 每轮结束后检查是否需要压缩（001 机制 4）
@@ -2517,25 +2534,6 @@ log(
   //
   // 三层继承：会话 > 账号 > 全局。存储用插件 SQLite 的 session_config 表。
   // 纯函数（白名单/合并/迁移）在 src/session-config.js，SQL 在 session-config-db.js。
-
-  /** 各账号自定义的会话前缀（给 isQqSession 用，避免写死 qqb-） */
-  const sessionPrefixes = () => {
-    const out = [];
-    for (const b of bots) {
-      const p = String(b.account.sessionPrefix ?? '').trim();
-      if (p) out.push(p);
-    }
-    return out;
-  };
-
-  /** 同步版前缀判断（避免每次 await 动态 import） */
-  const isQqSessionSync = (sid) => {
-    const id = String(sid ?? '').trim();
-    if (!id) return false;
-    const list = new Set(['qqb-', 'qqtest-', ...sessionPrefixes()]);
-    for (const p of list) if (id.startsWith(p)) return true;
-    return false;
-  };
 
   /**
    * 会话级配置的内存缓存（Task 2.2）。

@@ -7,6 +7,9 @@
 //
 // 跑法：node test/plugin-boot.test.mjs
 import assert from 'node:assert';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { apply } from '../index.js';
 
 let pass = 0;
@@ -203,6 +206,65 @@ await t('agentPresets 服务缺失 → 不传 agentPreset，也不崩', async ()
   await new Promise((r) => setTimeout(r, 10));
   await out.internals.getOrCreateAgent(out.bots[0], '2751722562:group:1');
   assert.strictEqual(ctx.created[0].meta.agentPreset, undefined, '不该硬塞一个不存在的 preset');
+});
+
+console.log('\n=== agent/created：自定义 sessionPrefix 也得认 ===');
+
+await t('**test- 前缀的 agent 会注入人设/硬约束并收紧工具**', async () => {
+  // 2026-12-15 真事：qqtest 把 sessionPrefix 改成 qq2-，而 agent/created 里写死
+  // 只认 qqb- / qqtest-，导致人设、硬约束、工具收紧全被跳过，模型退回默认人设写小作文。
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-prefix-'));
+  const oldProfileDir = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = tmp;
+  try {
+    const ctx = mockCtx();
+    const sections = [];
+    let restricted = null;
+    const tools = {
+      restrict: (arg) => {
+        restricted = arg;
+        return () => {};
+      },
+      schemas: () => [],
+    };
+    const sys = {
+      section(spec) {
+        sections.push(spec);
+        return () => {};
+      },
+      suppressRuntimeContext() {
+        return () => {};
+      },
+    };
+    const agent = {
+      id: 'test-2751722562-g-914841492',
+      ctx: {
+        get: (k) => (k === 'systemPrompt' ? sys : k === 'tools' ? tools : undefined),
+        systemPrompt: sys,
+        tools,
+        on: () => () => {},
+      },
+    };
+    apply(ctx, baseConfig());
+    await new Promise((r) => setTimeout(r, 10));
+    const handlers = ctx.listeners.get('agent/created') ?? [];
+    assert.strictEqual(handlers.length, 1, '应注册 agent/created');
+    await handlers[0]({ agent });
+
+    assert.strictEqual(sections.length, 1, '自定义前缀的 agent 没被接线 —— sessionPrefix 没认出来');
+    assert.ok(sections[0].text().includes('【硬性约束'), '硬约束没注入');
+    assert.ok(sections[0].text().includes('禁止分点、列清单、列举可能性、写小作文'), '硬约束没更新');
+    assert.ok(restricted, '工具没被收紧');
+    assert.deepStrictEqual(restricted.allow, [], 'tools.enabled=false 时应为零工具');
+  } finally {
+    if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = oldProfileDir;
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* Windows 上 SQLite 文件可能还开着，留给临时目录清理 */
+    }
+  }
 });
 
 console.log('\n=== 连接层配置正确传入 ===');

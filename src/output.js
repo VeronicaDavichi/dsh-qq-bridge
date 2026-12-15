@@ -159,44 +159,94 @@ function hardWrap(text, maxChars) {
 }
 
 /**
- * 把整段输出切成 1~burstMax 条。
+ * 把多个「已经切好的片段」接成一条。
+ *
+ * 句子本身带句末标点就直接接；不带标点的（按行切出来的短句）用换行分隔，
+ * 避免「第一行」「第二行」被粘成一个词。
+ */
+function joinParts(parts) {
+  let out = '';
+  for (const p of parts) {
+    const t = String(p ?? '').trim();
+    if (!t) continue;
+    if (!out) {
+      out = t;
+      continue;
+    }
+    out += /[。！？!?…~～；;:：,，、]$/u.test(out) ? t : `\n${t}`;
+  }
+  return out;
+}
+
+/**
+ * 把整段输出切成 1~burstMax 条（带诊断信息）。
  *
  * 顺序很重要：**先硬切再套 burstMax**。
  * 反过来会超限——实测「700 字」先合并成 2 条，再硬切成 4 条，违反了 burstMax。
+ *
+ * 套 burstMax 时**不再粗暴截断 + 加「…」**（2026-12-15 主人反馈）：
+ *   - 多出来的句子先并入最后一条（只要不超过 maxChars），内容一条不丢；
+ *   - 只有最后一条也超过 maxChars 时，才丢掉装不下的末尾句子；
+ *   - 不追加「…」—— 那是显得话没说完的假省略号。
  *
  * @param {string} raw                 LLM 原始输出
  * @param {object} [opts]
  * @param {number} [opts.burstMax=2]   最多几条
  * @param {number} [opts.maxChars=300] 单条上限（超了硬切）
  * @param {number} [opts.minChars=2]   短于这个的片段并到前一条
- * @returns {string[]} 空数组表示「确实没内容」（调用方走兜底话术）
+ * @returns {{parts: string[], truncated: boolean, merged: boolean, droppedChars: number}}
  */
-export function splitReply(raw, opts = {}) {
+export function splitReplyInfo(raw, opts = {}) {
   const burstMax = Math.max(1, Number(opts.burstMax ?? 2));
   const maxChars = Math.max(20, Number(opts.maxChars ?? 300));
   const minChars = Math.max(1, Number(opts.minChars ?? 2));
 
   const cleaned = cleanReply(raw);
-  if (SILENT_MARKS.test(cleaned)) return [];
-  if (isBlankReply(cleaned)) return [];
+  const empty = { parts: [], truncated: false, merged: false, droppedChars: 0 };
+  if (SILENT_MARKS.test(cleaned)) return empty;
+  if (isBlankReply(cleaned)) return empty;
 
   // ① 切句 → ② 并短片段 → ③ 硬切超长
   const merged = mergeShort(sliceBySentence(cleaned), minChars);
-  if (merged.length === 0) return [];
+  if (merged.length === 0) return empty;
   /** @type {string[]} */
   const wrapped = [];
   for (const p of merged) wrapped.push(...hardWrap(p, maxChars));
 
-  // ④ 最后才套 burstMax：**多出来的截断并标省略号**，不是拼成一条巨长的
-  //    2026-11-24 实测：模型被诱导输出 480 字 markdown 小作文，
-  //    拼成一条后 QQ 里就是一堵墙 —— 比截断难看得多。
-  let parts = wrapped;
-  if (parts.length > burstMax) {
-    parts = parts.slice(0, burstMax);
-    parts[parts.length - 1] = `${parts[parts.length - 1]}…`;
+  if (wrapped.length <= burstMax) {
+    return { parts: wrapped, truncated: false, merged: false, droppedChars: 0 };
   }
 
-  return parts.filter((x) => x && !isBlankReply(x));
+  // ④ 最后才套 burstMax：前 burstMax-1 条原样保留；剩下的句子并入最后一条。
+  //    只有最后一条也放不下（超 maxChars）时，才丢掉末尾装不下的部分。
+  const head = wrapped.slice(0, burstMax - 1);
+  const overflow = wrapped.slice(burstMax - 1);
+  let last = '';
+  let kept = 0;
+  for (const piece of overflow) {
+    const candidate = last ? joinParts([last, piece]) : piece;
+    if (candidate.length > maxChars) break;
+    last = candidate;
+    kept++;
+  }
+  const droppedChars = joinParts(overflow.slice(kept)).length;
+  const parts = [...head, last].filter((x) => x && !isBlankReply(x));
+  return {
+    parts,
+    truncated: droppedChars > 0,
+    merged: overflow.length > 1 && kept > 1,
+    droppedChars,
+  };
+}
+
+/**
+ * 把整段输出切成 1~burstMax 条。
+ * @param {string} raw
+ * @param {object} [opts]
+ * @returns {string[]} 空数组表示「确实没内容」（调用方走兜底话术）
+ */
+export function splitReply(raw, opts = {}) {
+  return splitReplyInfo(raw, opts).parts;
 }
 
 /**
@@ -230,14 +280,28 @@ export function pickFallback(config, eff) {
  * @param {string} raw
  * @param {object} config 插件全局配置
  * @param {object} [eff]  会话级生效配置；`burstMax` / `fallbackReplies` 优先取它
- * @returns {{ parts: string[], usedFallback: boolean }}
+ * @returns {{ parts: string[], usedFallback: boolean, truncated: boolean, merged: boolean, droppedChars: number }}
  */
 export function buildOutgoing(raw, config, eff) {
-  const parts = splitReply(raw, {
+  const info = splitReplyInfo(raw, {
     // 会话级优先：某个群想让机器人少发几条时，不该改全局
     burstMax: eff?.burstMax ?? config?.send?.burstMax,
     maxChars: config?.send?.maxChars,
   });
-  if (parts.length === 0) return { parts: [pickFallback(config, eff)], usedFallback: true };
-  return { parts, usedFallback: false };
+  if (info.parts.length === 0) {
+    return {
+      parts: [pickFallback(config, eff)],
+      usedFallback: true,
+      truncated: false,
+      merged: false,
+      droppedChars: 0,
+    };
+  }
+  return {
+    parts: info.parts,
+    usedFallback: false,
+    truncated: info.truncated,
+    merged: info.merged,
+    droppedChars: info.droppedChars,
+  };
 }

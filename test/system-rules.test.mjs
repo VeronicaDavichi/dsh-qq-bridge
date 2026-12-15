@@ -22,6 +22,7 @@ import path from 'node:path';
 import { installPersona, DEFAULT_PERSONA } from '../src/persona.js';
 import { SYSTEM_RULES, systemRulesBlock } from '../src/system-rules.js';
 import { writeCard } from '../src/persona-cards.js';
+import { buildPromptHint } from '../src/hidden.js';
 
 let pass = 0;
 let fail = 0;
@@ -55,6 +56,23 @@ await t('禁止逐项描述人物/衣着/构图/画风与客服腔', () => {
   assert.ok(/人物、衣着、构图、画风/.test(SYSTEM_RULES), '没点名那些小作文词');
   assert.ok(/客服式结尾/.test(SYSTEM_RULES), '没禁止客服腔');
   assert.ok(/你是想让我做点什么吗/.test(SYSTEM_RULES), '没给客服腔的具体例子');
+});
+
+await t('明确禁止分点/列清单/列举可能性/写小作文，且平时不超过 50 字', () => {
+  assert.ok(/不超过 50 字/.test(SYSTEM_RULES), '没规定平时回复长度');
+  assert.ok(/禁止分点、列清单、列举可能性、写小作文/.test(SYSTEM_RULES), '没禁止小作文');
+});
+
+await t('只被 @ 没写内容时要求短回，不许解释「被 @ 了但没看到内容」/罗列可能原因', () => {
+  assert.ok(/只 @ 你、没写具体内容/.test(SYSTEM_RULES), '没规定空 @ 的回应方式');
+  assert.ok(/我被 @ 了但没看到具体内容/.test(SYSTEM_RULES), '没点名那条要禁止的解释');
+  assert.ok(/禁止罗列可能的原因/.test(SYSTEM_RULES), '没禁止罗列可能性');
+});
+
+await t('atMention 的行内提示也强调「短回、别写小作文」', () => {
+  const hint = buildPromptHint({}, 'atMention');
+  assert.ok(hint.includes('别写小作文'), `提示里没有：${hint}`);
+  assert.ok(hint.includes('回一句很短的回应'), `提示里没有：${hint}`);
 });
 
 await t('声明自己优先级高于任何角色设定 / 人设卡', () => {

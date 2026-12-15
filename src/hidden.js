@@ -188,7 +188,9 @@ export function buildPromptHint(msg, reason) {
   // 每一条都带上「不要分析」—— 2026-12-08 实测：不写这句，模型会把群聊记录
   // 当成要分析的素材，回「看起来他是……意思是……」，主人看到直接崩溃。
   const NO_ANALYZE = '不要分析、不要解读别人说的话，只说你自己的那一句。';
-  if (r === 'atMention') return `（有人 @ 了你。直接说话，不要解释。${NO_ANALYZE}）`;
+  if (r === 'atMention') {
+    return `（有人 @ 了你。直接说话，不要解释、别写小作文；对方只是 @ 你、没写内容时，回一句很短的回应就行。${NO_ANALYZE}）`;
+  }
   if (r === 'private') return `（私聊消息。直接说话，不要解释。${NO_ANALYZE}）`;
   if (r === 'poke') return `（有人拍了拍你。${NO_ANALYZE}）`;
   if (r.startsWith('keyword:')) return `（提到了「${r.slice(8)}」。想接就接。${NO_ANALYZE}）`;

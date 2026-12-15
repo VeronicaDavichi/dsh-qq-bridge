@@ -53,18 +53,23 @@ t('两句 → 2 条', () => {
   assert.deepStrictEqual(splitReply('今天好热。空调坏了吧？', o()), ['今天好热。', '空调坏了吧？']);
 });
 
-t('三句且 burstMax=2 → 只留 2 条，超出的截断并标省略号', () => {
+t('三句且 burstMax=2 → 超出的句子并入最后一条，不丢内容、不加省略号', () => {
   const r = splitReply('甲。乙。丙。', o());
   assert.strictEqual(r.length, 2, `实际 ${r.length} 条`);
-  // 2026-11-24 改的语义：多出来的**截断**而不是拼成一条巨长的
-  // （拼成一条后 QQ 里就是一堵墙，实测被 480 字 markdown 小作文打脸过）
-  assert.ok(r[1].endsWith('…'), `最后一条应标省略号，实际 ${JSON.stringify(r[1])}`);
-  assert.ok(!r.join('').includes('丙'), '丙 应被截断丢弃');
+  // 2026-12-15 改的语义：多出来的句子并入最后一条（不超过单条上限时一条不丢），
+  // 不再截断丢弃、也不再往末尾硬加「…」。
+  assert.deepStrictEqual(r, ['甲。', '乙。丙。']);
+  assert.ok(!r[1].endsWith('…'), '不该再追加截断省略号');
 });
 
-t('burstMax=1 → 强制单条', () => {
+t('burstMax=1 → 强制单条，但内容合并完整', () => {
   const r = splitReply('甲。乙。丙。', o({ burstMax: 1 }));
-  assert.strictEqual(r.length, 1, `实际 ${JSON.stringify(r)}`);
+  assert.deepStrictEqual(r, ['甲。乙。丙。']);
+});
+
+t('按行切出来的短句合并时用换行隔开（不粘成一个词）', () => {
+  const r = splitReply('第一行\n第二行\n第三行', o({ burstMax: 2 }));
+  assert.deepStrictEqual(r, ['第一行', '第二行\n第三行']);
 });
 
 t('burstMax=3 → 三条', () => {
