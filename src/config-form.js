@@ -52,6 +52,8 @@ const ESSENTIAL_ACCOUNT_COLUMNS = new Set([
   'groups',
   'privateAllow',
   'personaCards',
+  'memoryToolKind',
+  'memoryToolName',
 ]);
 
 /**
@@ -143,6 +145,17 @@ export function fieldOf(node, path, required = false) {
   }
 
   if (type === 'string') {
+    // 长期记忆工具类型：只认 0 / 1 个，画成下拉（不配置 / MCP / DSH skill）
+    if (path === 'accounts.memoryToolKind') {
+      out.type = 'enum';
+      out.choices = [
+        { value: '', label: '（不配置）' },
+        { value: 'mcp', label: 'MCP server' },
+        { value: 'skill', label: 'DSH skill' },
+      ];
+      out.default = meta.default ?? '';
+      return out;
+    }
     // provider / model 这类：改成下拉，不许手打（2026-11-24 主人要求）
     const selectKey = SELECT_PATHS.get(path);
     if (selectKey) {
@@ -172,6 +185,7 @@ export function fieldOf(node, path, required = false) {
           type: f.type,
           isRatio: f.isRatio,
           default: f.default,
+          choices: f.choices,
           // 前端据此决定「直接显示」还是「收进更多设置」
           essential: ESSENTIAL_ACCOUNT_COLUMNS.has(key) || !ESSENTIAL_ACCOUNT_COLUMNS.size ? true : false,
         };

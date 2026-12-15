@@ -10,6 +10,8 @@
 //
 // 参考 001 design.md「机制 6」与 003。
 
+import { memoryToolPresetPlugins } from './memory-tool.js';
+
 /**
  * agent preset 的插件行（对应 ProfileConfig 里 `plugins:` 的条目）。
  *
@@ -56,6 +58,12 @@ export function buildPresetDefinition(account, config) {
     if (row.config !== undefined) normalized.config = row.config;
     if (row.disabled !== undefined) normalized.disabled = row.disabled;
     plugins.push(normalized);
+  }
+
+  // 长期记忆工具选了 DSH skill ⇒ preset 必须带上 skill 发现与 skill 工具，
+  // 否则 agent 根本调不到 skill（新会话/重置会话后生效）。
+  for (const row of memoryToolPresetPlugins(account)) {
+    if (!plugins.some((p) => p.name === row.name)) plugins.push(row);
   }
 
   // 没有任何额外插件行 ⇒ 不需要 preset（人设由 persona.js 负责）

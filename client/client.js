@@ -920,6 +920,24 @@ window.__ModuleLoader__.load({
             onChange: (next) => setCell(rowIndex, col.key, next),
           });
         }
+        if (col.type === 'enum' || col.type === 'select') {
+          const opts = col.choices ?? col.options ?? [];
+          return h(
+            'select',
+            {
+              'data-testid': `${testid}-${col.key}`,
+              value: v === undefined || v === null ? '' : String(v),
+              onChange: (e) => setCell(rowIndex, col.key, e.target.value),
+              style: {
+                ...style,
+                minWidth: '140px',
+              },
+            },
+            opts.map((o) =>
+              h('option', { key: String(o.value), value: String(o.value) }, o.label),
+            ),
+          );
+        }
         return h('input', {
           type: 'text',
           value: v === undefined || v === null ? '' : String(v),

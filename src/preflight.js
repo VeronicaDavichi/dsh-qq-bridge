@@ -10,6 +10,8 @@
 //
 // 输出是给人看的：每条都带「发生了什么 + 为什么 + 怎么修」。
 
+import { parseMemoryTool } from './memory-tool.js';
+
 /**
  * @typedef {object} PreflightIssue
  * @property {'error'|'warn'|'info'} level
@@ -147,6 +149,17 @@ export function preflight(config) {
         `${at}.privateAllow`,
         `账号 ${qq} 的私聊允许范围是空的 —— **私聊全部拒绝**`,
         '填你自己的 QQ 号（可填多个）。群聊不受影响',
+      );
+    }
+
+    // 长期记忆工具（账号级、0~1 个）：静态只能查形状，是否真的加载要运行时才知道
+    const mem = parseMemoryTool(a);
+    if (!mem.ok) {
+      add(
+        'warn',
+        `${at}.memoryToolName`,
+        `账号 ${qq} 的长期记忆工具配置无效：${mem.reason}`,
+        '类型填 mcp 或 skill、名字只填一个（必须已加载），或者两项都留空',
       );
     }
   });

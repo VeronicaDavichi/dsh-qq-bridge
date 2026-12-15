@@ -192,6 +192,32 @@ const Account = z.object({
       ),
     ),
 
+  /**
+   * 长期记忆工具（2026-12-15）：账号级、只能配 0 或 1 个。
+   *
+   * 两个字段成对使用：类型（mcp / skill）+ 名字。旧 tools.enabled / tools.allow
+   * 保留作扩展；session 级 mcpAllow / mcpDeny 也只作用在旧扩展集合上。
+   */
+  memoryToolKind: z.string()
+    .default('')
+    .description(
+      say(
+        '长期记忆工具类型（mcp 或 skill，只能配一个；和下面的名字成对填写）',
+        '留空 —— 保持零工具；要配就选一个已加载的 MCP 或 DSH skill。',
+        'mcp = 放行该 MCP 的全部工具；skill = 放行 skill 工具（已有会话的 preset 已固定，可能需要重置/新建会话）。填错/未加载会被忽略并记日志；旧的 tools.* 字段仍作为扩展叠加。',
+      ),
+    ),
+
+  memoryToolName: z.string()
+    .default('')
+    .description(
+      say(
+        '长期记忆工具名字（只填一个：MCP server 名或 DSH skill 名）',
+        '和上面的类型成对填写；mcp 如 amarantine，skill 如某个已加载 skill 名。',
+        '留空或只填一半 = 不生效；填多个（逗号/空格分隔）会被忽略；不会自动加载，必须已加载。',
+      ),
+    ),
+
   plugins: z.array(z.any())
     .default([])
     .description(

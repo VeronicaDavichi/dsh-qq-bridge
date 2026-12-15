@@ -27,6 +27,11 @@ import { maybeCompact } from './src/compact.js';
 import { BridgeServer } from './src/server.js';
 import { makeTokenResolvers } from './src/secrets.js';
 import { buildOutgoing } from './src/output.js';
+import {
+  parseMemoryTool,
+  memoryToolAllow,
+  isSkillAvailable,
+} from './src/memory-tool.js';
 import { registerAccountPresets, accountPresetId } from './src/preset.js';
 import { installPersona, DEFAULT_PERSONA } from './src/persona.js';
 import {
@@ -845,10 +850,49 @@ export function apply(ctx, rawConfig) {
         log(`[agent] ${id} 读工具清单失败（按不过滤处理）：${String(e?.message ?? e).slice(0, 80)}`);
       }
 
+      // 长期记忆工具（账号级、0~1 个）：独立于旧 tools.* 扩展放行。
+      // 只认**已加载**的：mcp 展开成该 server 的真实工具名，skill 放行 `skill` 工具；
+      // 未加载/配置无效一律忽略并记日志，不影响其余收紧。
+      const memSpec = parseMemoryTool(bot?.account);
+      if (bot && !memSpec.ok) {
+        log(`[agent] ⚠️ ${id} 长期记忆工具配置无效：${memSpec.reason}（已忽略）`);
+      }
+      let memAllow = [];
+      if (memSpec.configured) {
+        if (memSpec.kind === 'mcp') {
+          memAllow = memoryToolAllow(memSpec, registeredTools);
+          if (!memAllow.length) {
+            log(`[agent] ${id} ⚠️ 长期记忆工具 mcp:${memSpec.name} 未加载，已忽略`);
+          }
+        } else if (memSpec.kind === 'skill') {
+          const skillsSvc = agent.ctx.get?.('skills') ?? ctx.get('skills') ?? null;
+          let skills = [];
+          try {
+            skills =
+              typeof skillsSvc?.list === 'function'
+                ? (await skillsSvc.list({ scope: agent })) ?? []
+                : [];
+          } catch (e) {
+            log(`[agent] ${id} 读 skill 清单失败：${String(e?.message ?? e).slice(0, 80)}`);
+          }
+          if (!isSkillAvailable(skills, memSpec.name)) {
+            log(`[agent] ${id} ⚠️ 长期记忆工具 skill:${memSpec.name} 未加载（或不可被模型调用），已忽略`);
+          } else if (!registeredTools.includes('skill')) {
+            log(
+              `[agent] ${id} ⚠️ 长期记忆工具 skill:${memSpec.name} 需要 skill 工具，` +
+                `但当前会话没加载它（已有会话的 preset 已固定，重置/新建会话后才会生效）`,
+            );
+          } else {
+            memAllow = ['skill'];
+          }
+        }
+      }
+
       const filtered = resolveToolAllow(effTools.values, baseAllow, registeredTools);
+      const finalAllow = [...new Set([...filtered.allow, ...memAllow])];
       let dispose;
       try {
-        dispose = agent.ctx.tools.restrict({ allow: filtered.allow });
+        dispose = agent.ctx.tools.restrict({ allow: finalAllow });
       } catch (e) {
         // 白名单里混进了未知/未加载的工具名 —— 绝不能因此放开全部工具。
         // 退回「零工具」收紧，并把错误说清楚。
@@ -862,14 +906,17 @@ export function apply(ctx, rawConfig) {
         const registered = new Set(
           toolNamesOf(agent.ctx.get?.('tools') ?? agent.ctx.tools ?? null, agent),
         );
-        mcpVisibleBySession.set(String(id), mcpServersOf([...registered].filter((x) => filtered.allow.includes(x))));
+        mcpVisibleBySession.set(String(id), mcpServersOf([...registered].filter((x) => finalAllow.includes(x))));
         // 004：记一份工具名，供没有活 agent 时诊断接口兜底
         lastKnownToolNames = [...registered];
       } catch (e) {
         log(`[mcp-skill] 记可见 MCP 失败（UI 会退回按配置推算）：${String(e?.message ?? e).slice(0, 80)}`);
       }
       log(
-        `[agent] ${id} 工具已收紧：${filtered.allow.length ? filtered.allow.join(',') : '零工具'}` +
+        `[agent] ${id} 工具已收紧：${finalAllow.length ? finalAllow.join(',') : '零工具'}` +
+          (memSpec.configured && memAllow.length
+            ? `（含长期记忆工具 ${memSpec.kind}:${memSpec.name}）`
+            : '') +
           (filtered.deniedServers.length ? `（会话级屏蔽 ${filtered.deniedServers.join(',')}）` : ''),
       );
       // 配置里点名要、但实际没加载的工具/MCP —— 明确告知，别让用户以为配了就行

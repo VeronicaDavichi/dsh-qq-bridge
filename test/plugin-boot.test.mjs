@@ -374,6 +374,198 @@ await t('**allow 里已加载的 MCP → 展开成真实工具名再 restrict**'
   }
 });
 
+console.log('\n=== 长期记忆工具（账号级，0~1 个）===');
+
+await t('**mcp 模式：只放行该 MCP 的工具（独立于旧 tools.*）**', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-mem-mcp-'));
+  const oldProfileDir = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = tmp;
+  try {
+    const ctx = mockCtx();
+    const restrictCalls = [];
+    const tools = {
+      getAll: () => [
+        { name: 'mcp__amarantine__memory_recall' },
+        { name: 'mcp__amarantine__memory_remember' },
+        { name: 'mcp__qqfixture__fixture_echo' },
+      ],
+      restrict: (arg) => {
+        restrictCalls.push(arg);
+        return () => {};
+      },
+    };
+    const sys = { section: () => () => {}, suppressRuntimeContext: () => () => {} };
+    const agent = {
+      id: 'test-2751722562-g-914841492',
+      ctx: {
+        get: (k) => (k === 'systemPrompt' ? sys : k === 'tools' ? tools : undefined),
+        systemPrompt: sys,
+        tools,
+        on: () => () => {},
+      },
+    };
+    const cfg = baseConfig();
+    cfg.accounts[0].memoryToolKind = 'mcp';
+    cfg.accounts[0].memoryToolName = 'amarantine';
+    apply(ctx, cfg);
+    await new Promise((r) => setTimeout(r, 10));
+    const handlers = ctx.listeners.get('agent/created') ?? [];
+    await handlers[0]({ agent });
+    assert.strictEqual(restrictCalls.length, 1);
+    assert.deepStrictEqual(restrictCalls[0].allow, [
+      'mcp__amarantine__memory_recall',
+      'mcp__amarantine__memory_remember',
+    ]);
+  } finally {
+    if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = oldProfileDir;
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* Windows 上 SQLite 文件可能还开着 */
+    }
+  }
+});
+
+await t('**skill 模式：skill 已加载 → 放行 skill 工具**', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-mem-skill-'));
+  const oldProfileDir = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = tmp;
+  try {
+    const ctx = mockCtx();
+    ctx.set('skills', {
+      list: async () => [{ name: 'path-verbatim', invocation: { modelInvocable: true } }],
+    });
+    const restrictCalls = [];
+    const tools = {
+      getAll: () => [{ name: 'skill' }, { name: 'mcp__qqfixture__fixture_echo' }],
+      restrict: (arg) => {
+        restrictCalls.push(arg);
+        return () => {};
+      },
+    };
+    const sys = { section: () => () => {}, suppressRuntimeContext: () => () => {} };
+    const agent = {
+      id: 'test-2751722562-g-914841492',
+      ctx: {
+        get: (k) => (k === 'systemPrompt' ? sys : k === 'tools' ? tools : undefined),
+        systemPrompt: sys,
+        tools,
+        on: () => () => {},
+      },
+    };
+    const cfg = baseConfig();
+    cfg.accounts[0].memoryToolKind = 'skill';
+    cfg.accounts[0].memoryToolName = 'path-verbatim';
+    apply(ctx, cfg);
+    await new Promise((r) => setTimeout(r, 10));
+    const handlers = ctx.listeners.get('agent/created') ?? [];
+    await handlers[0]({ agent });
+    assert.deepStrictEqual(restrictCalls[0].allow, ['skill']);
+  } finally {
+    if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = oldProfileDir;
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* Windows 上 SQLite 文件可能还开着 */
+    }
+  }
+});
+
+await t('**skill 模式：skill 未加载 → 忽略并收紧为零工具**', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-mem-skill-miss-'));
+  const oldProfileDir = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = tmp;
+  try {
+    const ctx = mockCtx();
+    ctx.set('skills', { list: async () => [] });
+    const restrictCalls = [];
+    const tools = {
+      getAll: () => [{ name: 'skill' }, { name: 'mcp__qqfixture__fixture_echo' }],
+      restrict: (arg) => {
+        restrictCalls.push(arg);
+        return () => {};
+      },
+    };
+    const sys = { section: () => () => {}, suppressRuntimeContext: () => () => {} };
+    const agent = {
+      id: 'test-2751722562-g-914841492',
+      ctx: {
+        get: (k) => (k === 'systemPrompt' ? sys : k === 'tools' ? tools : undefined),
+        systemPrompt: sys,
+        tools,
+        on: () => () => {},
+      },
+    };
+    const cfg = baseConfig();
+    cfg.accounts[0].memoryToolKind = 'skill';
+    cfg.accounts[0].memoryToolName = 'path-verbatim';
+    apply(ctx, cfg);
+    await new Promise((r) => setTimeout(r, 10));
+    const handlers = ctx.listeners.get('agent/created') ?? [];
+    await handlers[0]({ agent });
+    assert.deepStrictEqual(restrictCalls[0].allow, []);
+  } finally {
+    if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = oldProfileDir;
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* Windows 上 SQLite 文件可能还开着 */
+    }
+  }
+});
+
+await t('**旧 tools.allow 作为扩展叠加在长期记忆工具上**', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-mem-add-'));
+  const oldProfileDir = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = tmp;
+  try {
+    const ctx = mockCtx();
+    const restrictCalls = [];
+    const tools = {
+      getAll: () => [
+        { name: 'mcp__amarantine__memory_recall' },
+        { name: 'mcp__qqfixture__fixture_echo' },
+      ],
+      restrict: (arg) => {
+        restrictCalls.push(arg);
+        return () => {};
+      },
+    };
+    const sys = { section: () => () => {}, suppressRuntimeContext: () => () => {} };
+    const agent = {
+      id: 'test-2751722562-g-914841492',
+      ctx: {
+        get: (k) => (k === 'systemPrompt' ? sys : k === 'tools' ? tools : undefined),
+        systemPrompt: sys,
+        tools,
+        on: () => () => {},
+      },
+    };
+    const cfg = baseConfig({ tools: { enabled: true, allow: ['qqfixture'] } });
+    cfg.accounts[0].memoryToolKind = 'mcp';
+    cfg.accounts[0].memoryToolName = 'amarantine';
+    apply(ctx, cfg);
+    await new Promise((r) => setTimeout(r, 10));
+    const handlers = ctx.listeners.get('agent/created') ?? [];
+    await handlers[0]({ agent });
+    assert.deepStrictEqual(
+      [...restrictCalls[0].allow].sort(),
+      ['mcp__amarantine__memory_recall', 'mcp__qqfixture__fixture_echo'],
+    );
+  } finally {
+    if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = oldProfileDir;
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* Windows 上 SQLite 文件可能还开着 */
+    }
+  }
+});
+
 console.log('\n=== 连接层配置正确传入 ===');
 
 await t('transport 用的是 credentials 解析器（不是明文）', async () => {
