@@ -82,6 +82,12 @@ await t('**没有工具时只能直说做不到，禁止输出 DSML 等工具调
   assert.ok(/DSML/.test(SYSTEM_RULES), '没点名 DSML');
 });
 
+await t('**允许模型联网搜索（本轮工具列表提供 web_search / web_fetch 时）**', () => {
+  assert.ok(/如果本轮工具列表提供了 web_search \/ web_fetch/.test(SYSTEM_RULES), '没允许联网搜索');
+  assert.ok(/允许你联网搜索或读取网页/.test(SYSTEM_RULES), '没写允许联网搜索/读网页');
+  assert.ok(/会慢一点/.test(SYSTEM_RULES), '没说明会慢一点');
+});
+
 await t('行内提示也带「没有工具就直说 + 禁止 DSML 模板」', () => {
   for (const reason of ['atMention', 'private', 'poke', 'keyword:x', 'probability']) {
     const hint = buildPromptHint({}, reason);

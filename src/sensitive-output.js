@@ -107,3 +107,93 @@ export function guardOutgoingText(opts = {}) {
   if (hit.sensitive) return { blocked: true, reason: hit.reason };
   return { blocked: false, reason: '' };
 }
+
+/** 流拦截时的安全替换文案（文本块） */
+export const STREAM_TEXT_BLOCKED = '（这条回复包含工具调用模板或敏感信息，已被安全拦截。）';
+/** 流拦截时的安全替换文案（推理块） */
+export const STREAM_REASONING_BLOCKED = '（推理内容含敏感信息，已过滤）';
+
+/**
+ * 模型流清洗器（2026-12-15 主人要求：连 DSH 界面都不出现工具调用模板）。
+ *
+ * 做法：QQ 会话的 text / reasoning block 的 delta 先按 block 缓冲；
+ * 到 block-end 时（或 finish 兜底 flush）用 detectSensitiveOutput 整块检测：
+ *   - 命中 LLM 模板 / API key / 已知密钥 → 整块文本替换成安全提示（block-end 的 block 也改）；
+ *   - 未命中 → 原样一次性发出缓冲文本 + block-end。
+ *
+ * 代价：文本块不再是逐 token 流式显示，而是在该 block 结束时一次出现（保安全优先）。
+ * 其他 chunk（tool-call、usage、finish、未知类型）原样透传。
+ *
+ * @param {AsyncIterable} stream
+ * @param {{secrets?: string[]}} [opts]
+ * @returns {AsyncGenerator}
+ */
+export async function* sanitizeSensitiveStream(stream, opts = {}) {
+  const secrets = Array.isArray(opts.secrets) ? opts.secrets : [];
+  /** @type {Map<number, {kind: 'text'|'reasoning', text: string}>} */
+  const entries = new Map();
+  const deltaTypeOf = (kind) => (kind === 'text' ? 'text-delta' : 'reasoning-delta');
+  const safeTextOf = (kind) => (kind === 'text' ? STREAM_TEXT_BLOCKED : STREAM_REASONING_BLOCKED);
+  const sanitize = (kind, text) => {
+    const s = String(text ?? '');
+    const hit = detectSensitiveOutput(s, { secrets });
+    return hit.sensitive ? safeTextOf(kind) : s;
+  };
+
+  for await (const chunk of stream) {
+    if (!chunk || typeof chunk !== 'object') {
+      yield chunk;
+      continue;
+    }
+    if (chunk.type === 'block-start') {
+      if (chunk.blockType === 'text' || chunk.blockType === 'reasoning') {
+        entries.set(chunk.index, { kind: chunk.blockType, text: '' });
+      }
+      yield chunk;
+      continue;
+    }
+    if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') {
+      const kind = chunk.type === 'text-delta' ? 'text' : 'reasoning';
+      const cur = entries.get(chunk.index) ?? { kind, text: '' };
+      cur.text += String(chunk.text ?? '');
+      entries.set(chunk.index, cur);
+      // 缓冲到 block-end 再统一检测/发出
+      continue;
+    }
+    if (chunk.type === 'block-end') {
+      const block = chunk.block;
+      const kind =
+        block?.type === 'text' ? 'text' : block?.type === 'reasoning' ? 'reasoning' : null;
+      if (!kind) {
+        entries.delete(chunk.index);
+        yield chunk;
+        continue;
+      }
+      const cur = entries.get(chunk.index);
+      const original = typeof block.text === 'string' ? block.text : cur?.text ?? '';
+      const final = sanitize(kind, original);
+      yield { type: deltaTypeOf(kind), index: chunk.index, text: final };
+      if (final !== original) {
+        yield { ...chunk, block: { ...block, text: final } };
+      } else {
+        yield chunk;
+      }
+      entries.delete(chunk.index);
+      continue;
+    }
+    if (chunk.type === 'finish') {
+      // 个别 adapter 不发 block-end：在 finish 前把残留缓冲安全吐出
+      for (const [index, cur] of [...entries]) {
+        yield { type: deltaTypeOf(cur.kind), index, text: sanitize(cur.kind, cur.text) };
+      }
+      entries.clear();
+      yield chunk;
+      continue;
+    }
+    yield chunk;
+  }
+  // 流结束仍没闭合的块：兜底 flush
+  for (const [index, cur] of [...entries]) {
+    yield { type: deltaTypeOf(cur.kind), index, text: sanitize(cur.kind, cur.text) };
+  }
+}

@@ -687,7 +687,7 @@ await t('**配置拼出的紧急联系人私聊会话不调用 tools.restrict**'
   }
 });
 
-await t('**同一账号的群聊/其他私聊仍然走收紧（零工具）**', async () => {
+await t('**同一账号的群聊只保留只读联网工具，其他工具收紧**', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-emg2-'));
   const oldProfileDir = process.env.DSH_PROFILE_DIR;
   process.env.DSH_PROFILE_DIR = tmp;
@@ -715,7 +715,54 @@ await t('**同一账号的群聊/其他私聊仍然走收紧（零工具）**', 
     await new Promise((r) => setTimeout(r, 10));
     const handlers = ctx.listeners.get('agent/created') ?? [];
     await handlers[0]({ agent });
-    assert.deepStrictEqual(restrictCalls[0].allow, [], '群聊仍是零工具');
+    assert.deepStrictEqual(restrictCalls[0].allow, ['web_fetch'], '群聊只放行已加载的只读联网工具');
+  } finally {
+    if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = oldProfileDir;
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* Windows 上 SQLite 文件可能还开着 */
+    }
+  }
+});
+
+console.log('\n=== 只读联网：所有 QQ 会话默认放行 web_search / web_fetch ===');
+
+await t('**群聊（配置 tools.enabled=false）也能拿到 web_search / web_fetch**', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-web-'));
+  const oldProfileDir = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = tmp;
+  try {
+    const ctx = mockCtx();
+    const restrictCalls = [];
+    const tools = {
+      getAll: () => [
+        { name: 'web_search' },
+        { name: 'web_fetch' },
+        { name: 'pwsh' },
+        { name: 'skill' },
+      ],
+      restrict: (arg) => {
+        restrictCalls.push(arg);
+        return () => {};
+      },
+    };
+    const sys = { section: () => () => {}, suppressRuntimeContext: () => () => {} };
+    const agent = {
+      id: 'test-2751722562-g-914841492',
+      ctx: {
+        get: (k) => (k === 'systemPrompt' ? sys : k === 'tools' ? tools : undefined),
+        systemPrompt: sys,
+        tools,
+        on: () => () => {},
+      },
+    };
+    apply(ctx, baseConfig());
+    await new Promise((r) => setTimeout(r, 10));
+    const handlers = ctx.listeners.get('agent/created') ?? [];
+    await handlers[0]({ agent });
+    assert.deepStrictEqual(restrictCalls[0].allow, ['web_search', 'web_fetch']);
   } finally {
     if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
     else process.env.DSH_PROFILE_DIR = oldProfileDir;

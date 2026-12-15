@@ -33,7 +33,11 @@ import { maybeCompact } from './src/compact.js';
 import { BridgeServer } from './src/server.js';
 import { makeTokenResolvers } from './src/secrets.js';
 import { buildOutgoing } from './src/output.js';
-import { collectKnownSecrets, guardOutgoingText } from './src/sensitive-output.js';
+import {
+  collectKnownSecrets,
+  guardOutgoingText,
+  sanitizeSensitiveStream,
+} from './src/sensitive-output.js';
 import {
   parseMemoryTool,
   memoryToolAllow,
@@ -283,6 +287,9 @@ export function apply(ctx, rawConfig) {
     }
   };
   const knownSecrets = collectKnownSecrets(process.env);
+  // 2026-12-15 主人要求：所有 QQ 会话都允许只读联网（web_search / web_fetch），
+  // 其他工具（pwsh / 文件 / 长期记忆等）仍按原规则收紧。
+  const READONLY_WEB_TOOLS = ['web_search', 'web_fetch'];
   for (const b of bots) {
     for (const field of ['httpToken', 'wsToken']) {
       const v = String(b.account?.[field] ?? '').trim();
@@ -861,13 +868,54 @@ export function apply(ctx, rawConfig) {
       const baseAllow = config.tools?.enabled ? config.tools.allow ?? [] : [];
       if (baseAllow.length > 0 || mem.configured) return '';
       return (
-        '（本轮工具列表为空：你没有任何工具可用。历史里以前调用过 pwsh 或任何工具，' +
-        '不代表本轮还有；被要求执行命令、curl、读写文件或加载 skill 时直接说做不到，' +
+        '（本轮除工具列表里可能提供的只读联网工具 web_search / web_fetch 外，' +
+        '没有任何其他工具可用。历史里以前调用过 pwsh 或任何其他工具，不代表本轮还有；' +
+        '被要求执行命令、curl、读写文件或加载 skill 时直接说做不到，' +
         '绝对禁止输出 DSML、tool_call、invoke 等工具调用模板。）'
       );
     } catch {
       return '';
     }
+  };
+
+  // 每个受限会话的当前工具限制（用于 web 工具就绪后重算 allow）。
+  // 值：{ agent, baseAllow: string[], web: string[], dispose: () => void }
+  const sessionRestrictions = new Map();
+
+  /**
+   * 工具重算（2026-12-15）：web_search / web_fetch 是按「路由就绪」异步加进 agent 的
+   * （dsh-tool-web 的 addWhenRouteReady）。启动时它们可能还没对 agent 可见，
+   * 首次 restrict 的 allow 里就没有它们；等 web 提供方/凭据就绪后这里重新 restrict，
+   * 把已可见的只读联网工具补进 allow（baseAllow 仍是原配置 + 长期记忆工具）。
+   */
+  const refreshSessionTools = (sessionId) => {
+    const sid = String(sessionId ?? '');
+    const info = sessionRestrictions.get(sid);
+    if (!info) return false;
+    try {
+      const tsvc = info.agent.ctx.get?.('tools') ?? info.agent.ctx.tools ?? null;
+      const registered = toolNamesOf(tsvc, info.agent);
+      const web = READONLY_WEB_TOOLS.filter((n) => registered.includes(n));
+      const same = web.length === info.web.length && web.every((n, i) => n === info.web[i]);
+      if (same) return false;
+      try {
+        info.dispose?.();
+      } catch {
+        /* 旧限制已释放 */
+      }
+      const nextAllow = [...new Set([...info.baseAllow, ...web])];
+      const dispose = info.agent.ctx.tools.restrict({ allow: nextAllow });
+      info.web = web;
+      info.dispose = dispose;
+      log(`[agent] ${sid} 工具重算：${nextAllow.length ? nextAllow.join(',') : '零工具'}`);
+      return true;
+    } catch (e) {
+      log(`[agent] ${sid} 工具重算失败（忽略）：${String(e?.message ?? e).slice(0, 120)}`);
+      return false;
+    }
+  };
+  const refreshAllSessionTools = () => {
+    for (const sid of [...sessionRestrictions.keys()]) refreshSessionTools(sid);
   };
 
   // ── 零工具：每个 QQ agent 创建时立刻收紧可见工具 ─────────────
@@ -1005,7 +1053,8 @@ export function apply(ctx, rawConfig) {
           /* 只是诊断缓存，失败无妨 */
         }
         log(
-          `[agent] ${id} 紧急联系人会话：完全工具（跳过收紧，全量 ${lastKnownToolNames.length} 个已加载工具）`,
+          `[agent] ${id} 紧急联系人会话：完全工具（跳过收紧，全量 ${lastKnownToolNames.length} 个已加载工具：` +
+            `${lastKnownToolNames.join(', ')}）`,
         );
       } else {
         if (isEmergencySession) {
@@ -1109,8 +1158,28 @@ export function apply(ctx, rawConfig) {
       }
 
       const filtered = resolveToolAllow(effTools.values, baseAllow, registeredTools);
-      const finalAllow = [...new Set([...filtered.allow, ...memAllow])];
+      const baseFinalAllow = [...new Set([...filtered.allow, ...memAllow])];
+      // 只读联网工具对所有 QQ 会话默认放行。
+      // ⚠️ web_search / web_fetch 的「本 agent 可见」是异步判定的（dsh-tool-web 按路由就绪），
+      //    agent/created 这一刻 registeredTools 里可能还没有它们；但根注册表已经加载，
+      //    所以这里用「agent 可见 ∪ 根注册表已加载」来判断并在 allow 里先放行，
+      //    等路由就绪后工具就会自然出现（不再需要事后重算也兜着 refreshSessionTools）。
+      let rootToolNames = new Set();
+      try {
+        const all = ctx.tools?.getAll?.() ?? [];
+        rootToolNames = new Set(
+          all.map((x) => (typeof x === 'string' ? x : x?.name)).filter(Boolean),
+        );
+      } catch {
+        rootToolNames = new Set();
+      }
+      const baselineWebAllow = READONLY_WEB_TOOLS.filter(
+        (n) => registeredTools.includes(n) || rootToolNames.has(n),
+      );
+      const finalAllow = [...new Set([...baseFinalAllow, ...baselineWebAllow])];
       let dispose;
+      let infoBase = baseFinalAllow;
+      let infoWeb = baselineWebAllow;
       try {
         dispose = agent.ctx.tools.restrict({ allow: finalAllow });
       } catch (e) {
@@ -1118,8 +1187,31 @@ export function apply(ctx, rawConfig) {
         // 退回「零工具」收紧，并把错误说清楚。
         log(`[agent] ${id} ⚠️ 工具白名单含未加载项，收紧失败：${e?.message ?? e}；退回零工具`);
         dispose = agent.ctx.tools.restrict({ allow: [] });
+        infoBase = [];
+        infoWeb = [];
       }
-      ctx.effect(() => dispose);
+      sessionRestrictions.set(String(id), {
+        agent,
+        baseAllow: infoBase,
+        web: infoWeb,
+        dispose,
+      });
+      ctx.effect(() => () => {
+        const cur = sessionRestrictions.get(String(id));
+        if (cur?.dispose) {
+          try {
+            cur.dispose();
+          } catch {
+            /* 已释放 */
+          }
+        }
+        sessionRestrictions.delete(String(id));
+      });
+      // web 工具就绪是异步的：创建时没看到就晚点再重算几次（QQ 回合开始时也会再算）
+      for (const delay of [600, 2000, 5000]) {
+        const t = setTimeout(() => refreshSessionTools(String(id)), delay);
+        if (typeof t.unref === 'function') t.unref();
+      }
       // 003：把「这个会话真实可见的 MCP」记下来，供 UI 与预览用。
       // （插件自己的 ctx 看不到 tools，只有 agent.ctx 能 —— 见 mcpVisibleFor 的注释）
       try {
@@ -1193,6 +1285,23 @@ export function apply(ctx, rawConfig) {
       log(`[agent] ${id} 注册 turn 完成清理失败：${e?.message ?? e}`);
     }
   });
+
+  // web 提供方/凭据变更后，tool-web 会异步重估每个 agent 可见的 web 工具；
+  // 隔一小会儿再重算一次我们的 restrict allow（把只读联网工具补进来）。
+  for (const evName of [
+    'web/providers-changed',
+    'credentials/reference-updated',
+    'credentials/record-updated',
+  ]) {
+    try {
+      ctx.on(evName, () => {
+        const t = setTimeout(refreshAllSessionTools, 120);
+        if (typeof t.unref === 'function') t.unref();
+      });
+    } catch {
+      /* 事件不存在也无妨 */
+    }
+  }
 
   // ── 收消息（每个账号独立绑定）─────────────────────────────
   for (const bot of bots) {
@@ -1540,6 +1649,8 @@ log(
       //   —— 因为坏目录一直在。这里在创建前把这些空目录清掉。
       await healEmptySessionDir(bot, key);
       const agent = await getOrCreateAgent(bot, key);
+      // web 工具可能在上次 restrict 之后才就绪：跑 turn 前补一次重算
+      refreshSessionTools(agent.id);
       session = ctx.sessions.get(agent.id);
       if (!session) throw new Error('拿不到会话');
 
@@ -2506,7 +2617,7 @@ log(
       const reply =
         mode === 'full'
           ? '已切到【完全工具】：全量工具 + 完全权限（danger-full-access）。'
-          : '已切到【零工具】：该会话工具状态跟随账号配置。';
+          : '已切到【零工具】：该会话工具状态跟随账号配置（只读联网搜索/读网页仍可用）。';
       await sender('private', targetId, reply, undefined, '工具模式命令');
       log(`[${key}] 工具模式命令 ${cmd} → ${mode}（已重载 agent，保留会话）`);
     } catch (e) {
@@ -2530,6 +2641,46 @@ log(
   /** 注册完成信号（永不 reject） */
   let presetReady = null;
 
+  /**
+   * 等根作用域的工具插件都挂载完（2026-12-15）。
+   *
+   * 真机启动顺序：本插件先 materializeSessions 建 agent，之后 profile 里排在后面的
+   * tool-pwsh / tool-web / tool-fs 等才加载 ⇒ 开局 agent 只看到 17 个工具（没有 pwsh/web），
+   * 要等一次 agent 重载才变成 26 个。这里轮询根注册表，等工具清单连续两次不再变化
+   *（且非空）再建会话；超时 6s 兜底。
+   */
+  const waitForRootToolsStable = async (maxMs = 6000) => {
+    const t0 = Date.now();
+    let prev = null;
+    let stable = 0;
+    let names = [];
+    while (Date.now() - t0 < maxMs) {
+      try {
+        const all = ctx.tools?.getAll?.() ?? [];
+        names = [
+          ...new Set(
+            all.map((x) => (typeof x === 'string' ? x : x?.name)).filter(Boolean),
+          ),
+        ].sort();
+      } catch {
+        names = [];
+      }
+      const sig = names.join(',');
+      if (sig && sig === prev) {
+        stable += 1;
+        if (stable >= 2) break;
+      } else {
+        stable = 0;
+      }
+      prev = sig;
+      await new Promise((r) => {
+        const t = setTimeout(r, 200);
+        if (typeof t.unref === 'function') t.unref();
+      });
+    }
+    return names;
+  };
+
   // ═══ 启动时把「已配置但还没会话」的群/私聊建成会话（2026-12-09）═════════
   //
   // 主人：「一旦群/账号被加入了，就应该立即生成一个会话，
@@ -2549,7 +2700,17 @@ log(
         }
         if (cancelled) return;
         try {
+          const rootTools = await waitForRootToolsStable();
+          if (cancelled) return;
+          log(
+            `[materialize] 根工具就绪：${rootTools.length} 个（${rootTools.join(', ')}）`,
+          );
           await materializeSessions('启动');
+          // web 工具按路由就绪异步出现：晚一点再重算几次受限会话的 allow
+          for (const delay of [800, 2500, 6000, 12000]) {
+            const t = setTimeout(refreshAllSessionTools, delay);
+            if (typeof t.unref === 'function') t.unref();
+          }
         } catch (e) {
           log(`[materialize] 启动建会话异常（不影响桥接）：${String(e?.message ?? e).slice(0, 120)}`);
         }
@@ -2961,15 +3122,28 @@ log(
     } catch {
       level = 'off';
     }
-    // ⚠️ off 档**直接返回原始流**，连包装都不做（零开销承诺）
-    if (level === 'off') return next();
+    // 2026-12-15 主人要求：连 DSH 界面都不出现工具调用模板/敏感信息。
+    // QQ 会话的模型流在这里先过敏感清洗（text/reasoning 块缓冲到 block-end 再检测改写）；
+    // 非 QQ 会话原样透传（off 档仍不做调试 tap 包装）。
+    const raw = next();
+    let sid = '';
+    try {
+      sid = String(options?.sessionId ?? '').trim();
+    } catch {
+      sid = '';
+    }
+    const stream =
+      sid && isQqSessionSync(sid)
+        ? sanitizeSensitiveStream(raw, { secrets: knownSecrets })
+        : raw;
+    if (level === 'off') return stream;
 
     const acc = createAccumulator();
     const startedAt = Date.now();
     const tick = tapCursor.get(options?.sessionId);
     const request = redactRequest(options, level);
 
-    return tapStream(next(), acc, (outcome) => {
+    return tapStream(stream, acc, (outcome) => {
       // ⚠️ 这里是流结束时的**同步**回调，写库必须 fire-and-forget，
       //    绝不能 await（会拖住流的收尾）。
       void (async () => {

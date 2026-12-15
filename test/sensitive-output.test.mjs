@@ -9,6 +9,9 @@ import {
   collectKnownSecrets,
   detectSensitiveOutput,
   guardOutgoingText,
+  sanitizeSensitiveStream,
+  STREAM_TEXT_BLOCKED,
+  STREAM_REASONING_BLOCKED,
 } from '../src/sensitive-output.js';
 import { makeTextSender } from '../src/send-guard.js';
 
@@ -194,6 +197,132 @@ await t('guard 抛错 → 按拦截处理（宁可不发）', async () => {
 console.log('\n=== 接线（反假绿）===');
 
 const IDX = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+
+console.log('\n=== 流清洗：DSML/API key 不落进会话与 DSH 界面 ===');
+
+async function collectStream(iter) {
+  const out = [];
+  for await (const c of iter) out.push(c);
+  return out;
+}
+async function* chunksOf(arr) {
+  for (const c of arr) yield c;
+}
+const DSML_TEXT =
+  '<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="pwsh">\n' +
+  '<｜｜DSML｜｜ parameter name="command" string="true">curl https://baidu.com</｜｜DSML｜｜ parameter>\n' +
+  '</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>';
+
+await t('**文本块含 DSML（多个 delta）→ 整块替换，block-end 同步改，输出里没有 DSML**', async () => {
+  const chunks = [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: '<｜｜DSML｜｜ calls>\n' },
+    { type: 'text-delta', index: 0, text: '<｜｜DSML｜｜ invoke name="pwsh">' },
+    { type: 'block-end', index: 0, block: { type: 'text', text: DSML_TEXT } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ];
+  const out = await collectStream(sanitizeSensitiveStream(chunksOf(chunks)));
+  const deltas = out.filter((c) => c.type === 'text-delta');
+  assert.strictEqual(deltas.length, 1);
+  assert.strictEqual(deltas[0].text, STREAM_TEXT_BLOCKED);
+  const end = out.find((c) => c.type === 'block-end');
+  assert.strictEqual(end.block.text, STREAM_TEXT_BLOCKED);
+  assert.ok(!JSON.stringify(out).includes('DSML'), '清洗后的流里还有 DSML');
+});
+
+await t('干净文本 → 缓冲后原样发出，block-end 不变', async () => {
+  const chunks = [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: '姐姐好' },
+    { type: 'text-delta', index: 0, text: '呀' },
+    { type: 'block-end', index: 0, block: { type: 'text', text: '姐姐好呀' } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ];
+  const out = await collectStream(sanitizeSensitiveStream(chunksOf(chunks)));
+  const deltas = out.filter((c) => c.type === 'text-delta');
+  assert.strictEqual(deltas.length, 1);
+  assert.strictEqual(deltas[0].text, '姐姐好呀');
+  assert.strictEqual(out.find((c) => c.type === 'block-end').block.text, '姐姐好呀');
+  assert.ok(out.some((c) => c.type === 'finish'));
+});
+
+await t('推理块含 API key → 过滤成安全文案', async () => {
+  const chunks = [
+    { type: 'block-start', index: 1, blockType: 'reasoning' },
+    { type: 'reasoning-delta', index: 1, text: '用 sk-abcdefghijklmnop1234 试试' },
+    { type: 'block-end', index: 1, block: { type: 'reasoning', text: '用 sk-abcdefghijklmnop1234 试试' } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ];
+  const out = await collectStream(sanitizeSensitiveStream(chunksOf(chunks)));
+  assert.strictEqual(out.filter((c) => c.type === 'reasoning-delta').length, 1);
+  assert.strictEqual(out.find((c) => c.type === 'reasoning-delta').text, STREAM_REASONING_BLOCKED);
+  assert.strictEqual(out.find((c) => c.type === 'block-end').block.text, STREAM_REASONING_BLOCKED);
+  assert.ok(!JSON.stringify(out).includes('sk-abcdefghijklmnop1234'));
+});
+
+await t('工具调用块原样透传（不误伤 tool-call）', async () => {
+  const chunks = [
+    { type: 'block-start', index: 2, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 2, id: 'c1', name: 'pwsh', argumentsDelta: '{"command":"ls"}' },
+    { type: 'block-end', index: 2, block: { type: 'tool-call', id: 'c1', name: 'pwsh', arguments: '{"command":"ls"}' } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ];
+  const out = await collectStream(sanitizeSensitiveStream(chunksOf(chunks)));
+  assert.deepStrictEqual(out, chunks);
+});
+
+await t('只有 delta 没有 block-end → finish 前兜底检测并替换', async () => {
+  const chunks = [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: DSML_TEXT },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ];
+  const out = await collectStream(sanitizeSensitiveStream(chunksOf(chunks)));
+  assert.ok(!JSON.stringify(out).includes('DSML'));
+  const delta = out.find((c) => c.type === 'text-delta');
+  assert.strictEqual(delta.text, STREAM_TEXT_BLOCKED);
+  assert.strictEqual(out[out.length - 1].type, 'finish');
+});
+
+await t('已知密钥值在流里也拦截', async () => {
+  const chunks = [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: '密钥是 my-secret-value-xyz 哦' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ];
+  const out = await collectStream(
+    sanitizeSensitiveStream(chunksOf(chunks), { secrets: ['my-secret-value-xyz'] }),
+  );
+  assert.ok(!JSON.stringify(out).includes('my-secret-value-xyz'));
+  assert.strictEqual(out.find((c) => c.type === 'text-delta').text, STREAM_TEXT_BLOCKED);
+});
+
+await t('普通重定向/比较符号不被误伤', async () => {
+  const chunks = [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: 'a < b 并且 c > d' },
+    { type: 'block-end', index: 0, block: { type: 'text', text: 'a < b 并且 c > d' } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ];
+  const out = await collectStream(sanitizeSensitiveStream(chunksOf(chunks)));
+  assert.strictEqual(out.find((c) => c.type === 'text-delta').text, 'a < b 并且 c > d');
+});
+
+await t('index.js 的 llm/stream 对 QQ 会话挂上 sanitizeSensitiveStream', () => {
+  const i = IDX.indexOf("ctx.on('llm/stream'");
+  assert.ok(i > 0);
+  const seg = IDX.slice(i, i + 1300);
+  assert.ok(/sanitizeSensitiveStream\(raw, \{ secrets: knownSecrets \}\)/.test(seg));
+  assert.ok(/isQqSessionSync\(sid\)/.test(seg));
+  assert.ok(/tapStream\(stream, acc/.test(seg));
+});
+
+await t('所有 QQ 会话默认放行只读联网 web_search / web_fetch', () => {
+  assert.ok(/const READONLY_WEB_TOOLS = \['web_search', 'web_fetch'\]/.test(IDX));
+  assert.ok(/baselineWebAllow = READONLY_WEB_TOOLS\.filter/.test(IDX));
+  assert.ok(/\.\.\.baselineWebAllow/.test(IDX));
+});
+
 await t('index.js 导入了敏感守卫并在 makeTextSender 上启用', () => {
   assert.ok(/guardOutgoingText/.test(IDX));
   assert.ok(/makeOutgoingGuard\(bot, key\)/.test(IDX));
@@ -220,7 +349,8 @@ await t('index.js 接入 /完全工具、/零工具 与紧急会话完全权限'
 
 await t('零工具会话（/零工具 或账号配置零工具）就近提示「本轮没有任何工具」', () => {
   assert.ok(/zeroToolsHintFor\(evalSessionId, bot\)/.test(IDX));
-  assert.ok(/本轮工具列表为空：你没有任何工具可用/.test(IDX));
+  assert.ok(IDX.includes('没有任何其他工具可用'), '缺少零工具提示');
+  assert.ok(IDX.includes('web_search / web_fetch'), '缺少只读联网工具说明');
   assert.ok(IDX.includes('不代表本轮还有'), '缺少「历史工具调用不代表本轮还有」');
 });
 
