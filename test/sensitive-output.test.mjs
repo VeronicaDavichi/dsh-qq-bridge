@@ -108,24 +108,28 @@ await t('collectKnownSecrets 只收密钥类环境变量、≥8 字符', () => {
   assert.ok(!list.includes('abc123'));
 });
 
-console.log('\n=== guardOutgoingText：只有紧急联系人会话放行（按 sessionId，不看 QQ 号）===');
+console.log('\n=== guardOutgoingText：任何会话命中敏感内容都拦截（紧急会话也不豁免）===');
 
 const DSML = '<｜｜DSML｜｜ calls>';
 
-await t('**紧急联系人会话（isEmergencySession=true）→ 放行**', () => {
+await t('**即使标成紧急会话（isEmergencySession=true）→ 仍拦截 DSML**', () => {
   const r = guardOutgoingText({ text: DSML, isEmergencySession: true });
-  assert.strictEqual(r.blocked, false);
+  assert.strictEqual(r.blocked, true);
 });
 
-await t('**非紧急会话 → 拦截（不再按目标 QQ 号判断）**', () => {
+await t('普通会话 → 拦截', () => {
   const r = guardOutgoingText({ text: DSML, isEmergencySession: false });
   assert.strictEqual(r.blocked, true);
 });
 
-await t('非紧急会话里的 API key → 拦截', () => {
+await t('API key → 紧急会话也拦截', () => {
   const r = guardOutgoingText({ text: 'key sk-abcdefghijklmnop1234', isEmergencySession: false });
   assert.strictEqual(r.blocked, true);
   assert.ok(/API key/.test(r.reason));
+  assert.strictEqual(
+    guardOutgoingText({ text: 'key sk-abcdefghijklmnop1234', isEmergencySession: true }).blocked,
+    true,
+  );
 });
 
 await t('没标成紧急会话（没配紧急联系人）→ 拦截敏感内容', () => {
@@ -197,6 +201,14 @@ await t('index.js 导入了敏感守卫并在 makeTextSender 上启用', () => {
   assert.ok(/敏感内容整条拦截/.test(IDX));
 });
 
+await t('**makeOutgoingGuard 不再给紧急会话开敏感内容豁免**', () => {
+  const i = IDX.indexOf('const makeOutgoingGuard');
+  assert.ok(i > 0);
+  const seg = IDX.slice(i, i + 1600);
+  assert.ok(!/isEmergencySession/.test(seg), '守卫里还留着 isEmergencySession 放行分支');
+  assert.ok(/敏感内容一律拦截/.test(seg));
+});
+
 await t('index.js 接入 /完全工具、/零工具 与紧急会话完全权限', () => {
   assert.ok(/toolModeCommand\(msg\.text\)/.test(IDX));
   assert.ok(/async function handleToolModeCommand/.test(IDX));
@@ -204,6 +216,12 @@ await t('index.js 接入 /完全工具、/零工具 与紧急会话完全权限'
   assert.ok(/permissionPresets/.test(IDX));
   assert.ok(/sessionToolMode\.set\(sessionId, mode\)/.test(IDX));
   assert.ok(/danger-full-access/.test(IDX));
+});
+
+await t('零工具会话（/零工具 或账号配置零工具）就近提示「本轮没有任何工具」', () => {
+  assert.ok(/zeroToolsHintFor\(evalSessionId, bot\)/.test(IDX));
+  assert.ok(/本轮工具列表为空：你没有任何工具可用/.test(IDX));
+  assert.ok(IDX.includes('不代表本轮还有'), '缺少「历史工具调用不代表本轮还有」');
 });
 
 console.log(`\n合计: ${pass} pass / ${fail} fail`);

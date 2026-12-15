@@ -96,13 +96,13 @@ export function detectSensitiveOutput(text, opts = {}) {
 }
 
 /**
- * 发送前守卫：只有「紧急联系人私聊会话」（由调用方按 sessionId 判定）允许含敏感内容；
- * 其他会话命中就拦截。**不再按目标 QQ 号判断**（2026-12-15 主人要求：只有这个会话可以）。
- * @param {{text: string, isEmergencySession?: boolean, secrets?: string[]}} opts
+ * 发送前守卫：**任何 QQ 目标/会话**命中敏感内容一律拦截。
+ * 2026-12-15 主人反馈：紧急联系人会话也不许把 DSML 模板发到 QQ（`/零工具` 后模型仍照吐），
+ * 所以不再给紧急会话开敏感内容豁免（紧急会话只影响工具/权限，不放行敏感输出）。
+ * @param {{text: string, secrets?: string[]}} opts
  * @returns {{blocked: boolean, reason: string}}
  */
 export function guardOutgoingText(opts = {}) {
-  if (opts.isEmergencySession === true) return { blocked: false, reason: '' };
   const hit = detectSensitiveOutput(opts.text, { secrets: opts.secrets });
   if (hit.sensitive) return { blocked: true, reason: hit.reason };
   return { blocked: false, reason: '' };

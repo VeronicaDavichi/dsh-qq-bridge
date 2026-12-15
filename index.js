@@ -294,15 +294,10 @@ export function apply(ctx, rawConfig) {
    * 也加入「已知密钥」列表，避免原始长 token 被模型背出来。
    */
   const makeOutgoingGuard = (bot, key) => {
-    const account = bot?.account ?? {};
-    const prefix = account.sessionPrefix || 'qqb-';
-    const mySessionId = key ? encodeSessionId(key, prefix) : '';
-    const isEmergencySession =
-      Boolean(mySessionId) && mySessionId === emergencySessionIdOf(account);
     const secrets = bot?.secrets;
     let extraSecrets = null;
     return async ({ scope, targetId, text, why }) => {
-      if (isEmergencySession) return { blocked: false, reason: '' };
+      // 敏感内容一律拦截：即使是紧急联系人会话也不放行（模板/密钥绝不能出现在 QQ）
       if (extraSecrets === null) {
         extraSecrets = [];
         try {
@@ -320,7 +315,6 @@ export function apply(ctx, rawConfig) {
       }
       const verdict = guardOutgoingText({
         text,
-        isEmergencySession,
         secrets: [...knownSecrets, ...extraSecrets],
       });
       if (verdict.blocked) {
@@ -851,6 +845,30 @@ export function apply(ctx, rawConfig) {
   // 值：'full'（全量工具）| 'config'（跟随账号配置，默认即零工具）。
   // 内存态：重启后紧急联系人会话回到默认 full；其他会话永远走配置。
   const sessionToolMode = new Map();
+
+  /**
+   * 本会话确实没有任何工具时，在消息旁再明确提示一次（2026-12-15）。
+   * 真机：`/零工具` 重载后模型仍从历史里看见以前成功调用过 pwsh，误以为“工具持续可用”，
+   * 又输出 DSML 模板。通用规则不够直接，这里针对零工具会话补一句「本轮没有任何工具」。
+   */
+  const zeroToolsHintFor = (sessionId, bot) => {
+    try {
+      const account = bot?.account ?? {};
+      const emergency = sessionId === emergencySessionIdOf(account);
+      const mode = emergency ? sessionToolMode.get(sessionId) ?? 'full' : 'config';
+      if (mode === 'full') return '';
+      const mem = parseMemoryTool(account);
+      const baseAllow = config.tools?.enabled ? config.tools.allow ?? [] : [];
+      if (baseAllow.length > 0 || mem.configured) return '';
+      return (
+        '（本轮工具列表为空：你没有任何工具可用。历史里以前调用过 pwsh 或任何工具，' +
+        '不代表本轮还有；被要求执行命令、curl、读写文件或加载 skill 时直接说做不到，' +
+        '绝对禁止输出 DSML、tool_call、invoke 等工具调用模板。）'
+      );
+    } catch {
+      return '';
+    }
+  };
 
   // ── 零工具：每个 QQ agent 创建时立刻收紧可见工具 ─────────────
   // 必须在 agent/created（serial + awaited）里做，保证第一个 turn 之前生效。
@@ -1831,7 +1849,11 @@ log(
           // 两句一起注入：
           //   ① 「轮到你说话了，别分析」
           //   ② 「记录里你自己是哪个号码」—— 人设里虽有完整版，但贴着消息说更有效
-          const hiddenNote = [buildPromptHint(msg, reason), buildSelfNote(account)]
+          const hiddenNote = [
+            buildPromptHint(msg, reason),
+            buildSelfNote(account),
+            zeroToolsHintFor(evalSessionId, bot),
+          ]
             .filter(Boolean)
             .join('\n');
           injectHiddenContext(session, hiddenNote);
