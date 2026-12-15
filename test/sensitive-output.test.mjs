@@ -197,5 +197,14 @@ await t('index.js 导入了敏感守卫并在 makeTextSender 上启用', () => {
   assert.ok(/敏感内容整条拦截/.test(IDX));
 });
 
+await t('index.js 接入 /完全工具、/零工具 与紧急会话完全权限', () => {
+  assert.ok(/toolModeCommand\(msg\.text\)/.test(IDX));
+  assert.ok(/async function handleToolModeCommand/.test(IDX));
+  assert.ok(/ensureEmergencyFullPermission\(id\)/.test(IDX));
+  assert.ok(/permissionPresets/.test(IDX));
+  assert.ok(/sessionToolMode\.set\(sessionId, mode\)/.test(IDX));
+  assert.ok(/danger-full-access/.test(IDX));
+});
+
 console.log(`\n合计: ${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);

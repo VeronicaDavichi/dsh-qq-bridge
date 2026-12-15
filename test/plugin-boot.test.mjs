@@ -641,7 +641,11 @@ await t('**配置拼出的紧急联系人私聊会话不调用 tools.restrict**'
   const oldProfileDir = process.env.DSH_PROFILE_DIR;
   process.env.DSH_PROFILE_DIR = tmp;
   try {
-    const ctx = mockCtx();
+    const ctx = mockCtx({ session: (id) => ({ id }) });
+    const permCalls = [];
+    ctx.provide('permissionPresets', {
+      set: (sess, name) => permCalls.push({ id: sess?.id, name }),
+    });
     const restrictCalls = [];
     const tools = {
       getAll: () => [{ name: 'skill' }, { name: 'pwsh' }, { name: 'web_fetch' }],
@@ -667,6 +671,11 @@ await t('**配置拼出的紧急联系人私聊会话不调用 tools.restrict**'
     const handlers = ctx.listeners.get('agent/created') ?? [];
     await handlers[0]({ agent });
     assert.strictEqual(restrictCalls.length, 0, '紧急联系人会话不该被 tools.restrict 收紧');
+    assert.deepStrictEqual(
+      permCalls,
+      [{ id: 'test-2751722562-p-505456846', name: 'danger-full-access' }],
+      '紧急联系人会话应设为 danger-full-access（sandbox full + approval never）',
+    );
   } finally {
     if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
     else process.env.DSH_PROFILE_DIR = oldProfileDir;

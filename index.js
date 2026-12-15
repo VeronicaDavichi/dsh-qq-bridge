@@ -19,7 +19,13 @@ import {
 import { buildRecap } from './src/recap-runner.js';
 import { shouldRecall, recallAll, pickMemoryTools, REASON_SWITCH } from './src/recall.js';
 import { shouldRecap, RECAP_MODULE_VERSION } from './src/recap.js';
-import { sessionKeyOf, encodeSessionId, isAllowedFor, emergencySessionId } from './src/accounts.js';
+import {
+  sessionKeyOf,
+  encodeSessionId,
+  isAllowedFor,
+  emergencySessionId,
+  toolModeCommand,
+} from './src/accounts.js';
 import { FaultReporter, faultsForUi } from './src/faults.js';
 import { TitleManager, groupTitle, privateTitle } from './src/title.js';
 import { ensureAccountWorkspace } from './src/workspace.js';
@@ -250,6 +256,32 @@ export function apply(ctx, rawConfig) {
   // 发送前敏感守卫（2026-12-15）：非紧急联系人会话一律不许看到 LLM 模板 / API key / 已知密钥。
   // 紧急联系人会话 = 用配置拼出来的 sessionId（不是按目标 QQ 号判断）。
   const emergencySessionIdOf = (account) => emergencySessionId(account, config.emergency?.contactQQ);
+  /**
+   * 紧急联系人会话的「完全权限」（2026-12-15 主人要求）：
+   * 调权限预设服务切到 danger-full-access（sandbox=danger-full-access + approval=never），
+   * 这样 pwsh/文件工具不再触发审批/沙箱拒绝，也不用用户手点。
+   * 按 sessionId 设置，只影响这一个会话；重启后 agent/created 会重新 ensure。
+   */
+  const ensureEmergencyFullPermission = (sessionId) => {
+    try {
+      const sessions = ctx.get('sessions') ?? ctx.sessions;
+      const sess = typeof sessions?.get === 'function' ? sessions.get(sessionId) : undefined;
+      if (!sess) {
+        log(`[permission] ${sessionId} 拿不到 session，跳过完全权限`);
+        return false;
+      }
+      const svc = ctx.get('permissionPresets');
+      if (!svc || typeof svc.set !== 'function') {
+        log(`[permission] ${sessionId} permissionPresets 服务不可用，无法设完全权限`);
+        return false;
+      }
+      svc.set(sess, 'danger-full-access');
+      return true;
+    } catch (e) {
+      log(`[permission] ${sessionId} 设置完全权限失败：${String(e?.message ?? e).slice(0, 120)}`);
+      return false;
+    }
+  };
   const knownSecrets = collectKnownSecrets(process.env);
   for (const b of bots) {
     for (const field of ['httpToken', 'wsToken']) {
@@ -815,6 +847,11 @@ export function apply(ctx, rawConfig) {
     return state.get(key);
   };
 
+  // 2026-12-15：会话级工具模式覆盖（仅紧急联系人私聊会话的命令会改它）。
+  // 值：'full'（全量工具）| 'config'（跟随账号配置，默认即零工具）。
+  // 内存态：重启后紧急联系人会话回到默认 full；其他会话永远走配置。
+  const sessionToolMode = new Map();
+
   // ── 零工具：每个 QQ agent 创建时立刻收紧可见工具 ─────────────
   // 必须在 agent/created（serial + awaited）里做，保证第一个 turn 之前生效。
   // 注意：restrict 只能在 agent.ctx 上调用，插件 ctx 会抛 "requires a scoped context"。
@@ -928,12 +965,19 @@ export function apply(ctx, rawConfig) {
       }
     }
 
+
+    const isEmergencySession = Boolean(bot) && id === emergencySessionIdOf(bot.account);
+    if (isEmergencySession) {
+      // 完全权限：sandbox=danger-full-access + approval=never，免审批/免沙箱（UAC 不用点）
+      ensureEmergencyFullPermission(id);
+    }
+
     try {
-      const emergencySession =
-        Boolean(bot) && id === emergencySessionIdOf(bot.account);
-      if (emergencySession) {
-        // 2026-12-15：紧急联系人私聊会话（sessionId 由配置拼出）跳过 tools.restrict，
-        // 给全量已加载工具（curl/网页/文件等）；其他会话（含群聊）仍走下面的收紧逻辑。
+      const mode = isEmergencySession ? sessionToolMode.get(id) ?? 'full' : 'config';
+      const fullToolSession = isEmergencySession && mode !== 'config';
+      if (fullToolSession) {
+        // 2026-12-15：紧急联系人私聊会话（sessionId 由配置拼出）且没被 /零工具 关掉时，
+        // 跳过 tools.restrict，给全量已加载工具（curl/网页/文件等）；其他会话仍走下面的收紧逻辑。
         try {
           const tsvc = agent.ctx.get?.('tools') ?? agent.ctx.tools ?? null;
           const allTools = toolNamesOf(tsvc, agent);
@@ -943,9 +987,12 @@ export function apply(ctx, rawConfig) {
           /* 只是诊断缓存，失败无妨 */
         }
         log(
-          `[agent] ${id} 紧急联系人会话：跳过工具收紧（全量 ${lastKnownToolNames.length} 个已加载工具）`,
+          `[agent] ${id} 紧急联系人会话：完全工具（跳过收紧，全量 ${lastKnownToolNames.length} 个已加载工具）`,
         );
       } else {
+        if (isEmergencySession) {
+          log(`[agent] ${id} 紧急联系人会话：/零工具 → 工具状态跟随账号配置`);
+        }
       // 工具可见性 = 账号/全局的上限 ∩ 会话级的收窄（002 Task 4.2）。
       //
       // ⚠️ 会话级**只能收窄不能放宽**：`baseAllow` 是空数组（零工具）时，
@@ -1230,6 +1277,17 @@ log(
     if (st.busy) {
       log(`[${key}] 忙，丢弃本条`);
       return;
+    }
+
+    // 2026-12-15：紧急联系人私聊会话的两个工具模式命令（/完全工具、/零工具）。
+    // 只认「配置拼出来的紧急联系人私聊会话」，不按 QQ 号泛化到群聊/其他私聊。
+    const cmdMode = toolModeCommand(msg.text);
+    if (cmdMode) {
+      const emergencyKey = `${account.qq}:private:${String(config.emergency?.contactQQ ?? '').trim()}`;
+      if (msg.scope === 'private' && key === emergencyKey) {
+        await handleToolModeCommand(bot, key, st, cmdMode);
+        return;
+      }
     }
 
     // ═══ 先纠正「引用到底是不是在引用我」══════════════════════════════
@@ -2387,6 +2445,59 @@ log(
     // 所以统一挪到 turn 结束后（见 ensureAttached 的调用点）。
 
     return handle.agent;
+  }
+
+  /**
+   * 紧急联系人会话的两个工具模式命令（2026-12-15 主人要求）：
+   *   /完全工具 → 该会话全量已加载工具 + 完全权限（danger-full-access）
+   *   /零工具   → 该会话工具状态跟随账号配置（默认即零工具）；权限仍保持完全权限
+   * 只在「配置拼出来的紧急联系人私聊会话」里生效；群聊/其他私聊不响应。
+   * 切换后重载该会话 agent（保留会话记录，不丢历史）。
+   */
+  async function handleToolModeCommand(bot, key, st, cmdMode) {
+    const account = bot.account;
+    const prefix = account.sessionPrefix || 'qqb-';
+    const sessionId = encodeSessionId(key, prefix);
+    const targetId = key.split(':')[2] ?? '';
+    const sender = makeTextSender({
+      transport: bot.transport,
+      dryRun: account.dryRun,
+      key,
+      log,
+      guard: makeOutgoingGuard(bot, key),
+    });
+    const mode = cmdMode === 'full' ? 'full' : 'config';
+    const cmd = mode === 'full' ? '/完全工具' : '/零工具';
+    st.busy = true;
+    try {
+      sessionToolMode.set(sessionId, mode);
+      const handle = agentHandles.get(sessionId);
+      if (handle && typeof handle.dispose === 'function') {
+        try {
+          await handle.dispose();
+        } catch (e) {
+          log(`[${key}] 工具模式命令 dispose 失败（继续重建）：${String(e?.message ?? e).slice(0, 100)}`);
+        }
+      }
+      agentHandles.delete(sessionId);
+      await getOrCreateAgent(bot, key);
+      const reply =
+        mode === 'full'
+          ? '已切到【完全工具】：全量工具 + 完全权限（danger-full-access）。'
+          : '已切到【零工具】：该会话工具状态跟随账号配置。';
+      await sender('private', targetId, reply, undefined, '工具模式命令');
+      log(`[${key}] 工具模式命令 ${cmd} → ${mode}（已重载 agent，保留会话）`);
+    } catch (e) {
+      const msg = String(e?.message ?? e).slice(0, 120);
+      log(`[${key}] 工具模式命令 ${cmd} 失败：${msg}`);
+      try {
+        await sender('private', targetId, `工具模式切换失败：${msg}`, undefined, '工具模式命令');
+      } catch {
+        /* 回执失败不再抛 */
+      }
+    } finally {
+      st.busy = false;
+    }
   }
 
   // ── 每账号 preset 注册（Task 4.4）─────────────────────────

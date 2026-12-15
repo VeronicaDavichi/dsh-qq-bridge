@@ -14,6 +14,7 @@ import {
   privateAllowList,
   groupAllowList,
   emergencySessionId,
+  toolModeCommand,
 } from '../src/accounts.js';
 
 let pass = 0;
@@ -91,6 +92,24 @@ t('没配紧急联系人 / 没 qq → 空串（= 没有紧急会话）', () => {
 t('改配置里的 contactQQ 会拼出不同会话（不写死 qq2-...-p-505456846）', () => {
   const a = acc('2751722562', { sessionPrefix: 'qq2-' });
   assert.notStrictEqual(emergencySessionId(a, '111111'), emergencySessionId(a, '505456846'));
+});
+
+console.log('\n=== toolModeCommand（/完全工具、/零工具）===');
+
+t('/完全工具 → full；/零工具 → config', () => {
+  assert.strictEqual(toolModeCommand('/完全工具'), 'full');
+  assert.strictEqual(toolModeCommand('/零工具'), 'config');
+});
+
+t('兼容全角斜杠和首尾空白', () => {
+  assert.strictEqual(toolModeCommand('  ／完全工具  '), 'full');
+  assert.strictEqual(toolModeCommand('\n/零工具\n'), 'config');
+});
+
+t('普通消息不是命令', () => {
+  for (const s of ['完全工具', '/完全工具吗', '你好', '', null, undefined]) {
+    assert.strictEqual(toolModeCommand(s), '');
+  }
 });
 
 console.log('\n=== 群白名单（账号级）===');

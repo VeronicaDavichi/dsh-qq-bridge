@@ -104,3 +104,17 @@ export function emergencySessionId(account, contactQQ) {
   if (!qq || !contact) return '';
   return encodeSessionId(`${qq}:private:${contact}`, account?.sessionPrefix || 'qqb-');
 }
+
+/**
+ * 紧急联系人会话的工具模式命令解析（2026-12-15）：
+ *   `/完全工具` → 'full'；`/零工具` → 'config'；其他 → ''。
+ * 兼容全角斜杠、首尾空白。
+ * @param {string} text
+ * @returns {''|'full'|'config'}
+ */
+export function toolModeCommand(text) {
+  const s = String(text ?? '').trim().replace(/^／/, '/');
+  if (s === '/完全工具') return 'full';
+  if (s === '/零工具') return 'config';
+  return '';
+}
