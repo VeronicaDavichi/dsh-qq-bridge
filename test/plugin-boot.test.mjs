@@ -267,6 +267,113 @@ await t('**test- 前缀的 agent 会注入人设/硬约束并收紧工具**', as
   }
 });
 
+console.log('\n=== 工具未加载：不能把未加载的名字传给 restrict ===');
+
+await t('**allow 里是未加载的 MCP → 忽略它并收紧为零工具，不抛 unknown tool**', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-tools-'));
+  const oldProfileDir = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = tmp;
+  try {
+    const ctx = mockCtx();
+    const restrictCalls = [];
+    const seenAgents = [];
+    const tools = {
+      // 真实 DSH 3.x 的 API：getAll(agent) 返回工具定义；根本没有 schemas()
+      getAll: (agent) => {
+        seenAgents.push(agent);
+        return [{ name: 'mcp__qqfixture__fixture_echo' }];
+      },
+      restrict: (arg) => {
+        restrictCalls.push(arg);
+        return () => {};
+      },
+    };
+    const sys = {
+      section: () => () => {},
+      suppressRuntimeContext: () => () => {},
+    };
+    const agent = {
+      id: 'test-2751722562-g-914841492',
+      ctx: {
+        get: (k) => (k === 'systemPrompt' ? sys : k === 'tools' ? tools : undefined),
+        systemPrompt: sys,
+        tools,
+        on: () => () => {},
+      },
+    };
+    apply(ctx, baseConfig({ tools: { enabled: true, allow: ['amarantine'] } }));
+    await new Promise((r) => setTimeout(r, 10));
+    const handlers = ctx.listeners.get('agent/created') ?? [];
+    const captured = [];
+    const origLog = console.log;
+    console.log = (...args) => {
+      captured.push(args.map(String).join(' '));
+    };
+    try {
+      await handlers[0]({ agent });
+    } finally {
+      console.log = origLog;
+    }
+
+    assert.ok(seenAgents.includes(agent), '应通过 getAll(agent) 取工具清单');
+    assert.strictEqual(restrictCalls.length, 1, '应只收紧一次');
+    assert.deepStrictEqual(restrictCalls[0].allow, [], '未加载的 amarantine 不能进 allow，应收紧为零工具');
+    assert.ok(
+      captured.some((l) => l.includes('工具未加载') && l.includes('amarantine')),
+      '日志应点名未加载的 amarantine',
+    );
+  } finally {
+    if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = oldProfileDir;
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* Windows 上 SQLite 文件可能还开着 */
+    }
+  }
+});
+
+await t('**allow 里已加载的 MCP → 展开成真实工具名再 restrict**', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqb-tools2-'));
+  const oldProfileDir = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = tmp;
+  try {
+    const ctx = mockCtx();
+    const restrictCalls = [];
+    const tools = {
+      getAll: () => [{ name: 'mcp__amarantine__memory_recall' }, { name: 'read' }],
+      restrict: (arg) => {
+        restrictCalls.push(arg);
+        return () => {};
+      },
+    };
+    const sys = { section: () => () => {}, suppressRuntimeContext: () => () => {} };
+    const agent = {
+      id: 'test-2751722562-g-914841492',
+      ctx: {
+        get: (k) => (k === 'systemPrompt' ? sys : k === 'tools' ? tools : undefined),
+        systemPrompt: sys,
+        tools,
+        on: () => () => {},
+      },
+    };
+    apply(ctx, baseConfig({ tools: { enabled: true, allow: ['amarantine'] } }));
+    await new Promise((r) => setTimeout(r, 10));
+    const handlers = ctx.listeners.get('agent/created') ?? [];
+    await handlers[0]({ agent });
+    assert.strictEqual(restrictCalls.length, 1);
+    assert.deepStrictEqual(restrictCalls[0].allow, ['mcp__amarantine__memory_recall']);
+  } finally {
+    if (oldProfileDir === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = oldProfileDir;
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* Windows 上 SQLite 文件可能还开着 */
+    }
+  }
+});
+
 console.log('\n=== 连接层配置正确传入 ===');
 
 await t('transport 用的是 credentials 解析器（不是明文）', async () => {

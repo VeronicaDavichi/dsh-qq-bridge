@@ -108,7 +108,7 @@ import path from 'node:path';
 export const name = 'dsh-qq-bridge';
 // ⚠️ 2026-11-30：加 `tools`。
 //
-// 003 需要读「这个账号真实注册了哪些 MCP 工具」（`tools.schemas()`）来算可见集合。
+// 003 需要读「这个账号真实注册了哪些 MCP 工具」（`tools.getAll(agent)`）来算可见集合。
 // 踩过两次：
 //   ① 直接 `ctx.tools` ⇒ 抛 `cannot get property "tools" without inject`
 //   ② 改用 `ctx.get('tools')` ⇒ 返回 undefined（未 inject 的服务在 Cordis 里看不见）
@@ -287,6 +287,47 @@ export function apply(ctx, rawConfig) {
       }
     };
     tick();
+  };
+
+  /**
+   * 取某个 agent 真实可见的工具名（DSH 的 API 是 `tools.getAll(agent)`）。
+   *
+   * ⚠️ 2026-12-15：原来到处写 `tools.schemas()` —— 这个 DSH 版本**根本没有该方法**，
+   * 一直静默返回空，导致：
+   *   - `resolveToolAllow` 拿不到 available，未加载的 `amarantine` 原样传给
+   *     `tools.restrict()` 抛错 → 整段收紧失败，模型反而看到全部工具；
+   *   - 记忆工具、MCP 可见集也全是空（误报「工具未加载」）。
+   * 保留 `schemas()` 兜底只为兼容不同版本。
+   *
+   * @param {object|null} svc  tools 服务（`agent.ctx.get('tools')`）
+   * @param {object} [agent]
+   * @returns {string[]}
+   */
+  const toolNamesOf = (svc, agent) => {
+    if (!svc) return [];
+    let defs;
+    if (typeof svc.getAll === 'function') {
+      try {
+        defs = svc.getAll(agent);
+      } catch {
+        try {
+          defs = svc.getAll();
+        } catch {
+          defs = undefined;
+        }
+      }
+    }
+    if (!Array.isArray(defs) && typeof svc.schemas === 'function') {
+      try {
+        defs = svc.schemas();
+      } catch {
+        defs = undefined;
+      }
+    }
+    if (!Array.isArray(defs)) return [];
+    return defs
+      .map((x) => (typeof x === 'string' ? x : String(x?.name ?? '')))
+      .filter(Boolean);
   };
 
   /** 群名缓存：避免每次都调 get_group_info */
@@ -721,8 +762,8 @@ export function apply(ctx, rawConfig) {
         //   只按意图注入，会出现「模型看到『你可以用 memory 查过去』，
         //   但真去调的时候工具不存在」——比不注入更糟。
         //
-        // 所以：`registered`（tools.schemas() 的真实注册结果）∩ `config.tools.allow`。
-        // `tools.schemas()` 是**同步**的（不需要 await），可以在 text() 里每轮调。
+        // 所以：`registered`（tools.getAll(agent) 的真实注册结果）∩ `config.tools.allow`。
+        // `tools.getAll(agent)` 是**同步**的（不需要 await），可以在 text() 里每轮调。
         // 零工具时两边都是空 → 自然没有指引（不是 bug）。
         const skillGuideFor = createSkillGuideProvider({
           serversOf: () => {
@@ -732,7 +773,7 @@ export function apply(ctx, rawConfig) {
             try {
               // 用 optional 访问，理由同上（inject 里没有 tools 时 `agent.ctx.tools` 会抛）
               const svc = agent.ctx.get?.('tools') ?? agent.ctx.tools ?? null;
-              registered = svc ? new Set((svc.schemas?.() ?? []).map((x) => String(x?.name ?? ''))) : null;
+              registered = svc ? new Set(toolNamesOf(svc, agent)) : null;
             } catch {
               registered = null;
             }
@@ -798,18 +839,29 @@ export function apply(ctx, rawConfig) {
       //    该 server 的全部工具；展开不出来的一律丢掉（restrict 收到未知名字会抛）。
       let registeredTools = [];
       try {
-        registeredTools = (agent.ctx.tools?.schemas?.() ?? []).map((x) => String(x?.name ?? ''));
+        const tsvc = agent.ctx.get?.('tools') ?? agent.ctx.tools ?? null;
+        registeredTools = toolNamesOf(tsvc, agent);
       } catch (e) {
         log(`[agent] ${id} 读工具清单失败（按不过滤处理）：${String(e?.message ?? e).slice(0, 80)}`);
       }
 
       const filtered = resolveToolAllow(effTools.values, baseAllow, registeredTools);
-      const dispose = agent.ctx.tools.restrict({ allow: filtered.allow });
+      let dispose;
+      try {
+        dispose = agent.ctx.tools.restrict({ allow: filtered.allow });
+      } catch (e) {
+        // 白名单里混进了未知/未加载的工具名 —— 绝不能因此放开全部工具。
+        // 退回「零工具」收紧，并把错误说清楚。
+        log(`[agent] ${id} ⚠️ 工具白名单含未加载项，收紧失败：${e?.message ?? e}；退回零工具`);
+        dispose = agent.ctx.tools.restrict({ allow: [] });
+      }
       ctx.effect(() => dispose);
       // 003：把「这个会话真实可见的 MCP」记下来，供 UI 与预览用。
       // （插件自己的 ctx 看不到 tools，只有 agent.ctx 能 —— 见 mcpVisibleFor 的注释）
       try {
-        const registered = new Set((agent.ctx.tools?.schemas?.() ?? []).map((x) => String(x?.name ?? '')));
+        const registered = new Set(
+          toolNamesOf(agent.ctx.get?.('tools') ?? agent.ctx.tools ?? null, agent),
+        );
         mcpVisibleBySession.set(String(id), mcpServersOf([...registered].filter((x) => filtered.allow.includes(x))));
         // 004：记一份工具名，供没有活 agent 时诊断接口兜底
         lastKnownToolNames = [...registered];
@@ -820,8 +872,25 @@ export function apply(ctx, rawConfig) {
         `[agent] ${id} 工具已收紧：${filtered.allow.length ? filtered.allow.join(',') : '零工具'}` +
           (filtered.deniedServers.length ? `（会话级屏蔽 ${filtered.deniedServers.join(',')}）` : ''),
       );
-      // 会话级点名要、但账号没加载的 —— 明确告知，别让用户以为配了就行
-      if (filtered.notLoadedServers.length) {
+      // 配置里点名要、但实际没加载的工具/MCP —— 明确告知，别让用户以为配了就行
+      const configuredMissing = [];
+      const configured = [
+        ...baseAllow,
+        ...(Array.isArray(effTools.values?.mcpAllow) ? effTools.values.mcpAllow : []),
+      ];
+      for (const raw of configured) {
+        const n = String(raw ?? '').trim();
+        if (!n || configuredMissing.includes(n)) continue;
+        if (registeredTools.includes(n)) continue;
+        if (registeredTools.some((t) => t.startsWith(`mcp__${n}__`))) continue;
+        configuredMissing.push(n);
+      }
+      if (configuredMissing.length) {
+        log(
+          `[agent] ${id} ⚠️ 工具未加载（已从白名单忽略）：${configuredMissing.join(', ')} —— ` +
+            `要生效请先在账号配置/preset 里加载对应 MCP；不用的话从 tools.allow / 会话 mcpAllow 去掉`,
+        );
+      } else if (filtered.notLoadedServers.length) {
         log(
           `[agent] ${id} ⚠️ 会话级想用 ${filtered.notLoadedServers.join(', ')}，` +
             `但账号没加载这些 MCP —— 请先在账号配置里加载`,
@@ -1291,7 +1360,7 @@ log(
           let allToolNames = [];
           try {
             const tsvc = agent?.ctx?.get?.('tools') ?? agent?.ctx?.tools ?? null;
-            allToolNames = (tsvc?.schemas?.() ?? []).map((x) => String(x?.name ?? ''));
+            allToolNames = toolNamesOf(tsvc, agent);
           } catch {
             allToolNames = [];
           }
@@ -2699,7 +2768,7 @@ log(
   // 正确写法与 `ctx.get('sessions') ?? ctx.sessions` 同款：用 **optional** 访问。
   // ⚠️ 2026-11-30 真机踩了两次才搞清：
   //
-  //   `agent.ctx.tools.schemas()` ✅ 能看到 MCP 工具（agent 运行时注入了 tools）
+  //   `toolNamesOf(agent.ctx.get('tools'), agent)`（内部走 tools.getAll(agent)）✅ 能看到 MCP 工具
   //   插件自己的 `ctx.tools` / `ctx.get("tools")` ❌ 都拿不到（即便 inject 了）
   //
   // 而 UI（HTTP action）里没有 agent。所以改成：
@@ -2711,7 +2780,7 @@ log(
   /**
    * 004：**上次见到的全部工具名**。
    *
-   * 为什么需要缓存：`ctx.tools.schemas()` 要一个 agent 作用域，而 agent 是**按需创建**的
+   * 为什么需要缓存：`tools.getAll(agent)` 要一个 agent 作用域，而 agent 是**按需创建**的
    * ——服务刚重启、这个会话还没人说话时，`ctx.agents.get()` 是 null，接口就拿不到工具名。
    * 诊断接口因此会误报「没有可用的记忆工具」。
    *
@@ -4341,7 +4410,7 @@ log(
     let allToolNames = [];
     try {
       const tsvc = anyAgent?.ctx?.get?.('tools') ?? anyAgent?.ctx?.tools ?? null;
-      allToolNames = (tsvc?.schemas?.() ?? []).map((x) => String(x?.name ?? ''));
+      allToolNames = toolNamesOf(tsvc, anyAgent);
     } catch {
       allToolNames = [];
     }
