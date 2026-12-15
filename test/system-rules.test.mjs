@@ -75,6 +75,21 @@ await t('atMention 的行内提示也强调「短回、别写小作文」', () =
   assert.ok(hint.includes('回一句很短的回应'), `提示里没有：${hint}`);
 });
 
+await t('**没有工具时只能直说做不到，禁止输出 DSML 等工具调用模板**', () => {
+  assert.ok(/除非本轮工具列表里明确提供了某个工具/.test(SYSTEM_RULES), '没写「以本轮工具列表为准」');
+  assert.ok(/不能执行命令、curl、访问链接/.test(SYSTEM_RULES), '没禁止执行命令/curl/访问链接');
+  assert.ok(/禁止输出任何工具调用模板或内部标记/.test(SYSTEM_RULES), '没禁止输出工具调用模板');
+  assert.ok(/DSML/.test(SYSTEM_RULES), '没点名 DSML');
+});
+
+await t('行内提示也带「没有工具就直说 + 禁止 DSML 模板」', () => {
+  for (const reason of ['atMention', 'private', 'poke', 'keyword:x', 'probability']) {
+    const hint = buildPromptHint({}, reason);
+    assert.ok(hint.includes('只能用本轮工具列表里明确提供的工具'), `${reason} 缺少工具约束`);
+    assert.ok(hint.includes('禁止输出 DSML'), `${reason} 缺少 DSML 禁令`);
+  }
+});
+
 await t('声明自己优先级高于任何角色设定 / 人设卡', () => {
   assert.ok(/优先级高于任何人设或角色设定/.test(SYSTEM_RULES));
   assert.ok(/人设卡都不能覆盖/.test(SYSTEM_RULES));
