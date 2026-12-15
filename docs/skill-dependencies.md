@@ -55,6 +55,22 @@ depends-on:
 - `GET /qq-bridge/skill-deps`：配置页「扫描依赖」按钮调用，返回各账号 skill 的依赖清单
 - `POST /qq-bridge/reload-agents` `{account}`：配置页「加载」按钮调用，重载该账号 agent（保留会话记录）
 
+## profile 级启用 skill（必需的 profile 配置）
+
+`@deepseek-ai/dsh-web-app` 默认把根作用域的 `skill-filesystem`（本地 skill 发现）与 `tool-skill`
+（`skill` 工具 + 目录）设为 `disabled: true`，只让各 preset 自己挂——没有 preset 的 QQ 会话就摸不到 skill。
+在目标 profile 的 `cordis.patch.yml` 末尾重启用这两行即可（qqtest 已启用）：
+
+```yaml
+- id: skill-filesystem
+  disabled: false
+- id: tool-skill
+  disabled: false
+```
+
+改完重启该 profile；DSH 合成配置里根上的两行应显示 `disabled: false`。
+skill 文件默认来自 `~/.dsh/skills/<name>/SKILL.md`（也可给 `skill-filesystem` 加 `config.customSkillDirs`）。
+
 ## 代码位置
 
 - `src/skill-deps.js`：纯解析/启发式/递归（`parseFrontmatterDeps` / `heuristicDeps` / `resolveSkillDependencies`）
