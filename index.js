@@ -27,6 +27,7 @@ import { maybeCompact } from './src/compact.js';
 import { BridgeServer } from './src/server.js';
 import { makeTokenResolvers } from './src/secrets.js';
 import { buildOutgoing } from './src/output.js';
+import { collectKnownSecrets, guardOutgoingText } from './src/sensitive-output.js';
 import {
   parseMemoryTool,
   memoryToolAllow,
@@ -245,6 +246,55 @@ export function apply(ctx, rawConfig) {
 
     bots.push({ account, transport, secrets });
   }
+
+  // 发送前敏感守卫（2026-12-15）：非紧急联系人一律不许看到 LLM 模板 / API key / 已知密钥。
+  // 紧急联系人 = config.emergency.contactQQ（只认私聊；群里就算有他也算公开场合）。
+  const emergencyQQ = String(config.emergency?.contactQQ ?? '').trim();
+  const knownSecrets = collectKnownSecrets(process.env);
+  for (const b of bots) {
+    for (const field of ['httpToken', 'wsToken']) {
+      const v = String(b.account?.[field] ?? '').trim();
+      if (v.length >= 8) knownSecrets.push(v);
+    }
+  }
+  /**
+   * 生成某账号的发送前守卫；异步补齐 SnowLuma 两个 token（从 credentials/环境变量解析）
+   * 也加入「已知密钥」列表，避免原始长 token 被模型背出来。
+   */
+  const makeOutgoingGuard = (key, secrets) => {
+    let extraSecrets = null;
+    return async ({ scope, targetId, text, why }) => {
+      if (extraSecrets === null) {
+        extraSecrets = [];
+        try {
+          const h = await secrets?.getHttpToken?.();
+          if (typeof h === 'string' && h.trim().length >= 8) extraSecrets.push(h.trim());
+        } catch {
+          /* 取不到就不加 */
+        }
+        try {
+          const w = await secrets?.getWsToken?.();
+          if (typeof w === 'string' && w.trim().length >= 8) extraSecrets.push(w.trim());
+        } catch {
+          /* 取不到就不加 */
+        }
+      }
+      const verdict = guardOutgoingText({
+        scope,
+        targetId,
+        text,
+        emergencyQQ,
+        secrets: [...knownSecrets, ...extraSecrets],
+      });
+      if (verdict.blocked) {
+        log(
+          `[${key}] ⛔ 已拦截敏感内容，未发送到 ${scope}:${targetId}（${verdict.reason}` +
+            `${why ? `，${why}` : ''}）`,
+        );
+      }
+      return verdict;
+    };
+  };
 
   // 会话标题管理（001 机制 6 + 009）：基础名「群名（群号）」+ 故障时 ⚠️ 前缀
   // ⚠️ 不能在 apply 时取服务：那时 sessionTitle 还没就绪（实测拿到 undefined）。
@@ -1341,7 +1391,13 @@ log(
     //    修法：提到 try 之外声明，catch 里安全判断。
     // 「正常回复」这条出口用同一个守卫（见 src/send-guard.js）。
     // ⚠️ 必须和 tryFastPath 里那个**同源**，否则 dryRun 的保护会分叉。
-    const sendTextGuarded = makeTextSender({ transport, dryRun: account.dryRun, key, log });
+    const sendTextGuarded = makeTextSender({
+      transport,
+      dryRun: account.dryRun,
+      key,
+      log,
+      guard: makeOutgoingGuard(key, bot.secrets),
+    });
 
     /** @type {any} */
     let session = null;
@@ -1733,7 +1789,7 @@ log(
       // 输出包装（Task 2.5）：清洗 → 分条 → 空输出兜底。
       // 唤醒即必说：就算模型没吐有效内容，也要发兜底话术，不能装死。
       // 会话级 burstMax / 兜底话术优先（002 Task 4.1 + 4.3）
-      const { parts, usedFallback, truncated, droppedChars } = buildOutgoing(reply, config, effWake.values);
+      const { parts, usedFallback } = buildOutgoing(reply, config, effWake.values);
       if (usedFallback) log(`[${key}] 输出为空/无效，改用兜底话术`);
 
       // 「绝不复读自己」（2026-11-24 姐姐定的规矩）：
@@ -1775,6 +1831,16 @@ log(
       else if (quote) log(`[${key}] 引用回复 ${msg.messageId}（${quoteDecision.why}）`);
       else log(`[${key}] 不引用（${quoteDecision.why}）`);
 
+      // 敏感内容整条拦截（2026-12-15）：先合并所有分条一起检查，避免前几条已发出、
+      // 后一条才发现含 LLM 模板 / API key。只有私聊紧急联系人可以收到这类内容。
+      const sensitiveCheck = await makeOutgoingGuard(key, bot.secrets)({
+        scope: msg.scope,
+        targetId: msg.targetId,
+        text: parts.join(''),
+        why: '正常回复',
+      });
+      if (sensitiveCheck.blocked) return;
+
       const gap = Math.max(0, Number(config.send?.minGapMs ?? 300));
       for (const [i, part] of parts.entries()) {
         if (i > 0 && gap > 0) await sleep(gap);
@@ -1804,16 +1870,6 @@ log(
           `${usedFallback ? '（兜底）' : ''}：` +
           parts.map((p) => `「${p}」`).join('｜'),
       );
-      // 多出来的句子已并入最后一条（内容不丢）；只有放进最后一条仍超
-      // maxChars 时才会丢弃末尾 —— 这时单独记一条，别再让人猜。
-      if (truncated) {
-        const cap = effWake.values.burstMax ?? config?.send?.burstMax ?? 2;
-        log(
-          `[${key}] ⚠️ 内容被截断：按 burstMax=${cap} 把超出的句子并入最后一条后，` +
-            `仍超过单条 ${config?.send?.maxChars ?? 300} 字上限，丢弃末尾 ${droppedChars} 字`,
-        );
-      }
-
       // 每轮结束后检查是否需要压缩（001 机制 4）
       // 放在发送之后：压缩失败也不能影响这一轮的回复
       try {
@@ -1895,7 +1951,13 @@ log(
     //   在 `handleInbound` 里 —— **看不到**这个局部函数，于是真机上抛
     //   `sendTextGuarded is not defined`，一条都发不出去。
     //   现在统一由 `src/send-guard.js` 的 `makeTextSender()` 提供（模块层，作用域不会错）。
-    const sendTextGuarded = makeTextSender({ transport, dryRun: account.dryRun, key, log });
+    const sendTextGuarded = makeTextSender({
+      transport,
+      dryRun: account.dryRun,
+      key,
+      log,
+      guard: makeOutgoingGuard(key, bot.secrets),
+    });
 
     if (config.repeat?.enabled && config.repeat?.followEcho !== false) {
       const echo = detectGroupEcho(fresh, {

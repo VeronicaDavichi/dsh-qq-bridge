@@ -1,22 +1,11 @@
-// 输出超长时的「温和合并」回归保护（2026-12-15）。
+// 输出超出 burstMax 时的「均分」回归保护（2026-12-15）。
 //
-// ## 真事
+// ## 语义
 //
-// 主人在 QQ 里看到机器人发：
-//
-//     收到，我被 @ 了但没看到具体内容 😅
-//     乌角鲨在大群（505456846）里圈了我一下，没说要干嘛。…
-//
-// 模型实际输出了 7 条 / 89 字，`splitReply` 按 burstMax=2 只留前 2 条，
-// 在第二条末尾加了个「…」。主人：「截断的方式过于粗暴」。
-//
-// ## 现在的语义
-//
-// - 句子超过 burstMax 时，多出来的句子**并入最后一条**（不超过 maxChars 时内容不丢）
-// - 不再往末尾追加「…」
-// - 只有最后一条也超过 maxChars 时，才丢弃末尾装不下的句子；
-//   这时 `splitReplyInfo` 返回 `truncated: true` 和 `droppedChars`
-// - 日志仍然要打出实际发送的每一条，丢弃时也单独记一条
+// - 句子/片段多于 burstMax 时：按字数**尽量均分**到 burstMax 条里；
+// - **不丢后文**、不追加「…」；
+// - maxChars 只用来先把超长句硬切成片段（原子），均分后的单条可能超过 maxChars；
+// - `splitReplyInfo` 的 `truncated` 恒为 false、`droppedChars` 恒为 0（保内容优先）。
 //
 // 跑法：node test/output-truncation.test.mjs
 import assert from 'node:assert';
@@ -32,14 +21,12 @@ function t(name, fn) {
 
 const SRC = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
 
-// 之前的图片分析长文骨架
 const LONG =
   '这幅画真好看，像一幅古典肖像。\n\n' +
   '画中是一位棕发蓝眼的女子，侧身回望。头饰是她身上最吸引人的细节。\n\n' +
   '她穿着柔和的浅蓝色衣裙。\n\n' +
   '你是想让我做点什么吗？';
 
-// 真机那条 89 字的回复
 const MENTION_REPLY = [
   '收到，我被 @ 了但没看到具体内容 😅',
   '乌角鲨在大群（505456846）里圈了我一下，没说要干嘛。可能是：',
@@ -49,25 +36,39 @@ const MENTION_REPLY = [
   '有事直接说就行，需要我做什么？',
 ].join('\n');
 
-console.log('=== 超出 burstMax：并入最后一条，不再粗暴截断 ===');
+const allChars = (parts) => parts.join('').replace(/\s+/g, '');
+
+console.log('=== 超出 burstMax：均分，不丢后文 ===');
 
 t('**burstMax=2：长回复仍是 2 条、内容完整、末尾没有 `…`**', () => {
   const cut = splitReply(LONG, { burstMax: 2, maxChars: 300 });
   assert.strictEqual(cut.length, 2);
   assert.ok(!cut[cut.length - 1].endsWith('…'), '不该再加假省略号');
-  const all = cut.join('');
-  for (const key of ['浅蓝色衣裙', '你是想让我做点什么吗？', '头饰']) {
+  const all = allChars(cut);
+  for (const key of ['浅蓝色衣裙', '你是想让我做点什么吗', '头饰']) {
     assert.ok(all.includes(key), `丢了内容：${key}`);
   }
 });
 
-t('**真机那条 89 字：第 2 条把剩余句子全并进来**', () => {
+t('**真机那条 89 字：分 2 条且一条不丢**', () => {
   const cut = splitReply(MENTION_REPLY, { burstMax: 2, maxChars: 300 });
   assert.strictEqual(cut.length, 2);
-  assert.strictEqual(cut[0], '收到，我被 @ 了但没看到具体内容 😅');
-  assert.ok(cut[1].includes('没说要干嘛'), '第二条没接上');
-  assert.ok(cut[1].includes('有事直接说就行，需要我做什么？'), '末尾内容丢了');
-  assert.ok(!cut[1].endsWith('…'), '不该出现截断省略号');
+  const all = allChars(cut);
+  for (const key of ['收到，我被', '没说要干嘛', '可能是', '手滑了', '有事直接说就行']) {
+    assert.ok(all.includes(key), `丢了内容：${key}`);
+  }
+  assert.ok(!cut.some((p) => p.endsWith('…')), '不该出现截断省略号');
+});
+
+t('**四句 burstMax=2 → 均分成两句**', () => {
+  assert.deepStrictEqual(splitReply('甲。乙。丙。丁。', { burstMax: 2, maxChars: 300 }), ['甲。乙。', '丙。丁。']);
+});
+
+t('**六句 burstMax=3 → 每两条一句**', () => {
+  assert.deepStrictEqual(
+    splitReply('甲。乙。丙。丁。戊。己。', { burstMax: 3, maxChars: 300 }),
+    ['甲。乙。', '丙。丁。', '戊。己。'],
+  );
 });
 
 t('splitReplyInfo 标记 merged=true、truncated=false、droppedChars=0', () => {
@@ -88,29 +89,27 @@ t('burstMax=1：合成一条完整内容', () => {
   assert.deepStrictEqual(cut, ['甲。乙。丙。']);
 });
 
-console.log('\n=== 只有单条也放不下时才丢弃末尾 ===');
+console.log('\n=== 超 maxChars 也不丢：均分优先而单条可超过 maxChars ===');
 
-t('**超 maxChars 才截断，并如实标记 truncated / droppedChars**', () => {
-  const long = '这是一句话。'.repeat(100); // 600 字，单句 6 字
+t('**100 句 / 600 字、maxChars=30、burstMax=2 → 均分成 2 条完整的，不 truncated**', () => {
+  const long = '这是一句话。'.repeat(100);
   const info = splitReplyInfo(long, { burstMax: 2, maxChars: 30 });
   assert.strictEqual(info.parts.length, 2);
-  assert.ok(info.truncated, '应标记 truncated');
-  assert.ok(info.droppedChars > 0, '应统计丢弃字数');
-  assert.ok(info.parts.every((p) => p.length <= 30), '每条仍须 <= maxChars');
-  assert.ok(!info.parts[info.parts.length - 1].endsWith('…'), '不加省略号');
+  assert.strictEqual(info.truncated, false, '不能再标记 truncated');
+  assert.strictEqual(info.droppedChars, 0);
+  const all = allChars(info.parts);
+  assert.strictEqual((all.match(/这是一句话/g) || []).length, 100, '必须一句不丢');
+  assert.ok(!info.parts.some((p) => p.endsWith('…')), '不加省略号');
+  // 均分后两条长度应接近（各约 300 字）
+  assert.ok(Math.abs(info.parts[0].length - info.parts[1].length) <= 6, `不均分：${info.parts.map((p) => p.length)}`);
 });
 
-t('**合并后的最后一条不超 maxChars 就不算截断**', () => {
-  const info = splitReplyInfo('甲。乙。丙。丁。', { burstMax: 2, maxChars: 300 });
-  assert.strictEqual(info.parts.length, 2);
-  assert.strictEqual(info.parts[1], '乙。丙。丁。');
-  assert.strictEqual(info.truncated, false);
-});
-
-t('buildOutgoing 透传 truncated 诊断信息', () => {
+t('buildOutgoing 透传：长内容不再截断、不丢字', () => {
   const r = buildOutgoing('这是一句话。'.repeat(100), { send: { burstMax: 2, maxChars: 30, fallback: '嗯' } });
-  assert.strictEqual(r.truncated, true);
-  assert.ok(r.droppedChars > 0);
+  assert.strictEqual(r.truncated, false);
+  assert.strictEqual(r.droppedChars, 0);
+  assert.strictEqual(r.parts.length, 2);
+  assert.strictEqual(allChars(r.parts).length, 600);
 });
 
 t('内容本来就不多时不该有任何标记', () => {
@@ -127,15 +126,16 @@ t('**日志要打出实际发出去的每一条**', () => {
   );
 });
 
-t('**真正丢弃内容时要单独记一条**（带 burstMax 和丢了多少字）', () => {
-  assert.ok(/内容被截断/.test(SRC), '没有截断日志');
-  assert.ok(/丢弃末尾 \$\{droppedChars\} 字/.test(SRC), '没记丢弃了多少字');
-  assert.ok(!/截断标记，不是模型写的/.test(SRC), '旧的「…」截断日志应已删除');
+t('**不再有「丢弃末尾」的截断逻辑/日志**（均分不丢后文）', () => {
+  assert.ok(!/丢弃末尾/.test(SRC), 'index.js 里还留着丢弃末尾的日志');
+  assert.ok(!/内容被截断/.test(SRC), 'index.js 里还留着截断日志');
 });
 
-t('日志不再用「不设上限跑一遍」来推断截断（那会把合并误报成截断）', () => {
-  assert.ok(!/burstMax: 999/.test(SRC), '还留着旧的 burstMax: 999 对照');
-  assert.ok(/splitReplyInfo/.test(fs.readFileSync(new URL('../src/output.js', import.meta.url), 'utf8')));
+t('splitReplyInfo 使用均分平衡函数（不是 slice 截断）', () => {
+  const out = fs.readFileSync(new URL('../src/output.js', import.meta.url), 'utf8');
+  assert.ok(/function balanceInto/.test(out));
+  assert.ok(/const parts = balanceInto\(wrapped, burstMax\)/.test(out));
+  assert.ok(/droppedChars: 0/.test(out), 'droppedChars 应该恒为 0');
 });
 
 console.log('\n=== 反假绿 ===');

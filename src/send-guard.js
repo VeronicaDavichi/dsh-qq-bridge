@@ -26,17 +26,30 @@
  * @param {boolean} ctx.dryRun      演练模式：true 时只记日志、不发
  * @param {string} ctx.key          日志前缀（`QQ:群号` 之类）
  * @param {(msg: string) => void} [ctx.log]
+ * @param {(info: {scope: string, targetId: string, text: string, why?: string}) => Promise<{blocked: boolean, reason?: string}>|{blocked: boolean, reason?: string}} [ctx.guard]
+ *        发送前敏感守卫：返回 blocked=true 就不发（异常也按拦截处理）
  * @returns {(scope: string, targetId: string, text: string, opts?: object, why?: string) => Promise<boolean>}
  *   `true` = 真发了；`false` = dryRun 挡下
  */
 export function makeTextSender(ctx) {
-  const { transport, dryRun, key, log } = ctx ?? {};
+  const { transport, dryRun, key, log, guard } = ctx ?? {};
   return async function sendTextGuarded(scope, targetId, text, opts, why) {
     if (dryRun) {
       log?.(
         `[${key}] [dryRun] 本应发 1 条（${why || '文本'}）：${String(text).slice(0, 60)}`,
       );
       return false;
+    }
+    if (typeof guard === 'function') {
+      let verdict;
+      try {
+        verdict = await guard({ scope, targetId, text, why });
+      } catch (e) {
+        // 敏感检查本身失败时宁可少发一条，也不能把敏感内容漏出去
+        log?.(`[${key}] ⛔ 发送前敏感检查失败（已拦截）：${String(e?.message ?? e).slice(0, 120)}`);
+        return false;
+      }
+      if (verdict?.blocked) return false;
     }
     if (!transport || typeof transport.sendText !== 'function') {
       throw new Error('transport.sendText 不可用');

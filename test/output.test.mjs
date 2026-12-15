@@ -53,10 +53,10 @@ t('两句 → 2 条', () => {
   assert.deepStrictEqual(splitReply('今天好热。空调坏了吧？', o()), ['今天好热。', '空调坏了吧？']);
 });
 
-t('三句且 burstMax=2 → 超出的句子并入最后一条，不丢内容、不加省略号', () => {
+t('三句且 burstMax=2 → 均分为 2 条，不丢内容、不加省略号', () => {
   const r = splitReply('甲。乙。丙。', o());
   assert.strictEqual(r.length, 2, `实际 ${r.length} 条`);
-  // 2026-12-15 改的语义：多出来的句子并入最后一条（不超过单条上限时一条不丢），
+  // 2026-12-15 改的语义：片段多于 burstMax 时按字数尽量均分到 burstMax 条，
   // 不再截断丢弃、也不再往末尾硬加「…」。
   assert.deepStrictEqual(r, ['甲。', '乙。丙。']);
   assert.ok(!r[1].endsWith('…'), '不该再追加截断省略号');

@@ -1,0 +1,202 @@
+// 发送前敏感输出守卫单测（2026-12-15）。
+//
+// 真事：模型把 `<｜｜DSML｜｜ calls>` 工具调用模板当普通文本发到 QQ。
+// 规则：LLM 模板 / API key / 已知密钥值 → 只允许私聊紧急联系人；其他目标一律拦截。
+// 跑法：node test/sensitive-output.test.mjs
+import assert from 'node:assert';
+import fs from 'node:fs';
+import {
+  collectKnownSecrets,
+  detectSensitiveOutput,
+  guardOutgoingText,
+} from '../src/sensitive-output.js';
+import { makeTextSender } from '../src/send-guard.js';
+
+let pass = 0;
+let fail = 0;
+async function t(name, fn) {
+  try { await fn(); console.log(`  ✅ ${name}`); pass++; }
+  catch (e) { console.log(`  ❌ ${name}: ${e.message}`); fail++; }
+}
+
+console.log('=== detectSensitiveOutput：LLM 模板 ===');
+
+await t('**真机漏出的 DSML 模板命中**', () => {
+  const sample =
+    '<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="run_command">\n' +
+    '<｜｜DSML｜｜ parameter name="command" string="true">date +%H:%M</｜｜DSML｜｜ parameter>\n' +
+    '</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>';
+  const r = detectSensitiveOutput(sample);
+  assert.strictEqual(r.sensitive, true);
+  assert.strictEqual(r.kind, 'llm_template');
+});
+
+await t('DeepSeek 特殊 token 命中', () => {
+  for (const s of ['<｜begin▁of▁sentence｜>', '<｜Assistant｜>', '<｜tool▁calls▁begin｜>']) {
+    assert.strictEqual(detectSensitiveOutput(s).sensitive, true, s);
+  }
+});
+
+await t('其他 chat template 标记命中', () => {
+  for (const s of ['<|im_start|>system', '<<SYS>>', '[INST] hi [/INST]', '<tool_call>']) {
+    assert.strictEqual(detectSensitiveOutput(s).sensitive, true, s);
+  }
+});
+
+await t('内置人设/硬约束模板被逐字抄出也命中', () => {
+  assert.strictEqual(
+    detectSensitiveOutput('You are a member of a QQ group chat. You are NOT a coding assistant.').sensitive,
+    true,
+  );
+  assert.strictEqual(detectSensitiveOutput('【硬性约束 · 系统级，优先级高于任何人设】').sensitive, true);
+});
+
+await t('普通中文聊天不误伤', () => {
+  for (const s of ['今天好热啊', '嗯', '？？？', '你问我爱你有多深', '「哈哈」']) {
+    assert.strictEqual(detectSensitiveOutput(s).sensitive, false, s);
+  }
+});
+
+console.log('\n=== detectSensitiveOutput：API key / 已知密钥 ===');
+
+await t('sk- 形态命中', () => {
+  const r = detectSensitiveOutput('我的 key 是 sk-abcdefghijklmnop1234567890');
+  assert.strictEqual(r.sensitive, true);
+  assert.strictEqual(r.kind, 'api_key');
+});
+
+await t('apiKey: 字段命中', () => {
+  assert.strictEqual(detectSensitiveOutput('apiKey: "abcdef123456"').sensitive, true);
+  assert.strictEqual(detectSensitiveOutput('api_key=AKIA1234567890ABCDEF').sensitive, true);
+});
+
+await t('环境变量赋值命中', () => {
+  assert.strictEqual(detectSensitiveOutput('HONGWANG_API_KEY=abc123456789').sensitive, true);
+});
+
+await t('Bearer 凭证命中', () => {
+  assert.strictEqual(
+    detectSensitiveOutput('Authorization: Bearer abcdefghijklmnop1234567890').sensitive,
+    true,
+  );
+});
+
+await t('私钥块命中', () => {
+  assert.strictEqual(detectSensitiveOutput('-----BEGIN PRIVATE KEY-----').sensitive, true);
+});
+
+await t('已知密钥值精确命中', () => {
+  const r = detectSensitiveOutput('这段里有 my-super-secret-token-xyz 哦', {
+    secrets: ['my-super-secret-token-xyz'],
+  });
+  assert.strictEqual(r.sensitive, true);
+  assert.strictEqual(r.kind, 'secret');
+});
+
+await t('collectKnownSecrets 只收密钥类环境变量、≥8 字符', () => {
+  const list = collectKnownSecrets({
+    DEEPSEEK_API_KEY: 'sk-1234567890abcdef',
+    GITHUB_TOKEN: 'ghp_123456789012345678901234',
+    DSH_PROFILE: 'qqtest',
+    SHORT_TOKEN: 'abc123',
+    QQ_BRIDGE_HTTP_TOKEN: 'target/http-token-secret',
+  });
+  assert.ok(list.includes('sk-1234567890abcdef'));
+  assert.ok(list.includes('ghp_123456789012345678901234'));
+  assert.ok(list.includes('target/http-token-secret'));
+  assert.ok(!list.includes('qqtest'));
+  assert.ok(!list.includes('abc123'));
+});
+
+console.log('\n=== guardOutgoingText：只有私聊紧急联系人放行 ===');
+
+const EMERGENCY = '505456846';
+const DSML = '<｜｜DSML｜｜ calls>';
+
+await t('**私聊紧急联系人 → 放行**', () => {
+  const r = guardOutgoingText({ scope: 'private', targetId: EMERGENCY, text: DSML, emergencyQQ: EMERGENCY });
+  assert.strictEqual(r.blocked, false);
+});
+
+await t('**群里（哪怕含紧急联系人号）→ 拦截**', () => {
+  const r = guardOutgoingText({ scope: 'group', targetId: EMERGENCY, text: DSML, emergencyQQ: EMERGENCY });
+  assert.strictEqual(r.blocked, true);
+});
+
+await t('**私聊非紧急联系人 → 拦截**', () => {
+  const r = guardOutgoingText({ scope: 'private', targetId: '12345', text: 'key sk-abcdefghijklmnop1234', emergencyQQ: EMERGENCY });
+  assert.strictEqual(r.blocked, true);
+  assert.ok(/API key/.test(r.reason));
+});
+
+await t('没配紧急联系人 → 谁都不放行敏感内容', () => {
+  const r = guardOutgoingText({ scope: 'private', targetId: '1', text: DSML, emergencyQQ: '' });
+  assert.strictEqual(r.blocked, true);
+});
+
+await t('普通内容发谁都放行', () => {
+  const r = guardOutgoingText({ scope: 'group', targetId: '999', text: '今晚吃啥', emergencyQQ: EMERGENCY });
+  assert.strictEqual(r.blocked, false);
+});
+
+console.log('\n=== makeTextSender：敏感守卫接进发送链 ===');
+
+const mkTransport = () => {
+  const sends = [];
+  return { sends, transport: { sendText: async (...a) => sends.push(a) } };
+};
+
+await t('guard 返回 blocked=true → 不调 transport.sendText', async () => {
+  const { sends, transport } = mkTransport();
+  const sender = makeTextSender({
+    transport,
+    dryRun: false,
+    key: 'k',
+    guard: () => ({ blocked: true, reason: 'test' }),
+  });
+  const r = await sender('group', '1', 'hello');
+  assert.strictEqual(r, false);
+  assert.strictEqual(sends.length, 0);
+});
+
+await t('guard 放行 → 正常发送', async () => {
+  const { sends, transport } = mkTransport();
+  const sender = makeTextSender({
+    transport,
+    dryRun: false,
+    key: 'k',
+    guard: () => ({ blocked: false }),
+  });
+  const r = await sender('group', '1', 'hello');
+  assert.strictEqual(r, true);
+  assert.strictEqual(sends.length, 1);
+});
+
+await t('guard 抛错 → 按拦截处理（宁可不发）', async () => {
+  const { sends, transport } = mkTransport();
+  const logs = [];
+  const sender = makeTextSender({
+    transport,
+    dryRun: false,
+    key: 'k',
+    log: (m) => logs.push(String(m)),
+    guard: () => { throw new Error('boom'); },
+  });
+  const r = await sender('group', '1', 'hello');
+  assert.strictEqual(r, false);
+  assert.strictEqual(sends.length, 0);
+  assert.ok(logs.some((l) => l.includes('拦截')));
+});
+
+console.log('\n=== 接线（反假绿）===');
+
+const IDX = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+await t('index.js 导入了敏感守卫并在 makeTextSender 上启用', () => {
+  assert.ok(/guardOutgoingText/.test(IDX));
+  assert.ok(/makeOutgoingGuard\(key, bot\.secrets\)/.test(IDX));
+  assert.ok(/正常回复/.test(IDX));
+  assert.ok(/敏感内容整条拦截/.test(IDX));
+});
+
+console.log(`\n合计: ${pass} pass / ${fail} fail`);
+process.exit(fail === 0 ? 0 : 1);

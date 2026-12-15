@@ -179,15 +179,55 @@ function joinParts(parts) {
 }
 
 /**
+ * 把已有片段按字数**尽量均分**成 count 条（不删任何后文）。
+ *
+ * 贪心按目标长度（剩余总长 / 剩余组数）装片段；当前组至少拿一个，
+ * 只有「加入下一个片段能让本组更接近目标」时才继续加。
+ * 分隔符（句号直连 / 换行）的微小长度差不影响目标计算。
+ *
+ * @param {string[]} pieces
+ * @param {number} count
+ * @returns {string[]}
+ */
+function balanceInto(pieces, count) {
+  const out = [];
+  let idx = 0;
+  for (let g = 0; g < count; g += 1) {
+    const groupsLeft = count - g;
+    if (groupsLeft === 1) {
+      out.push(joinParts(pieces.slice(idx)));
+      break;
+    }
+    let remain = 0;
+    for (let i = idx; i < pieces.length; i += 1) remain += pieces[i].length;
+    const target = remain / groupsLeft;
+    let cur = '';
+    // 必须给后面每组至少留 1 个片段
+    const limit = pieces.length - (groupsLeft - 1);
+    while (idx < limit) {
+      const next = cur ? joinParts([cur, pieces[idx]]) : pieces[idx];
+      // 「加入后并不更接近目标」就停（平手时不加，尽量少把两句拼一起）
+      if (cur && Math.abs(next.length - target) >= Math.abs(cur.length - target)) break;
+      cur = next;
+      idx += 1;
+      if (cur.length >= target) break;
+    }
+    out.push(cur);
+  }
+  return out.filter((x) => x && !isBlankReply(x));
+}
+
+/**
  * 把整段输出切成 1~burstMax 条（带诊断信息）。
  *
  * 顺序很重要：**先硬切再套 burstMax**。
  * 反过来会超限——实测「700 字」先合并成 2 条，再硬切成 4 条，违反了 burstMax。
  *
- * 套 burstMax 时**不再粗暴截断 + 加「…」**（2026-12-15 主人反馈）：
- *   - 多出来的句子先并入最后一条（只要不超过 maxChars），内容一条不丢；
- *   - 只有最后一条也超过 maxChars 时，才丢掉装不下的末尾句子；
- *   - 不追加「…」—— 那是显得话没说完的假省略号。
+ * 套 burstMax 时**不再截断丢弃后文**（2026-12-15 主人反馈）：
+ *   - 片段多于 burstMax 时，按字数尽量均分到 burstMax 条里；
+ *   - 内容一条不丢，不追加「…」；
+ *   - maxChars 只用于先把超长句硬切成片段（作为均分的原子），
+ *     均分后的单条可能超过 maxChars —— 保内容优先。
  *
  * @param {string} raw                 LLM 原始输出
  * @param {object} [opts]
@@ -217,26 +257,9 @@ export function splitReplyInfo(raw, opts = {}) {
     return { parts: wrapped, truncated: false, merged: false, droppedChars: 0 };
   }
 
-  // ④ 最后才套 burstMax：前 burstMax-1 条原样保留；剩下的句子并入最后一条。
-  //    只有最后一条也放不下（超 maxChars）时，才丢掉末尾装不下的部分。
-  const head = wrapped.slice(0, burstMax - 1);
-  const overflow = wrapped.slice(burstMax - 1);
-  let last = '';
-  let kept = 0;
-  for (const piece of overflow) {
-    const candidate = last ? joinParts([last, piece]) : piece;
-    if (candidate.length > maxChars) break;
-    last = candidate;
-    kept++;
-  }
-  const droppedChars = joinParts(overflow.slice(kept)).length;
-  const parts = [...head, last].filter((x) => x && !isBlankReply(x));
-  return {
-    parts,
-    truncated: droppedChars > 0,
-    merged: overflow.length > 1 && kept > 1,
-    droppedChars,
-  };
+  // ④ 最后才套 burstMax：按字数均分到 burstMax 条，不丢后文。
+  const parts = balanceInto(wrapped, burstMax);
+  return { parts, truncated: false, merged: true, droppedChars: 0 };
 }
 
 /**

@@ -1,0 +1,113 @@
+// 敏感输出检测（2026-12-15）。
+//
+// 背景：真机上模型把 DSML 工具调用模板（<｜｜DSML｜｜ calls> ... invoke ...）
+// 当普通文本输出，桥接直接发到了 QQ。主人要求：
+//   「阻止鱼向非紧急联系人打印 llm模板、apikey 等敏感信息」
+//
+// 本模块是纯函数：
+//   - detectSensitiveOutput(text, { secrets }) → 命中 LLM 模板 / API key / 已知密钥值
+//   - guardOutgoingText({ scope, targetId, text, emergencyQQ, secrets }) →
+//       私聊紧急联系人放行；其他目标命中就 blocked
+// 日志由调用方打印（这里不碰 console，便于单测）。
+
+/** 常见的 API key 形态 + 密钥字段，避免把整个配置/环境变量贴到 QQ */
+const KEY_PATTERNS = [
+  [/\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}\b/, 'API key（sk-）'],
+  [/\bAIza[0-9A-Za-z_-]{25,}/, 'API key（Google）'],
+  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/, 'GitHub token'],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/, 'GitHub token'],
+  [/\bxox[baprs]-[A-Za-z0-9-]{10,}/, 'Slack token'],
+  [/\bAKIA[0-9A-Z]{16}\b/, 'AWS access key'],
+  [
+    /\b(?:api[_-]?key|apikey|access[_-]?token|secret[_-]?key|client[_-]?secret|password)\b\s*[:=]\s*["']?[^\s"'`,;]{6,}/i,
+    'apiKey/密钥字段',
+  ],
+  [
+    /\b[A-Z][A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD)\b\s*[:=]\s*["']?[^\s"'`,;]{6,}/,
+    '环境变量密钥',
+  ],
+  [/\bAuthorization\s*:\s*Bearer\s+[A-Za-z0-9._~+/=-]{12,}/i, 'Bearer 凭证'],
+  [/\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/, 'Bearer 凭证'],
+  [/-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/, '私钥'],
+];
+
+/** LLM 内部模板/特殊 token（DSML 等），以及被整段抄出来的内置人设/硬约束模板 */
+const TEMPLATE_PATTERNS = [
+  // DeepSeek DSML：<｜｜DSML｜｜ calls> / </｜｜DSML｜｜ invoke> / <｜｜DSML｜｜ parameter ...>
+  [/<\/?[｜|]{1,2}\s*DSML\s*[｜|]{1,2}/i, 'DSML 模板'],
+  // DeepSeek 特殊 token：<｜begin▁of▁sentence｜> / <｜User｜> / <｜Assistant｜> / <｜tool▁calls▁begin｜> 等
+  [
+    /<\s*[｜|]{1,2}\s*(?:begin|end|User|Assistant|System|tool|fim|im_start|im_end|sentence)[^>\n]{0,60}[｜|]{1,2}\s*>/i,
+    'LLM 特殊 token',
+  ],
+  // 其他常见 chat template 标记
+  [/<\|im_(?:start|end)\|>/i, 'chat template'],
+  [/<\|(?:system|user|assistant|tool)\|>/i, 'chat template'],
+  [/<<SYS>>|<\/SYS>|\[INST\]|\[\/INST\]/i, 'chat template'],
+  [/<\/?(?:tool_call|tool_calls|function_calls)\b/i, 'tool-call 模板'],
+  // 内置 QQ 人设/硬约束模板被整段抄出来
+  [
+    /You are a member of a QQ group chat\. You are NOT a coding assistant\./,
+    'QQ 人设模板',
+  ],
+  [/【硬性约束\s*·\s*系统级/, '系统硬约束模板'],
+];
+
+/**
+ * 从环境变量里收集「名字像密钥」的值（只用于匹配，不打印）。
+ * @param {Record<string,string|undefined>} [env]
+ * @returns {string[]}
+ */
+export function collectKnownSecrets(env = process.env) {
+  const out = [];
+  const nameRe = /(API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)/i;
+  for (const [k, v] of Object.entries(env ?? {})) {
+    if (!nameRe.test(k)) continue;
+    if (typeof v !== 'string') continue;
+    const s = v.trim();
+    if (s.length >= 8) out.push(s);
+  }
+  return [...new Set(out)];
+}
+
+/**
+ * 检测一段文本是否含敏感内容。
+ * @param {string} text
+ * @param {{secrets?: string[]}} [opts]
+ * @returns {{sensitive: boolean, kind: string, reason: string}}
+ */
+export function detectSensitiveOutput(text, opts = {}) {
+  const s = String(text ?? '');
+  if (!s) return { sensitive: false, kind: '', reason: '' };
+
+  for (const [re, label] of TEMPLATE_PATTERNS) {
+    if (re.test(s)) return { sensitive: true, kind: 'llm_template', reason: `LLM 模板（${label}）` };
+  }
+  for (const [re, label] of KEY_PATTERNS) {
+    if (re.test(s)) return { sensitive: true, kind: 'api_key', reason: `API key / 密钥（${label}）` };
+  }
+  for (const sec of Array.isArray(opts.secrets) ? opts.secrets : []) {
+    const v = String(sec ?? '');
+    if (v.length >= 8 && s.includes(v)) {
+      return { sensitive: true, kind: 'secret', reason: '已知密钥值' };
+    }
+  }
+  return { sensitive: false, kind: '', reason: '' };
+}
+
+/**
+ * 发送前守卫：只有「私聊紧急联系人」允许含敏感内容；其他目标命中就拦截。
+ * @param {{scope: string, targetId: string|number, text: string, emergencyQQ?: string, secrets?: string[]}} opts
+ * @returns {{blocked: boolean, reason: string}}
+ */
+export function guardOutgoingText(opts = {}) {
+  const scope = String(opts.scope ?? '');
+  const targetId = String(opts.targetId ?? '');
+  const emergencyQQ = String(opts.emergencyQQ ?? '').trim();
+  if (scope === 'private' && emergencyQQ && targetId === emergencyQQ) {
+    return { blocked: false, reason: '' };
+  }
+  const hit = detectSensitiveOutput(opts.text, { secrets: opts.secrets });
+  if (hit.sensitive) return { blocked: true, reason: hit.reason };
+  return { blocked: false, reason: '' };
+}
