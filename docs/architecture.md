@@ -31,6 +31,7 @@ QQ ◄─WS─► SnowLuma ──WS(3001) 收──►  ┌───────
 | 连接 | `src/transport/snowluma.js` | WS 收 / HTTP 发 / 健康轮询 / 指数退避重连 |
 | 判定 | `src/wake.js` · `src/accounts.js` | 唤醒短路序 / 账号白名单 / session key |
 | 消息 | `src/hidden.js` | 构造可见层文本（私聊原文 / 群聊增量） |
+| 约束 | `src/system-rules.js` | 系统级硬性聊天约束（追加进 system prompt，不走用户可配人设） |
 | 压缩 | `src/compact.js` | 按窗口百分比压缩隐藏层节点 |
 | 运维 | `src/faults.js` · `src/title.js` · `src/workspace.js` | 故障分级 / 会话标题 / 工作区 |
 | HTTP | `src/web-routes.js` · `src/server.js` | 挂 DSH webServer / 可选独立服务 |
