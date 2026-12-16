@@ -12,6 +12,7 @@
 - **你要准备**：SnowLuma（QQ 连接层，登着机器人 QQ）+ DSH profile 里的 `@local/dsh-qq-bridge` 插件。
 - **它做什么**：收到 QQ 消息 → 用代码判断要不要回 → 交给 LLM 说一句话 → 由代码决定分条/引用/表情，再发回 QQ。
 - **默认行为**：零工具、默认只处理白名单里的群和私聊；所有 QQ 会话默认开放只读联网（`web_search` / `web_fetch`），其他工具按账号/会话配置收紧。
+- **紧急联系人**：配 `emergency.contactQQ` 后，故障通知、人设自改 diff 和「专属紧急会话」的全量工具/完全权限都绑定到它；详见 [紧急联系人](#emergency-contact)。
 - **配置方式**：DSH 插件配置页（推荐，字段都有中文说明），或手工编辑 profile 的 `cordis.patch.yml`（改完需重启 DSH）。
 
 ---
@@ -51,7 +52,7 @@
         httpTokenRef: QQ_BRIDGE_HTTP_TOKEN
         wsTokenRef: QQ_BRIDGE_WS_TOKEN
         groups: ["群号A", "群号B"]
-        privateAllow: ["你自己的QQ号"]
+        privateAllow: ["你自己的QQ号"]   # 至少把紧急联系人/你自己加进去，才能私聊发命令
         sessionPrefix: "qqb-"
         dryRun: false
     wake:
@@ -64,7 +65,7 @@
       fallback: "嗯"
       quoteMode: mention
     emergency:
-      contactQQ: "你自己的QQ号"
+      contactQQ: "你自己的QQ号"   # 紧急联系人：故障通知、人设 diff、专属全量工具会话，见下文
     snowluma:
       path: "D:/Programs/SnowLuma-2.4.2"   # 选填：填了配置页才有启动/停止按钮
 ```
@@ -80,6 +81,72 @@
 2. 在机器人所在的群里 `@` 它，或在私聊里发一句话（私聊号必须在 `privateAllow` 里）。
 3. 看日志应出现 `唤醒（atMention/private）→ followup`、`turn 结束：completed`、`已回复 N 条`。
 4. 如果没反应，先查 `groups` / `privateAllow` 是否留空（**留空 = 全部拒绝**）和两个 tokenRef 是否写混。
+
+---
+
+<a id="emergency-contact"></a>
+## 紧急联系人
+
+**一句话**：`emergency.contactQQ` 是你在插件配置里指定的一个 QQ 号。它不只是「出故障时收通知的人」，还绑定了以下三类能力：
+
+### 1. 故障通知
+
+- 非连接类故障（`llm` 故障、`db` 故障、`preset` 加载失败；由 `emergency.notify` 选择类别）会**私聊**通知紧急联系人；同类故障按 `cooldownMs` 节流（默认 5 分钟）。
+- 通知走最低依赖通道（直接调 QQ transport，不经过 agent/LLM），所以 LLM 挂了也能发出去。
+- 连接类故障（SnowLuma WS/HTTP 断开）**不会**通知——通道本身断了，发不出去；它自己会重连。
+- 通知内容包含故障详情与修复提示（面向排查者的信息），是直接发给紧急联系人的，不经过普通聊天回复的敏感词拦截。
+
+### 2. 人设自改通知
+
+- 后台反思（会话级 `reflectEnabled` / `reflectEveryMs` 等开启后）如果让 AI 改了人设卡：
+  - `personaAutoApply=true`：直接写人设卡并**通知紧急联系人**（带 diff）；
+  - `personaAutoApply=false`：只写 `.draft` 草稿并**通知紧急联系人**（带 diff），等你确认。
+- 没配 `emergency.contactQQ`：只写日志，不通知。
+
+### 3. 专属「紧急联系人私聊会话」
+
+会话 id 由配置**拼出来**，不是按发送目标的 QQ 号临时判断：
+
+```
+sessionId = encodeSessionId(账号qq + ':private:' + emergency.contactQQ, 账号.sessionPrefix)
+例：qq=2751722562、sessionPrefix=qq2-、contactQQ=505456846
+    → qq2-2751722562-p-505456846
+```
+
+只有这一个会话拥有特殊待遇；同一个 QQ 号在其他会话/群聊里不会自动获得：
+
+- **全量工具**：跳过 `tools.restrict`（只要 profile 根作用域加载了对应工具插件，`pwsh` / 读写文件 / `web_search` / `web_fetch` / `skill` / MCP 等全给）。
+- **完全权限**：会话权限预设设为 `danger-full-access`（sandbox full access + approval policy `never`）⇒ 运行命令不再弹审批/UAC 框；如果某个工具仍请求升权，策略是直接拒绝而不是弹窗。
+- **两个 QQ 命令**（只有在这个会话里发才生效；群聊和其他私聊忽略）：
+  - `/完全工具`：恢复全量工具 + 完全权限（重载该会话 agent，保留聊天记录）。
+  - `/零工具`：工具状态**跟随账号配置**（默认配置下 = 只读联网 `web_search` / `web_fetch` + 零其他工具），权限仍保持完全权限。
+- 切换状态是内存态：**重启后回到默认「完全工具」**。
+- 全量工具依赖 profile 根作用域启用工具插件（`tool-web`、`tool-pwsh`、`tool-fs`、`tool-fs-search`、`tool-skill` 等）；没启用/没加载的不会凭空出现。只读联网工具对所有 QQ 会话都默认放行，这一点与紧急会话无关。
+
+### 4. 敏感内容和紧急联系人
+
+- DSML/LLM 模板、API key、已知密钥值等敏感内容会**对所有 QQ 会话一律拦截**（模型流清洗 + 发送前守卫），**紧急联系人会话也不例外**——不会把工具调用模板或密钥发到 QQ。
+- 故障通知、人设自改 diff 这类系统消息是直接私聊紧急联系人的（不经过普通回复的敏感守卫），方便你拿到技术细节。
+
+### 5. 没配紧急联系人会怎样
+
+- `emergency.contactQQ` 留空（默认）：
+  - 故障只写日志，不通知；
+  - 人设自改只写日志，不发 diff；
+  - 不存在「紧急联系人私聊会话」的特殊工具/权限，也没有 `/完全工具` `/零工具` 两个命令。
+
+### 6. 首次配置时怎么填
+
+```yaml
+    emergency:
+      contactQQ: "你自己的QQ号"
+      notify: ["llm", "db", "preset"]
+      cooldownMs: 300000
+```
+
+同时把**同一个 QQ 号**加进对应账号的 `privateAllow`（否则它没法私聊机器人发命令/触发专用会话；故障通知本身直连 transport，不依赖 `privateAllow`，但命令/会话需要）。配置页 preflight / health 会显示「紧急联络人 已配置 / 未配置」。
+
+> ⚠️ 安全提醒：紧急会话拥有全量工具和完全权限。别把 `emergency.contactQQ` 填成不可信的人；`privateAllow` 也只加你信任的号。
 
 ---
 
@@ -223,7 +290,7 @@
 
 | 字段 | 默认 | 含义 / 注意点 |
 |---|---|---|
-| `contactQQ` | `""` | 紧急联络人 QQ 号；出非连接类故障时私聊通知。留空 = 只写日志。也是「紧急联系人私聊会话」的判定来源（见下文）。 |
+| `contactQQ` | `""` | 紧急联络人 QQ 号；出非连接类故障时私聊通知。留空 = 只写日志。也是「紧急联系人私聊会话」的判定来源；完整说明见 [紧急联系人](#emergency-contact)。 |
 | `notify` | `["llm","db","preset"]` | 哪几类故障值得私聊打扰；可选 `llm` / `db` / `preset`。连接类故障不通知。 |
 | `cooldownMs` | `300000` | 同类故障多久内只通知一次（毫秒）。 |
 
@@ -342,10 +409,7 @@
 
 ## 会话 / 工具 / 安全方面的几个约定
 
-- **紧急联系人私聊会话**：由 `账号QQ + 'private' + emergency.contactQQ` 拼出 sessionId（如 `qq2-2751722562-p-505456846`），不按目标 QQ 临时判断。这个会话默认**跳过工具收紧**并设为 `danger-full-access`（sandbox full + approval never，不用审批/沙箱弹窗）；其他群聊/私聊仍按配置收紧。切换状态重启后回到默认「完全工具」。
-- **会话内命令**（仅紧急联系人私聊会话有效）：
-  - `/完全工具`：该会话恢复全量工具 + 完全权限（重载 agent、保留会话记录）。
-  - `/零工具`：该会话工具状态跟随账号配置（当前默认配置下就是只读联网工具 + 零其他工具）。
+- **紧急联系人私聊会话**：详见上文 [紧急联系人](#emergency-contact) 一节（全量工具 + 完全权限 + `/完全工具` `/零工具`）。
 - **只读联网**：`web_search` / `web_fetch` 对所有 QQ 会话默认放行（前提是 profile 根启用了 `tool-web`，`web_search` 还需要对应 provider 凭据就绪）。
 - **敏感输出拦截**：模型流里的 LLM 模板（DSML、特殊 token、工具调用模板）、API key、已知密钥值会在进入会话前被整块替换成安全提示；QQ 发送前还有一层兜底拦截。DSH 历史里旧的未清洗消息不会自动重写。
 - **根作用域工具/技能插件**：DSH `web-app` 默认会禁用根上的 `tool-skill` / `skill-filesystem` / `tool-pwsh` / `tool-web` 等；要用紧急会话全量工具或联网/技能，需要 profile 级把对应插件 `disabled: false`（例如 `tool-web`、`tool-pwsh`、`tool-fs`、`tool-fs-search`、`tool-skill`、`skill-filesystem`；完整示例见 [docs/skill-dependencies.md](docs/skill-dependencies.md)）。

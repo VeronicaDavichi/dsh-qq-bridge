@@ -3,12 +3,14 @@
 // 背景：真机上模型把 DSML 工具调用模板（<｜｜DSML｜｜ calls> ... invoke ...）
 // 当普通文本输出，桥接直接发到了 QQ。主人要求：
 //   「阻止鱼向非紧急联系人打印 llm模板、apikey 等敏感信息」
+// 后续收紧（2026-12-15）：任何 QQ 会话（含紧急联系人）都不许出现这些内容——
+// 紧急会话只影响工具/权限，不放行敏感输出。
 //
-// 本模块是纯函数：
+// 本模块不碰 console（日志由调用方打）：
 //   - detectSensitiveOutput(text, { secrets }) → 命中 LLM 模板 / API key / 已知密钥值
-//   - guardOutgoingText({ scope, targetId, text, emergencyQQ, secrets }) →
-//       私聊紧急联系人放行；其他目标命中就 blocked
-// 日志由调用方打印（这里不碰 console，便于单测）。
+//   - guardOutgoingText({ text, secrets }) → 发送前兜底：命中即 blocked
+//   - sanitizeSensitiveStream(stream, { secrets }) → QQ 模型流清洗：text/reasoning 块
+//     缓冲到 block-end 后整块检测，命中就替换成安全文案（block-end 同步改）
 
 /** 常见的 API key 形态 + 密钥字段，避免把整个配置/环境变量贴到 QQ */
 const KEY_PATTERNS = [
