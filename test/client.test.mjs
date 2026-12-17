@@ -70,7 +70,7 @@ t('用的是 window.__ModuleLoader__.load，不是 ESM export', () => {
 });
 
 t('注册的 id 是包名', () => {
-  assert.strictEqual(loadClient().loadedId, '@local/dsh-qq-bridge');
+  assert.strictEqual(loadClient().loadedId, '@VeronicaDavichi/dsh-qq-bridge');
 });
 
 t('factory 返回 { apply, inject, name }', () => {
@@ -110,7 +110,7 @@ t('注册了 plugins.bundle.config（插件详情页配置区）', () => {
   loadClient().exports.apply(ctx);
   const r = ctx.registrations.find((x) => x.options.name === 'plugins.bundle.config');
   assert.ok(r, '没注册 bundle.config');
-  assert.strictEqual(r.options.key, '@local/dsh-qq-bridge', 'key 必须是包名');
+  assert.strictEqual(r.options.key, '@VeronicaDavichi/dsh-qq-bridge', 'key 必须是包名');
 });
 
 t('注册了 sidebar.footer.action（侧栏底部 / 工作区下面 / 用户名上面）', () => {

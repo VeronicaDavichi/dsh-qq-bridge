@@ -4,5 +4,5 @@
 # name 是包名，两者职责不同。
 - insert:
     - id: qq-bridge
-      name: '@local/dsh-qq-bridge'
+      name: '@VeronicaDavichi/dsh-qq-bridge'
       config: {}

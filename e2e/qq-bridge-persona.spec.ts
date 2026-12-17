@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
  *
  * ```
  * 侧栏「插件」按钮          ← 只是打开插件列表页（不是配置页！）
- *   → 点「@local/dsh-qq-bridge」
+ *   → 点「@VeronicaDavichi/dsh-qq-bridge」
  *     → 配置页（testid: config-preflight / btn-save / btn-toggle-all）
  *       → 点「显示全部」
  *         → 人设卡管理（testid: persona-manager）
@@ -68,7 +68,7 @@ async function openPersonaManager(page: Page): Promise<boolean> {
   // ⚠️ 这里必须**显式等插件名出现**，不能用固定 sleep：
   // 2026-11-27 实测固定等 2s 时插件列表还没渲染完，`count()` 直接是 0 ——
   // 于是整个 UI 用例被 skip 掉，看起来「配置页打不开」，其实是等太短。
-  const pkg = page.getByText('@local/dsh-qq-bridge', { exact: true }).first();
+  const pkg = page.getByText('@VeronicaDavichi/dsh-qq-bridge', { exact: true }).first();
   const appeared = await pkg
     .waitFor({ state: 'visible', timeout: 15_000 })
     .then(() => true)
@@ -80,7 +80,7 @@ async function openPersonaManager(page: Page): Promise<boolean> {
       loose: document.body.innerText.includes('dsh-qq-bridge'),
       head: document.body.innerText.slice(0, 160).replace(/\s+/g, ' '),
     }));
-    console.log('[diag] 等不到插件名 @local/dsh-qq-bridge：', JSON.stringify(diag));
+    console.log('[diag] 等不到插件名 @VeronicaDavichi/dsh-qq-bridge：', JSON.stringify(diag));
     return false;
   }
   await pkg.click();

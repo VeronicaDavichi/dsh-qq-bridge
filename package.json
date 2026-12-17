@@ -1,5 +1,5 @@
 {
-  "name": "@local/dsh-qq-bridge",
+  "name": "@VeronicaDavichi/dsh-qq-bridge",
   "version": "0.1.0",
   "private": true,
   "description": "把 QQ 群聊接进 DeepSeek Harness：代码做决策，LLM 只管说话",

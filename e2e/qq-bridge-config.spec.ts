@@ -11,7 +11,7 @@ import { expect, test, type Page } from '@playwright/test';
  *
  * ```
  * 侧栏「插件」/ "Plugins"   ← 只是插件列表页
- *   → 点「@local/dsh-qq-bridge」
+ *   → 点「@VeronicaDavichi/dsh-qq-bridge」
  *     → 配置页（config-preflight / btn-save / btn-restart）
  * ```
  *
@@ -73,13 +73,13 @@ async function openPluginConfig(page: Page, expand = false): Promise<boolean> {
   }
   await pluginsBtn.click();
 
-  const pkg = page.getByText('@local/dsh-qq-bridge', { exact: true }).first();
+  const pkg = page.getByText('@VeronicaDavichi/dsh-qq-bridge', { exact: true }).first();
   const ok = await pkg
     .waitFor({ state: 'visible', timeout: 15_000 })
     .then(() => true)
     .catch(() => false);
   if (!ok) {
-    console.log('[diag] 等不到插件名 @local/dsh-qq-bridge');
+    console.log('[diag] 等不到插件名 @VeronicaDavichi/dsh-qq-bridge');
     return false;
   }
   await pkg.click();

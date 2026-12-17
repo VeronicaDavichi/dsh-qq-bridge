@@ -20,7 +20,7 @@
 // 那里是「账号与余额 / 通用设置 / 模型 / 内置插件 / Agent 预设」的一级列表，
 // 我们挤进去像是个二级设置项，位置也不对。`dsh-bridge-next` 同样只用侧栏，没挂 settings.section。
 window.__ModuleLoader__.load({
-  id: '@local/dsh-qq-bridge',
+  id: '@VeronicaDavichi/dsh-qq-bridge',
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
   const SESSION_MENU_SLOT = 'sidebar.workspaces.session.menu.item';
 
     /** 与 package.json 的 name 完全一致 —— 这个槽位用包名做 key */
-    const PACKAGE = '@local/dsh-qq-bridge';
+    const PACKAGE = '@VeronicaDavichi/dsh-qq-bridge';
 
     /** 自己的 section id（别复用 DSH 自带的 account/general/models/...） */
     const SECTION_ID = 'dsh-qq-bridge';

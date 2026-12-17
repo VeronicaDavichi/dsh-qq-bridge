@@ -75,7 +75,7 @@ sessionId = qqtest-2751722562-p-505456846
 
 ```
 web boot: warning: 1 entry did not activate
-@local/dsh-qq-bridge: import failed (see console for the import error)
+@VeronicaDavichi/dsh-qq-bridge: import failed (see console for the import error)
 ```
 
 **而这条 warning 没有任何堆栈**，Host 侧日志也一片正常（`/qq-bridge/*` 六条路由都在跑）。

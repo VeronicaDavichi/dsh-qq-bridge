@@ -27,7 +27,7 @@ async function openAllGroups(page: any) {
   await page.waitForTimeout(1800);
   await page.getByRole('button', { name: /^(插件|Plugins)$/ }).first().click();
   await page.waitForTimeout(1400);
-  await page.getByText('@local/dsh-qq-bridge', { exact: true }).first().click();
+  await page.getByText('@VeronicaDavichi/dsh-qq-bridge', { exact: true }).first().click();
   await expect(page.locator('[data-testid="btn-save"]')).toBeVisible({ timeout: 20_000 });
   const showAll = page.getByRole('button', { name: /显示全部/ }).first();
   if (await showAll.count()) {

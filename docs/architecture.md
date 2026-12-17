@@ -70,7 +70,7 @@ QQ ◄─WS─► SnowLuma ──WS(3001) 收──►  ┌───────
 # ~/.dsh/profiles/<profile>/cordis.patch.yml
 - insert:
     - id: qq-bridge
-      name: '@local/dsh-qq-bridge'
+      name: '@VeronicaDavichi/dsh-qq-bridge'
       config: { enabled: true, accounts: [...] }
 ```
 

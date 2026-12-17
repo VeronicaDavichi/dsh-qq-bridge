@@ -12,7 +12,7 @@
 
 ```
 侧栏「插件」按钮            ← 只是打开插件列表页（不是配置页！）
-  → 点「@local/dsh-qq-bridge」  ← 这一步最容易漏
+  → 点「@VeronicaDavichi/dsh-qq-bridge」  ← 这一步最容易漏
     → 配置页（data-testid: config-preflight / btn-save / btn-toggle-all）
       → 点「显示全部」
         → 人设卡管理（data-testid: persona-manager）

@@ -47,7 +47,7 @@
 
 ```yaml
 - id: qq-bridge
-  name: "@local/dsh-qq-bridge"
+  name: "@VeronicaDavichi/dsh-qq-bridge"
   config:
     accounts:
       - qq: "机器人QQ号"

@@ -68,7 +68,7 @@ tags:
 | `conversation.view` 是 list、scope=session、注册参数 `{id, order, label}` | 007 Task 3.2 的插槽核查；它下面挂着 `conversation.chat.flow` 和 `conversation.trajectory.images`，说明它就是「Chat / 轨迹」这些整页视图的注册点 |
 | 视图是「一次显示一个」的整页切换，不是并排 Tab | 同上，purpose 写的是 `rendered one at a time` |
 | 配置**已经**改由 DSH settings 管理，界面能存 | 提交 `85d27d3`。profile patch 里不能再 insert qq-bridge entry，否则 `settings.update` 会被拒 |
-| 配置可写的前提：entry 由 bundle 建，不由 profile patch 建 | 同上。`package.json` 的 `dsh.profile.bundles` 里要有 `@local/dsh-qq-bridge` |
+| 配置可写的前提：entry 由 bundle 建，不由 profile patch 建 | 同上。`package.json` 的 `dsh.profile.bundles` 里要有 `@VeronicaDavichi/dsh-qq-bridge` |
 | 配置保存的落盘位置就是 `cordis.patch.yml` | settings.update 的持久化目标 |
 | `server` 段不是 volatile，热改会被拒 | 实测错误：`Config field "server" is not volatile`。它要重启才生效 |
 | 系统 DPR 可能是 1.1，`element.screenshot()` 会裁掉底部约 30px | 用 `page.screenshot({clip})` 多留余量 |

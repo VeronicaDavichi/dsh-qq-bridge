@@ -31,7 +31,7 @@
 | 视图是「一次显示一个」的整页切换，不是并排 Tab | 同上（purpose 写 `rendered one at a time`） | 5 步向导只能做成**页内步骤**，不能做成 5 个视图 |
 | 配置已改由 DSH settings 管理，界面能存 | 提交 `85d27d3` | 向导保存走 `POST /qq-bridge/config`，**不直接改 yml** |
 | profile patch 里不能再 insert qq-bridge entry，否则 `settings.update` 会被拒 | 同上 | 向导**绝不**去动 `cordis.patch.yml` |
-| 配置可写的前提：entry 由 bundle 建（`package.json` 的 `dsh.profile.bundles` 里有 `@local/dsh-qq-bridge`） | 同上 | 向导不需要额外处理，但排查「保存被拒」时先看这里 |
+| 配置可写的前提：entry 由 bundle 建（`package.json` 的 `dsh.profile.bundles` 里有 `@VeronicaDavichi/dsh-qq-bridge`） | 同上 | 向导不需要额外处理，但排查「保存被拒」时先看这里 |
 | `server` 段不是 volatile，热改会被拒（`Config field "server" is not volatile`） | 实测 | 向导若碰 `server` 必须提示**重启 DSH**，不得假装热生效 |
 | 系统 DPR 可能是 1.1，`element.screenshot()` 裁掉底部约 30px | 007 截图踩坑 | 用 `page.screenshot({clip})`，多留余量 |
 

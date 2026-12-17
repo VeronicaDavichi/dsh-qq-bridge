@@ -274,7 +274,7 @@
   - **改 `wake.probability` → 保存 → 接口确认 → 重载页面值还在 → finally 改回原值**
   - 预检区不出现 `undefined` / `[object Object]`
   - 三个实测坑都写进注释了：
-    ① 进配置页是**两步**（侧栏「插件」→ 点 `@local/dsh-qq-bridge`），少一步会以为"打不开"
+    ① 进配置页是**两步**（侧栏「插件」→ 点 `@VeronicaDavichi/dsh-qq-bridge`），少一步会以为"打不开"
     ② `wake` 组只在「显示全部」后渲染（必配视图只有 accounts）
     ③ `/qq-bridge/config` **不返回扁平 `values`**，只有 `groups[].fields[]{path,value}`
   - `e2e/qq-bridge-config.spec.ts`
