@@ -4,7 +4,7 @@
   "private": true,
   "description": "把 QQ 群聊接进 DeepSeek Harness：代码做决策，LLM 只管说话",
   "type": "module",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "MIT",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
